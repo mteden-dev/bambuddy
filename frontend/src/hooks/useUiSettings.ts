@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, type UiSettings } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -33,4 +33,18 @@ export function isLabelPrinterConfigured(settings: UiSettings | undefined): bool
   if (!settings) return false;
   if (typeof settings.label_printer_configured === 'boolean') return settings.label_printer_configured;
   return !!settings.label_printer_type && !!settings.label_printer_host;
+}
+
+/**
+ * Show saved setting values at once in both cache shapes useUiSettings may be
+ * reading from, then refetch them so a change made elsewhere in the meantime
+ * (another tab or administrator) is not kept out of view. Caches not loaded
+ * yet are left alone.
+ */
+export function applySavedUiSettings(queryClient: QueryClient, patch: Partial<UiSettings>) {
+  const merge = (old: UiSettings | undefined) => old && { ...old, ...patch };
+  for (const queryKey of [['settings'], ['ui-settings']]) {
+    queryClient.setQueryData<UiSettings>(queryKey, merge);
+    void queryClient.invalidateQueries({ queryKey });
+  }
 }
