@@ -50,6 +50,9 @@ export interface PrintModalProps {
    *  queue refuses it without library:delete_own / library:delete_all (#3880), so callers pass it
    *  only when the user holds one of them. */
   cleanupLibraryAfterDispatch?: boolean;
+  /** Schedule options to start from in create mode (fork: the OrcaSlicer import
+   *  dialog opens the queue choice this way when a one-click queue was refused). */
+  initialScheduleOptions?: Partial<ScheduleOptions>;
   /**
    * Several sliced files to print at once, in the order given.
    *
