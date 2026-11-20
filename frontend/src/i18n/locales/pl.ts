@@ -4825,6 +4825,14 @@ export default {
     title: 'Wsparcie i rozwiązywanie problemów',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Pusty',
+    subfolderCount: 'Podfoldery: {{count}}',
+    fileCount: 'Pliki: {{count}}',
+    folderType: 'Folder',
+  },
+
   // File manager
   fileManager: {
     combine: {

@@ -4788,6 +4788,14 @@ export default {
     title: 'Destek ve Sorun Giderme',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Boş',
+    subfolderCount: 'Alt klasörler: {{count}}',
+    fileCount: 'Dosyalar: {{count}}',
+    folderType: 'Klasör',
+  },
+
   // Dosya yöneticisi
   fileManager: {
     combine: {

@@ -4793,6 +4793,14 @@ export default {
     title: 'Support & Fehlerbehebung',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Leer',
+    subfolderCount: 'Unterordner: {{count}}',
+    fileCount: 'Dateien: {{count}}',
+    folderType: 'Ordner',
+  },
+
   // File manager
   fileManager: {
     combine: {

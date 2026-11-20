@@ -4597,6 +4597,14 @@ export default {
     supportBundleDescription: 'Скачать сведения о системе и журналы в виде ZIP-файла',
     title: 'Поддержка и устранение неполадок',
   },
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Пусто',
+    subfolderCount: 'Подпапки: {{count}}',
+    fileCount: 'Файлы: {{count}}',
+    folderType: 'Папка',
+  },
+
   fileManager: {
     combine: {
       action: 'Объединить в 3MF',

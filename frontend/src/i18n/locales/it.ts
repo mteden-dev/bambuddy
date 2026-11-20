@@ -4780,6 +4780,14 @@ export default {
     title: 'Supporto e risoluzione dei problemi',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Vuota',
+    subfolderCount: 'Sottocartelle: {{count}}',
+    fileCount: 'File: {{count}}',
+    folderType: 'Cartella',
+  },
+
   // File manager
   fileManager: {
     combine: {

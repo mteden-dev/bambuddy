@@ -4780,6 +4780,14 @@ export default {
     title: '支持与故障排查',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: '空',
+    subfolderCount: '子文件夹：{{count}}',
+    fileCount: '文件：{{count}}',
+    folderType: '文件夹',
+  },
+
   // File manager
   fileManager: {
     combine: {

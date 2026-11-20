@@ -4780,6 +4780,14 @@ export default {
     title: 'Suporte e Solução de Problemas',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Vazia',
+    subfolderCount: 'Subpastas: {{count}}',
+    fileCount: 'Arquivos: {{count}}',
+    folderType: 'Pasta',
+  },
+
   // File manager
   fileManager: {
     combine: {

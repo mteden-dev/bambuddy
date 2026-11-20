@@ -4781,6 +4781,14 @@ export default {
     title: 'Support et dépannage',
   },
 
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: 'Vide',
+    subfolderCount: 'Sous-dossiers : {{count}}',
+    fileCount: 'Fichiers : {{count}}',
+    folderType: 'Dossier',
+  },
+
   // File manager
   fileManager: {
     combine: {

@@ -4605,6 +4605,14 @@ export default {
     supportBundleDescription: '시스템 정보 및 로그를 ZIP 파일로 다운로드',
     title: '지원 및 문제 해결',
   },
+  // File Manager: subfolders above the files in grid and list views (fork)
+  folderCards: {
+    empty: '비어 있음',
+    subfolderCount: '하위 폴더: {{count}}',
+    fileCount: '파일: {{count}}',
+    folderType: '폴더',
+  },
+
   fileManager: {
     combine: {
       action: '3MF로 결합',
