@@ -711,6 +711,7 @@ async def init_db():
         slicer_pipeline,
         slicer_preset_resolution,
         slot_preset,
+        slot_spool_prompt,
         smart_plug,
         smart_plug_energy_snapshot,
         spool,
