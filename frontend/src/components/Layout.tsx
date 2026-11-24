@@ -296,6 +296,16 @@ export function Layout() {
   const pendingQueueCount = queueItems?.length ?? 0;
   useQueueTodoAutoRefresh(); // #3615: the to-do list follows the queue poll
 
+  // Fork (products): finished prints of products waiting to be checked.
+  const { data: productsToCheck } = useQuery({
+    queryKey: ['products', 'qc'],
+    queryFn: () => api.getProductsToCheck(),
+    refetchInterval: 60_000,
+    retry: false,
+    enabled: hasPermission('queue:read'),
+  });
+  const productsToCheckCount = productsToCheck?.length ?? 0;
+
   // Fetch pending uploads count for archive badge (virtual printer review items)
   const { data: pendingUploadsData } = useQuery({
     queryKey: ['pending-uploads', 'count'],
@@ -761,8 +771,15 @@ export function Layout() {
                 const showQueueBadge = id === 'queue' && pendingQueueCount > 0;
                 // Review-mode uploads wait on the File Manager page.
                 const showUploadsBadge = id === 'files' && pendingUploadsCount > 0;
-                const badgeCount = showQueueBadge ? pendingQueueCount : showUploadsBadge ? pendingUploadsCount : 0;
-                const showBadge = showQueueBadge || showUploadsBadge;
+                const showProductsBadge = id === 'products' && productsToCheckCount > 0;
+                const badgeCount = showQueueBadge
+                  ? pendingQueueCount
+                  : showUploadsBadge
+                    ? pendingUploadsCount
+                    : showProductsBadge
+                      ? productsToCheckCount
+                      : 0;
+                const showBadge = showQueueBadge || showUploadsBadge || showProductsBadge;
                 const showClearPlateDot = id === 'printers' && needsClearPlate;
 
                 const expanded = isSidebarCompact || sidebarExpanded;

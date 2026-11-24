@@ -503,7 +503,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                       toast.action?.onClick?.();
                       dismissToast(toast.id);
                     }}
-                    className="ml-2 px-2 py-1 rounded text-xs font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 whitespace-nowrap"
+                    className="ml-2 px-3 py-1 pointer-coarse:py-2.5 rounded text-xs font-medium bg-bambu-green/20 text-bambu-green hover:bg-bambu-green/30 whitespace-nowrap"
                   >
                     {toast.action.label}
                   </button>
