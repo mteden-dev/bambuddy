@@ -6358,6 +6358,14 @@ async def _run_migrations(conn):
     # (JSON), no default: a pipeline without one lets Bambuddy pick, as before.
     await _safe_execute(conn, "ALTER TABLE slicer_pipelines ADD COLUMN filament_map_json TEXT")
 
+    # Fork (Base sync): an order's ship-by deadline from the marketplace, its
+    # product orders' due date. Nullable, no backfill: the next read fills it in.
+    # create_all() made the table first.
+    await _safe_execute(
+        conn,
+        f"ALTER TABLE custom_base_orders ADD COLUMN ship_by {'DATETIME' if is_sqlite() else 'TIMESTAMP'}",
+    )
+
     await _backfill_archive_run_photos(conn)
     await _migrate_h3c_queue_tray_ids(conn)
 
