@@ -1656,6 +1656,14 @@ export default {
       priorityIn: 'приоритет через {{hours}} ч',
       hasPriority: 'имеет приоритет',
     },
+    // Fork: why a waiting job will not start by itself (manual start).
+    hold: {
+      staged: 'Ждёт «Старт»',
+      nextWaits: 'Следующее в очереди ждёт «Старт»',
+      wontStart: 'Само не запустится: проверьте и нажмите «Старт».',
+      start: 'Старт',
+      afterClear: '{{name}} само не запустится: {{reason}}. Нажмите «Старт» на карточке.',
+    },
     filamentShort: {
       rowBadge: "Для назначенной катушки недостаточно филамента",
       rowTooltip: "Планировщик отметил это задание. Нажмите «Запустить», чтобы увидеть нехватку по каждому слоту и решить, печатать ли всё равно.",
