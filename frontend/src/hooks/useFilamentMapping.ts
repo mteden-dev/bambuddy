@@ -16,6 +16,7 @@ import {
   rackExternalLabel,
 } from '../utils/amsHelpers';
 import { externalSlotIndex, trayLayoutOf } from '../utils/trayIds';
+import { aliasPreset } from '../utils/filamentAliases';
 import { markBlocked } from '../utils/filamentScope';
 import type { ExternalSlotSettings, FilamentPolicy, PrinterStatus, SlotSpoolIdentity } from '../api/client';
 import { externalSlotName } from '../utils/externalSlot';
@@ -391,7 +392,8 @@ export function buildFilamentComparison(
     const available = availableFor(req);
     const reqTrayInfoIdx = req.tray_info_idx || '';
     if (reqTrayInfoIdx) {
-      const idxMatches = available.filter((f) => f.trayInfoIdx === reqTrayInfoIdx);
+      // Fork: profiles marked as the same count as one (utils/filamentAliases).
+      const idxMatches = available.filter((f) => aliasPreset(f.trayInfoIdx) === aliasPreset(reqTrayInfoIdx));
       if (idxMatches.length === 1) {
         // Unique tray_info_idx - only definitive when the colour matches too
         if (coloursMatch(idxMatches[0].color, req.color)) return idxMatches[0];

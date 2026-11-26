@@ -73,6 +73,7 @@ export function getWifiStrength(rssi: number): { labelKey: string; color: string
   return { labelKey: 'printers.wifiSignal.veryWeak', color: 'text-red-400', bars: 1 };
 }
 
+import { colorAliases, presetAliases } from './filamentAliases';
 import type { PrinterStatus, PrintQueueItem } from '../api/client';
 import { forcedColorsMatch } from './amsHelpers';
 import { mapModelCode } from './printerModel';
@@ -176,17 +177,21 @@ export function filterCompatibleQueueItems(
           });
         const allForceMatch = forceOverrides.every(o => {
           const oType = (o.type || '').toUpperCase();
-          const oColor = (o.color || '').replace('#', '').toLowerCase().slice(0, 6);
+          // Fork: any colour or profile marked as the same counts (utils/filamentAliases).
+          const oColors = colorAliases((o.color || '').replace('#', '').toLowerCase().slice(0, 6));
           const oIdx = o.tray_info_idx || '';
           // No variant on the override, or no variant data supplied → type+colour only.
           if (!oIdx || loadedVariants === undefined) {
-            return holds(loadedFilaments, oType, oColor);
+            return oColors.some(c => holds(loadedFilaments, oType, c));
           }
           // Variant-specific: same idx, or a same-colour tray that reports no idx.
-          return holds(loadedVariants, oType, oColor, key => {
-            const keyIdx = key.split(':')[2] ?? '';
-            return keyIdx === oIdx || keyIdx === '';
-          });
+          const oIdxs = presetAliases(oIdx);
+          return oColors.some(c =>
+            holds(loadedVariants, oType, c, key => {
+              const keyIdx = key.split(':')[2] ?? '';
+              return keyIdx === '' || oIdxs.includes(keyIdx);
+            }),
+          );
         });
         if (!allForceMatch) return false;
       }
@@ -195,8 +200,8 @@ export function filterCompatibleQueueItems(
       if (prefOverrides.length > 0 && forceOverrides.length === 0) {
         const hasColorMatch = prefOverrides.some(o => {
           const oType = (o.type || '').toUpperCase();
-          const oColor = (o.color || '').replace('#', '').toLowerCase().slice(0, 6);
-          return loadedFilaments.has(`${oType}:${oColor}`);
+          const oColors = colorAliases((o.color || '').replace('#', '').toLowerCase().slice(0, 6));
+          return oColors.some(c => loadedFilaments.has(`${oType}:${c}`));
         });
         if (!hasColorMatch) return false;
       }
