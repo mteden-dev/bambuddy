@@ -44,6 +44,14 @@ export function useStartQueueItem(overlayZIndex?: string) {
         setMissing({ itemId: variables.id, missing: (error.detail?.missing ?? []) as string[] });
         return;
       }
+      // Fork: Print Anyway cannot get past a forced colour with no tray.
+      if (error instanceof ApiError && error.status === 409 && error.code === 'forced_filament_missing') {
+        const missingNow = (error.detail?.missing ?? []) as string[];
+        setShort(null);
+        setMissing(null);
+        showToast(t('queue.toast.forcedFilamentMissing', { missing: missingNow.join(', ') }), 'error');
+        return;
+      }
       // The translated failure, plus the backend's own reason when it sent
       // a plain-string detail with a 4xx (not a structured or server error).
       const base = t('queue.toast.startFailed');
