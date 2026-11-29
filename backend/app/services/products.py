@@ -870,6 +870,13 @@ async def _order_tag_lookup(db: AsyncSession, orders: list[ProductOrder]) -> dic
     if base_ids:
         found = await db.execute(select(BaseOrder).where(BaseOrder.order_id.in_(set(base_ids.values()))))
         rows = {row.order_id: row for row in found.scalars()}
+    # An order entered by hand says what it is for by its product, on hover and in the chip's list.
+    product_names = {}
+    if orders:
+        found = await db.execute(
+            select(Product.id, Product.name).where(Product.id.in_({order.product_id for order in orders}))
+        )
+        product_names = dict(found.all())
     tags = {}
     for order in orders:
         base = rows.get(base_ids.get(order.id, -1))
@@ -890,9 +897,15 @@ async def _order_tag_lookup(db: AsyncSession, orders: list[ProductOrder]) -> dic
         else:
             text = (order.notes or "").strip()
             label = text[:24] or f"#{order.id}"
-            # No title that only repeats the label (the chip would read "#1 · #1").
-            title = text if text and text != label else ""
-            tags[order.id] = OrderTag(order.id, label, title, due=order.due_date)
+            # Its number (the Orders page lists it by it), what it is, and the notes the label cut;
+            # nothing that only repeats the label (the chip would read "#1 · #1").
+            title = [f"#{order.id}"] if label != f"#{order.id}" else []
+            name = product_names.get(order.product_id)
+            if name:
+                title.append(f"{name} ×{order.quantity}")
+            if text and text != label:
+                title.append(text)
+            tags[order.id] = OrderTag(order.id, label, " · ".join(title), due=order.due_date)
     return tags
 
 

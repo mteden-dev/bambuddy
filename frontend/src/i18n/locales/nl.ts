@@ -9423,6 +9423,8 @@ export default {
       notes: 'Notitie',
       hint: 'De open bestellingen van het product worden samen gepland: wachtende taken kunnen worden vervangen door grotere of kleinere platen.',
       addAndPlan: 'Toevoegen en plannen',
+      chooseProduct: 'Kies een product',
+      noPlates: '(geen platen)',
       saveAndPlan: 'Opslaan en plannen',
     },
     editor: {
@@ -9597,8 +9599,24 @@ export default {
     subtitle: 'Bestellingen uit Base en klare prints om te controleren',
     tabs: {
       base: 'Bestellingen uit Base',
+      manual: 'Handmatige bestellingen',
       qc: 'Te controleren',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Open',
+      closed: 'Klaar en geannuleerd',
+    },
+    newOrder: 'Nieuwe bestelling',
+    hint: 'Bestellingen die met de hand uit producten zijn geplaatst. De wachtrij labelt hun prints met dit nummer (#23) of de notitie.',
+    emptyOpen: 'Geen open handmatige bestellingen. Bestel een product hier of op de pagina Producten.',
+    emptyClosed: 'Nog geen afgeronde of geannuleerde handmatige bestellingen.',
+    loadFailed: 'De bestellingen konden niet worden geladen.',
+    printingOn: 'print op {{printers}}',
+    created: 'toegevoegd {{when}}',
+    openInList: 'Tonen in handmatige bestellingen',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

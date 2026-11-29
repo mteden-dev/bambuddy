@@ -399,9 +399,15 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     usunięte zadanie). Zamówienie z Base jest na stronie Produktów tylko do odczytu i prowadzi do
     swojego zamówienia: ilości i anulowania API odmawia (409), termin i notatki można zmienić.
     Produkt może mieć kilka płyt z jednego wieloplatowego pliku (każda płyta osobno). Zamówienie
-    wpisane ręcznie ma etykietę bez tytułu, gdy tytuł powtarzałby etykietę. Zamówienia mają pola `external_source`/`external_ref` na przyszłe zamówienia ze
+    wpisane ręcznie ma w kolejce etykietę „#15” (albo swoją notatkę), a tytuł na najechanie i lista
+    po dotknięciu mówią, co to jest: numer, produkt z ilością, notatka; dotknięcie prowadzi do zakładki
+    „Ręczne” na stronie Zamówienia (`/orders?manual=15`, `GET /products/orders`): wszystkie
+    zamówienia ręczne wszystkich produktów z postępem części, terminem, prognozą, drukarką, która
+    drukuje teraz, i płytami w kolejce (to samo okno „Płyty” co przy Base); tam też „Nowe zamówienie”
+    z wyborem produktu, zmiana i anulowanie. Numer „#15” jest też przy zamówieniu w panelu produktu.
+    Zamówienia mają pola `external_source`/`external_ref` na przyszłe zamówienia ze
     sklepu. **Zamówienia z Base** (base.com, osobna strona „Zamówienia” w pasku bocznym, zaraz
-    po Produktach, z zakładkami „Zamówienia z Base” i „Do sprawdzenia”; licznik do sprawdzenia
+    po Produktach, z zakładkami „Z Base”, „Ręczne” i „Do sprawdzenia”; licznik do sprawdzenia
     jest przy niej, a stare linki `/products?tab=base|qc` prowadzą tam,
     `services/base_sync.py`): co kilka minut Bambuddy czyta zamówienia z wybranych statusów
     (np. „Przyjęte do realizacji” i „DZIŚ / Jutro / Pojutrze / 3+ Dni”) i wybranych źródeł, potwierdzone od ustawionej daty (domyślnie

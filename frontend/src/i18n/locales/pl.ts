@@ -9508,6 +9508,8 @@ export default {
       notes: 'Notatka',
       hint: 'Otwarte zamówienia produktu planują się razem: czekające zadania mogą zostać zastąpione większymi albo mniejszymi płytami.',
       addAndPlan: 'Dodaj i zaplanuj',
+      chooseProduct: 'Produkt',
+      noPlates: '(brak płyt)',
       saveAndPlan: 'Zapisz i zaplanuj',
     },
     editor: {
@@ -9682,11 +9684,27 @@ export default {
   // Fork: orders from Base and the prints to check, on their own page.
   orders: {
     title: 'Zamówienia',
-    subtitle: 'Zamówienia z Base i wydruki do sprawdzenia',
+    subtitle: 'Zamówienia z Base, zamówienia ręczne i wydruki do sprawdzenia',
     tabs: {
-      base: 'Zamówienia z Base',
+      base: 'Z Base',
+      manual: 'Ręczne',
       qc: 'Do sprawdzenia',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Otwarte',
+      closed: 'Zrealizowane i anulowane',
+    },
+    newOrder: 'Nowe zamówienie',
+    hint: 'Zamówienia złożone ręcznie z produktów. W kolejce ich wydruki mają ten numer (#23) albo notatkę.',
+    emptyOpen: 'Brak otwartych zamówień ręcznych. Zamów produkt tutaj albo na stronie Produkty.',
+    emptyClosed: 'Nie ma jeszcze zrealizowanych ani anulowanych zamówień ręcznych.',
+    loadFailed: 'Nie udało się wczytać zamówień.',
+    printingOn: 'drukuje się na {{printers}}',
+    created: 'dodane {{when}}',
+    openInList: 'Pokaż w zamówieniach ręcznych',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

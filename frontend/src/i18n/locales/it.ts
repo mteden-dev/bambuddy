@@ -9357,6 +9357,8 @@ export default {
       notes: 'Nota',
       hint: 'Gli ordini aperti del prodotto vengono pianificati insieme: i lavori in attesa possono essere sostituiti da piatti più grandi o più piccoli.',
       addAndPlan: 'Aggiungi e pianifica',
+      chooseProduct: 'Prodotto',
+      noPlates: '(nessun piatto)',
       saveAndPlan: 'Salva e pianifica',
     },
     editor: {
@@ -9531,8 +9533,24 @@ export default {
     subtitle: 'Ordini da Base e stampe finite da controllare',
     tabs: {
       base: 'Ordini da Base',
+      manual: 'Ordini manuali',
       qc: 'Da controllare',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Aperti',
+      closed: 'Completati e annullati',
+    },
+    newOrder: 'Nuovo ordine',
+    hint: 'Ordini fatti a mano dai prodotti. La coda etichetta le loro stampe con questo numero (#23) o con la nota.',
+    emptyOpen: 'Nessun ordine manuale aperto. Ordina un prodotto qui o nella pagina Prodotti.',
+    emptyClosed: 'Ancora nessun ordine manuale completato o annullato.',
+    loadFailed: 'Impossibile caricare gli ordini.',
+    printingOn: 'in stampa su {{printers}}',
+    created: 'aggiunto {{when}}',
+    openInList: 'Mostra negli ordini manuali',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

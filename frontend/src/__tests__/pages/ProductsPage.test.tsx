@@ -31,7 +31,7 @@ describe('ProductsPage', () => {
     render(<ProductsPage />);
     expect(screen.getByRole('heading', { level: 1, name: 'Products' })).toBeInTheDocument();
     expect(await screen.findByText('No products yet')).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Orders from Base' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'From Base' })).toBeNull();
   });
 
   it('reads the products again when the app says a plan was made elsewhere', async () => {

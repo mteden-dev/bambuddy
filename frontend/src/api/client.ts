@@ -4873,6 +4873,30 @@ export interface BaseOrderProgress {
   parts: { part_id: number; name: string; ready: number; needed: number; on_hand: number; missing: number }[];
 }
 
+/** Fork (products): an order entered by hand, on the Orders page's "Manual orders" tab. */
+export interface ManualOrder {
+  id: number;
+  /** As the queue labels its prints: its notes (cut short), else "#<id>". */
+  label: string;
+  product_id: number;
+  product_name: string;
+  has_thumbnail: boolean;
+  thumbnail_version: string | null;
+  quantity: number;
+  due_date: string | null;
+  notes: string | null;
+  status: 'open' | 'done' | 'cancelled';
+  created_at: string | null;
+  completed_at: string | null;
+  units_ready: number;
+  parts: BaseOrderProgress['parts'];
+  estimated_ready_at: string | null;
+  no_estimate_reason?: ProductNoEstimateReason | null;
+  /** The plan's waiting and printing plates for it, and the printers printing one now. */
+  plates: number;
+  printing_on: string[];
+}
+
 /** Fork (Base sync): what withdrawing an order would do (worked out, nothing saved). */
 export interface BaseWithdrawPiece {
   part_id: number;
@@ -8318,6 +8342,10 @@ export const api = {
   getBaseOrderCounts: () => request<BaseOrderCounts>('/base-sync/orders/counts'),
   /** The plates the plan prints for an order: where, when, the filament, and the printers to prefer. */
   getBaseOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/base-sync/orders/${orderId}/plates`),
+  // Fork (products): orders entered by hand, of every product (open, or the last done and cancelled).
+  getManualOrders: (state: 'open' | 'closed' = 'open') =>
+    request<ManualOrder[]>(`/products/orders?state=${state}`),
+  getManualOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/products/orders/${orderId}/plates`),
   getBaseSkus: () => request<BaseSkus>('/base-sync/skus'),
   mapBaseSku: (sku: string, data: { product_id: number | null; units?: number }) =>
     request<BaseSkus['mapped'][number]>(`/base-sync/skus/${encodeURIComponent(sku)}`, {

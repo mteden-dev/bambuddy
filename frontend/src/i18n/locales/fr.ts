@@ -9358,6 +9358,8 @@ export default {
       notes: 'Remarque',
       hint: 'Les commandes ouvertes du produit sont planifiées ensemble : les tâches en attente peuvent être remplacées par des plateaux plus grands ou plus petits.',
       addAndPlan: 'Ajouter et planifier',
+      chooseProduct: 'Produit',
+      noPlates: '(aucun plateau)',
       saveAndPlan: 'Enregistrer et planifier',
     },
     editor: {
@@ -9532,8 +9534,24 @@ export default {
     subtitle: 'Commandes de Base et impressions terminées à vérifier',
     tabs: {
       base: 'Commandes de Base',
+      manual: 'Commandes manuelles',
       qc: 'À vérifier',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Ouvertes',
+      closed: 'Terminées et annulées',
+    },
+    newOrder: 'Nouvelle commande',
+    hint: 'Commandes passées à la main depuis les produits. La file d\'attente étiquette leurs impressions avec ce numéro (#23) ou la note.',
+    emptyOpen: 'Aucune commande manuelle ouverte. Commandez un produit ici ou sur la page Produits.',
+    emptyClosed: 'Aucune commande manuelle terminée ou annulée pour l\'instant.',
+    loadFailed: 'Impossible de charger les commandes.',
+    printingOn: 'en impression sur {{printers}}',
+    created: 'ajoutée {{when}}',
+    openInList: 'Voir dans les commandes manuelles',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

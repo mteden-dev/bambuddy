@@ -9371,6 +9371,8 @@ export default {
       notes: 'メモ',
       hint: '製品の未完了の注文はまとめて計画されます。待機中のジョブは大きい、または小さいプレートに置き換わることがあります。',
       addAndPlan: '追加して計画',
+      chooseProduct: '製品',
+      noPlates: '（プレートなし）',
       saveAndPlan: '保存して計画',
     },
     editor: {
@@ -9545,8 +9547,24 @@ export default {
     subtitle: 'Base の注文と確認待ちの完成した印刷',
     tabs: {
       base: 'Baseの注文',
+      manual: '手動注文',
       qc: '確認待ち',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: '未完了',
+      closed: '完了・キャンセル',
+    },
+    newOrder: '新規注文',
+    hint: '製品から手動で作成した注文です。キューではこの番号（#23）またはメモで印刷が表示されます。',
+    emptyOpen: '未完了の手動注文はありません。ここか製品ページで製品を注文してください。',
+    emptyClosed: '完了またはキャンセルされた手動注文はまだありません。',
+    loadFailed: '注文を読み込めませんでした。',
+    printingOn: '{{printers}} で印刷中',
+    created: '{{when}} に追加',
+    openInList: '手動注文で表示',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

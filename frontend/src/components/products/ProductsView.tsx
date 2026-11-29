@@ -501,6 +501,16 @@ function ProductDetailPanel({ productId, canEdit, timeFormat, onEditOrder, onPla
                   <div key={order.id} className="rounded-lg border border-bambu-dark-tertiary p-3">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="text-white font-medium">
+                        {/* The number the queue labels its prints with (an order entered by hand). */}
+                        {baseId == null && (
+                          <Link
+                            to={`/orders?manual=${order.id}`}
+                            className="text-bambu-green hover:underline mr-1.5 tabular-nums"
+                            title={t('manualOrders.openInList')}
+                          >
+                            #{order.id}
+                          </Link>
+                        )}
                         {t('products.orderLine', { quantity: order.quantity, ready: order.units_ready })}
                       </span>
                       {order.due_date && (

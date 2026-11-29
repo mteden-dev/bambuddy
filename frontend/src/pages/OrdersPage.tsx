@@ -1,21 +1,24 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardCheck, ShoppingBag, ShoppingCart } from 'lucide-react';
+import { ClipboardCheck, Hand, ShoppingBag, ShoppingCart } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { BaseOrdersView } from '../components/products/BaseOrdersView';
+import { ManualOrdersView } from '../components/products/ManualOrdersView';
 import { ProductQcView } from '../components/products/ProductQc';
 import { useProductsReplanned } from '../components/products/useProductsReplanned';
 
-type Tab = 'base' | 'qc';
-const TABS: Tab[] = ['base', 'qc'];
+type Tab = 'base' | 'manual' | 'qc';
+const TABS: Tab[] = ['base', 'manual', 'qc'];
 const TAB_KEY = 'orders.activeTab';
 
 function initialTab(): Tab {
   const search = new URLSearchParams(window.location.search);
   // A link to one order (?order=<Base id>) opens the orders.
   if (search.get('order')) return 'base';
+  // A queue chip of an order entered by hand (?manual=<product order id>) opens those.
+  if (search.get('manual')) return 'manual';
   const url = search.get('tab');
   if (TABS.includes(url as Tab)) return url as Tab;
   try {
@@ -28,8 +31,9 @@ function initialTab(): Tab {
 
 /**
  * Fork (Base sync): orders on their own page, next to Products in the
- * sidebar: orders from Base (base.com) in the first tab, finished prints of
- * products to check in the second. See components/products.
+ * sidebar: orders from Base (base.com) in the first tab, orders entered by
+ * hand (from products) in the second, finished prints of products to check in
+ * the third. See components/products.
  */
 export function OrdersPage() {
   const { t } = useTranslation();
@@ -64,6 +68,7 @@ export function OrdersPage() {
       <div className="flex gap-1 border-b border-bambu-dark-tertiary mb-6 overflow-x-auto" role="tablist">
         {([
           { id: 'base' as const, label: t('orders.tabs.base'), icon: ShoppingBag },
+          { id: 'manual' as const, label: t('orders.tabs.manual'), icon: Hand },
           { id: 'qc' as const, label: t('orders.tabs.qc'), icon: ClipboardCheck, count: toCheck?.length ?? 0 },
         ] as { id: Tab; label: string; icon: typeof ShoppingBag; count?: number }[]).map(({ id, label, icon: Icon, count }) => (
           <button
@@ -87,6 +92,7 @@ export function OrdersPage() {
         ))}
       </div>
       {tab === 'base' && <BaseOrdersView hasPermission={hasPermission} />}
+      {tab === 'manual' && <ManualOrdersView hasPermission={hasPermission} />}
       {tab === 'qc' && <ProductQcView hasPermission={hasPermission} />}
     </div>
   );

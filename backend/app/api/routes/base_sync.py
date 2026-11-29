@@ -15,7 +15,14 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from backend.app.api.routes.products import AlsoReplanned, also_replanned
+from backend.app.api.routes.products import (
+    AlsoReplanned,
+    OrderPlateOut,
+    ProductProgress,
+    also_replanned,
+    order_plates_out,
+    order_progress,
+)
 from backend.app.core.auth import RequirePermissionIfAuthEnabled, require_ownership_permission
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
@@ -219,31 +226,6 @@ class ProductOrderRef(BaseModel):
     status: str
 
 
-class PartProgress(BaseModel):
-    part_id: int
-    name: str
-    # Pieces there for the order now (stock, printed), of the ones it needs.
-    ready: int
-    needed: int
-    # Of them, put in as on hand for this order (from the shelf).
-    on_hand: int = 0
-    # Pieces it needs that are neither there nor coming from a job in the queue
-    # (its print was deleted, cancelled or stopped): sending it again plans them.
-    missing: int = 0
-
-
-class ProductProgress(BaseModel):
-    product_id: int
-    product_order_id: int
-    status: str
-    units: int
-    units_ready: int
-    estimated_ready_at: UTCDatetime = None
-    # Why an open one has no estimate: "no_printer", "held" or "nothing_queued"; None with one.
-    no_estimate_reason: str | None = None
-    parts: list[PartProgress]
-
-
 class DraftOut(BaseModel):
     # product id -> products held back; part id -> pieces on hand; line key -> units had
     # (saved, not applied yet).
@@ -312,7 +294,7 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
         ]
         for order_id, found in product_orders.items()
     }
-    progress = await _progress(
+    progress = await order_progress(
         db, [po for row in rows if row.state == "accepted" for po in product_orders.get(row.order_id, [])]
     )
     result = []
@@ -470,69 +452,6 @@ def _ready(row: BaseOrder, skus: dict[str, svc.SkuTarget], wanted: dict[int, int
     held = svc.held_products(row)
     done = {r.product_id for r in live}
     return all(product_id in done for product_id, n in wanted.items() if n - held.get(product_id, 0) > 0)
-
-
-async def _progress(db: AsyncSession, orders: list[ProductOrder]) -> dict[int, ProductProgress]:
-    """Product order id -> its parts there of the ones it needs, and when it is expected (open ones)."""
-    from backend.app.services import product_planner as planner
-    from backend.app.services.queue_forecast import build_queue_forecast
-
-    result: dict[int, ProductProgress] = {}
-    live = [po for po in orders if po.status in ("open", "done")]
-    forecast = None
-    for product_id in sorted({po.product_id for po in live}):
-        product = await product_service.load_product(db, product_id)
-        if product is None:
-            continue
-        specs = product_service.part_specs(product)
-        names = {p.id: p.name for p in product.parts}
-        open_rows = await product_service.open_orders(db, product_id)
-        pool = await product_service.stock_pool(db, product)
-        needs = product_service.needs_of(open_rows)
-        allocation = planner.allocate(specs, pool, needs)
-        # The same with the pieces still coming from the queue: what is left over is missing.
-        coming = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
-        part_ids = {spec.id for spec in specs}
-        for job in await product_service.queued_jobs(db, product_id):
-            planner.pool_add(coming, product_service.piece_printer(job), product_service.counted_pieces(job, part_ids))
-        with_queue = planner.allocate(specs, coming, needs)
-        estimates: dict = {}
-        reasons: dict = {}
-        if open_rows:
-            if forecast is None:
-                forecast = await build_queue_forecast(db)
-            estimates, reasons = await product_service.order_forecast(db, product, pool, open_rows, forecast)
-        for po in (po for po in live if po.product_id == product_id):
-            done = po.status == "done"
-            parts = [
-                PartProgress(
-                    part_id=spec.id,
-                    name=names.get(spec.id, ""),
-                    ready=(
-                        po.quantity * spec.per_unit
-                        if done
-                        else min(allocation.pieces.get(po.id, {}).get(spec.id, 0), po.quantity * spec.per_unit)
-                    ),
-                    needed=po.quantity * spec.per_unit,
-                    missing=(
-                        0
-                        if done
-                        else max(0, po.quantity * spec.per_unit - with_queue.pieces.get(po.id, {}).get(spec.id, 0))
-                    ),
-                )
-                for spec in specs
-            ]
-            result[po.id] = ProductProgress(
-                product_id=product_id,
-                product_order_id=po.id,
-                status=po.status,
-                units=po.quantity,
-                units_ready=po.quantity if done else allocation.units.get(po.id, 0),
-                estimated_ready_at=None if done else _utc(estimates.get(po.id)),
-                no_estimate_reason=None if done else reasons.get(po.id),
-                parts=parts,
-            )
-    return result
 
 
 @router.get("/orders/counts")
@@ -822,69 +741,6 @@ async def requeue_order(
     return await _order_answer(db, order_id, done)
 
 
-class PlatePieceOut(BaseModel):
-    part_id: int
-    name: str
-    pieces: int
-
-
-class PlateFilamentOut(BaseModel):
-    type: str
-    color: str
-    grams: float
-    # The tray it takes (global tray id); None when no spool on the printer holds it.
-    tray: int | None = None
-    # Grams left on the spool after the plate; None when not known.
-    left: float | None = None
-    # "load" (no spool holds it) or "change" (the spool runs out first) before the plate.
-    swap: str | None = None
-
-
-class PlatePrinterOut(BaseModel):
-    id: int
-    name: str
-    # Can take work now (connected, or an Auto On plug wakes it).
-    available: bool
-
-
-class OrderPlateOut(BaseModel):
-    job_id: int
-    queue_item_id: int | None
-    product_id: int
-    product_name: str
-    library_file_id: int | None = None
-    filename: str | None = None
-    plate_index: int | None = None
-    has_thumbnail: bool = False
-    pieces: list[PlatePieceOut]
-    # "planned" (waiting in the queue) or "printing".
-    status: str
-    # Prints matched parts: pinned to its printer.
-    pinned: bool = False
-    by_hand: bool = False
-    moved: bool = False
-    printer_id: int | None = None
-    printer_name: str | None = None
-    # From the queue forecast (a printing plate: its end only).
-    start: UTCDatetime = None
-    end: UTCDatetime = None
-    preferred_printer_id: int | None = None
-    # Why it is not on the preferred printer: earlier, filament, unavailable, pieces.
-    overruled: str | None = None
-    overruled_by_s: int = 0
-    swap: str | None = None
-    filament: list[PlateFilamentOut] = Field(default_factory=list)
-    # The printers it may be preferred on: enabled, of the file's model, allowed by its tags.
-    printers: list[PlatePrinterOut] = Field(default_factory=list)
-    # A preferred printer can be set: a waiting plate of the plan's, not queued or moved by hand.
-    editable: bool = False
-    # The orders it prints for (one plate may print for several).
-    orders: list[str] = Field(default_factory=list)
-    # The time the plan used (its queue job's); learned: from the plate's history, not the slicer's.
-    planned_seconds: int | None = None
-    learned: bool = False
-
-
 @router.get("/orders/{order_id}/plates", response_model=list[OrderPlateOut])
 async def order_plates(order_id: int, db: AsyncSession = Depends(get_db, scope="function"), _=ReadAccess):
     """The plates the plan prints for an order, the printing ones first, then by forecast start.
@@ -893,55 +749,9 @@ async def order_plates(order_id: int, db: AsyncSession = Depends(get_db, scope="
     after it, and the printers it may be preferred on
     (``PUT /products/jobs/{job_id}/preference``).
     """
-    from backend.app.models.printer import Printer
-
     await _get_order(db, order_id)
     product_orders = {po.id for po in await svc.product_orders_of(db, order_id) if po.status == "open"}
-    plates = await product_service.order_plates(db, product_orders)
-    names = dict((await db.execute(select(Printer.id, Printer.name))).all())
-    times = await product_service.planned_times(db, [entry.job for entry in plates])
-    result = []
-    for entry in plates:
-        job, plate, product = entry.job, entry.plate, entry.product
-        info = job.plan_info or {}
-        # A shared plate prints for several products: their pieces are named by product.
-        part_names = product_service.piece_names(entry.products)
-        library_file = plate.library_file if plate is not None else None
-        result.append(
-            OrderPlateOut(
-                job_id=job.id,
-                queue_item_id=job.queue_item_id,
-                product_id=product.id,
-                product_name=" + ".join(p.name for p in entry.products),
-                library_file_id=library_file.id if library_file is not None else None,
-                filename=library_file.filename if library_file is not None else None,
-                plate_index=plate.plate_id if plate is not None else None,
-                has_thumbnail=bool(library_file is not None and library_file.thumbnail_path),
-                pieces=[
-                    PlatePieceOut(part_id=part_id, name=part_names.get(part_id, f"#{part_id}"), pieces=n)
-                    for part_id, n in product_service.job_pieces(job, set(part_names))
-                ],
-                status=entry.status,
-                pinned=bool(job.pinned),
-                by_hand=bool(job.by_hand),
-                moved=entry.moved,
-                printer_id=entry.printer_id,
-                printer_name=names.get(entry.printer_id) if entry.printer_id is not None else None,
-                start=_utc(entry.start),
-                end=_utc(entry.end),
-                preferred_printer_id=job.preferred_printer_id,
-                overruled=info.get("overruled") if job.preferred_printer_id is not None else None,
-                overruled_by_s=int(info.get("overruled_by_s") or 0),
-                swap=info.get("swap"),
-                filament=[PlateFilamentOut(**f) for f in info.get("filament") or [] if isinstance(f, dict)],
-                printers=[PlatePrinterOut(id=c.printer_id, name=c.name, available=c.available) for c in entry.choices],
-                editable=entry.status == "planned" and not job.by_hand and not entry.moved,
-                orders=[tag.label for tag in entry.orders],
-                planned_seconds=times.get(job.id, (None, False))[0],
-                learned=times.get(job.id, (None, False))[1],
-            )
-        )
-    return result
+    return await order_plates_out(db, product_orders)
 
 
 class SkipIn(BaseModel):

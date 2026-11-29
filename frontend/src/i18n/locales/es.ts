@@ -9380,6 +9380,8 @@ export default {
       notes: 'Nota',
       hint: 'Los pedidos abiertos del producto se planifican juntos: los trabajos en espera pueden sustituirse por placas más grandes o más pequeñas.',
       addAndPlan: 'Añadir y planificar',
+      chooseProduct: 'Producto',
+      noPlates: '(sin placas)',
       saveAndPlan: 'Guardar y planificar',
     },
     editor: {
@@ -9554,8 +9556,24 @@ export default {
     subtitle: 'Pedidos de Base e impresiones terminadas por revisar',
     tabs: {
       base: 'Pedidos de Base',
+      manual: 'Pedidos manuales',
       qc: 'Por revisar',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Abiertos',
+      closed: 'Completados y cancelados',
+    },
+    newOrder: 'Nuevo pedido',
+    hint: 'Pedidos hechos a mano a partir de productos. La cola etiqueta sus impresiones con este número (#23) o con la nota.',
+    emptyOpen: 'No hay pedidos manuales abiertos. Pide un producto aquí o en la página Productos.',
+    emptyClosed: 'Aún no hay pedidos manuales completados ni cancelados.',
+    loadFailed: 'No se pudieron cargar los pedidos.',
+    printingOn: 'imprimiendo en {{printers}}',
+    created: 'añadido {{when}}',
+    openInList: 'Ver en pedidos manuales',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

@@ -9372,6 +9372,8 @@ export default {
       notes: 'Notiz',
       hint: 'Die offenen Bestellungen eines Produkts werden zusammen geplant: Wartende Aufträge können durch größere oder kleinere Platten ersetzt werden.',
       addAndPlan: 'Hinzufügen und planen',
+      chooseProduct: 'Produkt',
+      noPlates: '(keine Platten)',
       saveAndPlan: 'Speichern und planen',
     },
     editor: {
@@ -9546,8 +9548,24 @@ export default {
     subtitle: 'Bestellungen aus Base und fertige Drucke zum Prüfen',
     tabs: {
       base: 'Bestellungen aus Base',
+      manual: 'Manuelle Bestellungen',
       qc: 'Zu prüfen',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Offen',
+      closed: 'Erledigt und storniert',
+    },
+    newOrder: 'Neue Bestellung',
+    hint: 'Von Hand aus Produkten aufgegebene Bestellungen. Die Warteschlange beschriftet ihre Drucke mit dieser Nummer (#23) oder der Notiz.',
+    emptyOpen: 'Keine offenen manuellen Bestellungen. Bestelle ein Produkt hier oder auf der Produktseite.',
+    emptyClosed: 'Noch keine erledigten oder stornierten manuellen Bestellungen.',
+    loadFailed: 'Die Bestellungen konnten nicht geladen werden.',
+    printingOn: 'druckt auf {{printers}}',
+    created: 'angelegt {{when}}',
+    openInList: 'In manuellen Bestellungen zeigen',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

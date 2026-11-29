@@ -9299,6 +9299,8 @@ export default {
       notes: 'Not',
       hint: 'Ürünün açık siparişleri birlikte planlanır: bekleyen işler daha büyük ya da daha küçük plakalarla değiştirilebilir.',
       addAndPlan: 'Ekle ve planla',
+      chooseProduct: 'Ürün',
+      noPlates: '(plaka yok)',
       saveAndPlan: 'Kaydet ve planla',
     },
     editor: {
@@ -9473,8 +9475,24 @@ export default {
     subtitle: 'Base siparişleri ve kontrol edilecek biten baskılar',
     tabs: {
       base: 'Base siparişleri',
+      manual: 'Manuel siparişler',
       qc: 'Kontrol edilecek',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Açık',
+      closed: 'Tamamlanan ve iptal edilen',
+    },
+    newOrder: 'Yeni sipariş',
+    hint: 'Ürünlerden elle verilen siparişler. Kuyruk baskılarını bu numarayla (#23) ya da notla gösterir.',
+    emptyOpen: 'Açık manuel sipariş yok. Buradan veya Ürünler sayfasından ürün sipariş edin.',
+    emptyClosed: 'Henüz tamamlanan veya iptal edilen manuel sipariş yok.',
+    loadFailed: 'Siparişler yüklenemedi.',
+    printingOn: '{{printers}} üzerinde basılıyor',
+    created: '{{when}} eklendi',
+    openInList: 'Manuel siparişlerde göster',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

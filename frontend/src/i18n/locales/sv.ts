@@ -9454,6 +9454,8 @@ errors: {
       notes: 'Anteckning',
       hint: 'Produktens öppna beställningar planeras tillsammans: väntande jobb kan ersättas av större eller mindre plattor.',
       addAndPlan: 'Lägg till och planera',
+      chooseProduct: 'Produkt',
+      noPlates: '(inga plattor)',
       saveAndPlan: 'Spara och planera',
     },
     editor: {
@@ -9628,8 +9630,24 @@ errors: {
     subtitle: 'Beställningar från Base och färdiga utskrifter att kontrollera',
     tabs: {
       base: 'Beställningar från Base',
+      manual: 'Manuella beställningar',
       qc: 'Att kontrollera',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Öppna',
+      closed: 'Klara och avbrutna',
+    },
+    newOrder: 'Ny beställning',
+    hint: 'Beställningar lagda för hand från produkter. Kön märker deras utskrifter med detta nummer (#23) eller anteckningen.',
+    emptyOpen: 'Inga öppna manuella beställningar. Beställ en produkt här eller på sidan Produkter.',
+    emptyClosed: 'Inga klara eller avbrutna manuella beställningar ännu.',
+    loadFailed: 'Beställningarna kunde inte läsas in.',
+    printingOn: 'skrivs ut på {{printers}}',
+    created: 'tillagd {{when}}',
+    openInList: 'Visa i manuella beställningar',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

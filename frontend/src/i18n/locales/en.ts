@@ -9425,6 +9425,8 @@ export default {
       notes: 'Note',
       hint: 'The product\'s open orders are planned together: waiting jobs may be replaced by bigger or smaller plates.',
       addAndPlan: 'Add and plan',
+      chooseProduct: 'Product',
+      noPlates: '(no plates)',
       saveAndPlan: 'Save and plan',
     },
     editor: {
@@ -9596,11 +9598,27 @@ export default {
   // Fork: orders from Base and the prints to check, on their own page.
   orders: {
     title: 'Orders',
-    subtitle: 'Orders from Base and the finished prints to check',
+    subtitle: 'Orders from Base, manual orders and the finished prints to check',
     tabs: {
-      base: 'Orders from Base',
+      base: 'From Base',
+      manual: 'Manual',
       qc: 'To check',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Open',
+      closed: 'Done and cancelled',
+    },
+    newOrder: 'New order',
+    hint: 'Orders placed by hand from products. The queue labels their prints with this number (#23) or with the note.',
+    emptyOpen: 'No open manual orders. Order a product here or on the Products page.',
+    emptyClosed: 'No done or cancelled manual orders yet.',
+    loadFailed: 'Could not load the orders.',
+    printingOn: 'printing on {{printers}}',
+    created: 'added {{when}}',
+    openInList: 'Show in manual orders',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

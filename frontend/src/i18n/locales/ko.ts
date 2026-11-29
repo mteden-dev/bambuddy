@@ -8995,6 +8995,8 @@ export default {
       notes: '메모',
       hint: '제품의 진행 중인 주문은 함께 계획됩니다. 대기 중인 작업은 더 크거나 작은 플레이트로 바뀔 수 있습니다.',
       addAndPlan: '추가하고 계획',
+      chooseProduct: '제품',
+      noPlates: '(플레이트 없음)',
       saveAndPlan: '저장하고 계획',
     },
     editor: {
@@ -9169,8 +9171,24 @@ export default {
     subtitle: 'Base 주문과 확인할 완성된 출력물',
     tabs: {
       base: 'Base 주문',
+      manual: '수동 주문',
       qc: '확인 대기',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: '진행 중',
+      closed: '완료 및 취소',
+    },
+    newOrder: '새 주문',
+    hint: '제품에서 직접 넣은 주문입니다. 대기열은 이 번호(#23) 또는 메모로 출력물을 표시합니다.',
+    emptyOpen: '진행 중인 수동 주문이 없습니다. 여기나 제품 페이지에서 제품을 주문하세요.',
+    emptyClosed: '아직 완료되거나 취소된 수동 주문이 없습니다.',
+    loadFailed: '주문을 불러오지 못했습니다.',
+    printingOn: '{{printers}}에서 출력 중',
+    created: '{{when}} 추가됨',
+    openInList: '수동 주문에서 보기',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

@@ -9060,6 +9060,8 @@ export default {
       notes: 'Заметка',
       hint: 'Открытые заказы изделия планируются вместе: ожидающие задания могут замениться столами побольше или поменьше.',
       addAndPlan: 'Добавить и спланировать',
+      chooseProduct: 'Продукт',
+      noPlates: '(нет пластин)',
       saveAndPlan: 'Сохранить и спланировать',
     },
     editor: {
@@ -9237,8 +9239,24 @@ export default {
     subtitle: 'Заказы из Base и готовые печати для проверки',
     tabs: {
       base: 'Заказы из Base',
+      manual: 'Ручные заказы',
       qc: 'На проверку',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: 'Открытые',
+      closed: 'Выполненные и отменённые',
+    },
+    newOrder: 'Новый заказ',
+    hint: 'Заказы, созданные вручную из продуктов. В очереди их печати помечены этим номером (#23) или заметкой.',
+    emptyOpen: 'Нет открытых ручных заказов. Закажите продукт здесь или на странице «Продукты».',
+    emptyClosed: 'Выполненных или отменённых ручных заказов пока нет.',
+    loadFailed: 'Не удалось загрузить заказы.',
+    printingOn: 'печатается на {{printers}}',
+    created: 'добавлен {{when}}',
+    openInList: 'Показать в ручных заказах',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

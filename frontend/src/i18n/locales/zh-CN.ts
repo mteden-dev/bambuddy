@@ -9355,6 +9355,8 @@ export default {
       notes: '备注',
       hint: '产品的未完成订单会一起规划：等待中的任务可能会被更大或更小的打印板替换。',
       addAndPlan: '添加并规划',
+      chooseProduct: '产品',
+      noPlates: '（无打印板）',
       saveAndPlan: '保存并规划',
     },
     editor: {
@@ -9529,8 +9531,24 @@ export default {
     subtitle: 'Base 订单和待检查的已完成打印',
     tabs: {
       base: '来自 Base 的订单',
+      manual: '手动订单',
       qc: '待检查',
     },
+  },
+  // Fork: orders entered by hand, of every product (components/products/ManualOrdersView.tsx).
+  manualOrders: {
+    filter: {
+      open: '未完成',
+      closed: '已完成和已取消',
+    },
+    newOrder: '新订单',
+    hint: '从产品手动下的订单。队列用此编号（#23）或备注标记它们的打印。',
+    emptyOpen: '没有未完成的手动订单。在这里或产品页面订购产品。',
+    emptyClosed: '还没有已完成或已取消的手动订单。',
+    loadFailed: '无法加载订单。',
+    printingOn: '正在 {{printers}} 上打印',
+    created: '{{when}} 添加',
+    openInList: '在手动订单中显示',
   },
   // Fork: orders from Base (base.com), read-only (services/base_sync.py).
   baseSync: {

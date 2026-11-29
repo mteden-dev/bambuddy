@@ -17,9 +17,11 @@ interface OrderLabelChipProps {
 
 const DOT: Record<string, string> = { allegro: 'bg-[#FF5A00]', shop: 'bg-sky-400' };
 
-/** Opens an order on the Orders page, through the router's history (no router needed here). */
-function openOrder(baseOrderId: number) {
-  window.history.pushState({}, '', `/orders?order=${baseOrderId}`);
+/** Opens an order on the Orders page, through the router's history (no router needed here):
+ * a Base order on its tab, one entered by hand on the manual orders tab. */
+function openOrder(tag: ProductOrderTag) {
+  const query = tag.base_order_id != null ? `order=${tag.base_order_id}` : `manual=${tag.product_order_id}`;
+  window.history.pushState({}, '', `/orders?${query}`);
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
@@ -48,8 +50,9 @@ function useLines(entry: ProductJobOrders | undefined) {
  * Fork (products): which order a print is for, next to the job in the queue,
  * its timeline details and on the printer card: an Allegro nick or a shop's
  * number, "+N" for more orders on one plate, "for stock" for none. The Base
- * order id shows on hover; a click (a tap on an iPad) lists them, each a link
- * to its order.
+ * order id shows on hover (for one entered by hand: its number and product);
+ * a click (a tap on an iPad) lists them, each a link to its order (the Base
+ * tab, or the tab of orders entered by hand).
  */
 export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLabelChipProps) {
   const { t } = useTranslation();
@@ -74,9 +77,7 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
   const text = jobOrdersText(entry, t('products.orderLabel.forStock'));
   if (!entry || !text) return null;
   const main = lines[0]?.tag;
-  const goTo = (tag: ProductOrderTag) => {
-    if (tag.base_order_id != null) openOrder(tag.base_order_id);
-  };
+  const goTo = (tag: ProductOrderTag) => openOrder(tag);
 
   // On touch both are 44 px to tap: list rows by their height (no fill, so they look the same),
   // the filled chip by an invisible area around it.
@@ -90,9 +91,8 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
             <li key={tag.product_order_id}>
               <button
                 type="button"
-                disabled={tag.base_order_id == null}
                 onClick={() => goTo(tag)}
-                className="flex items-center gap-1.5 any-pointer-coarse:min-h-[44px] text-left text-white hover:underline disabled:no-underline disabled:cursor-default"
+                className="flex items-center gap-1.5 any-pointer-coarse:min-h-[44px] text-left text-white hover:underline"
               >
                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${DOT[tag.source_kind ?? ''] ?? 'bg-bambu-gray'}`} />
                 <span className={urgency(tag)}>{line}</span>
@@ -135,13 +135,12 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
             <button
               key={tag.product_order_id}
               type="button"
-              disabled={tag.base_order_id == null}
               onClick={() => goTo(tag)}
-              className="w-full flex items-center gap-2 px-2 min-h-[44px] text-left text-xs rounded hover:bg-bambu-dark-tertiary disabled:hover:bg-transparent"
+              className="w-full flex items-center gap-2 px-2 min-h-[44px] text-left text-xs rounded hover:bg-bambu-dark-tertiary"
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${DOT[tag.source_kind ?? ''] ?? 'bg-bambu-gray'}`} />
               <span className={`flex-1 min-w-0 ${urgency(tag)}`}>{line}</span>
-              {tag.base_order_id != null && <ChevronRight className="w-4 h-4 text-bambu-gray shrink-0" />}
+              <ChevronRight className="w-4 h-4 text-bambu-gray shrink-0" />
             </button>
           ))}
           <span className="block px-2 py-1.5 text-[11px] text-bambu-gray">{t('products.orderLabel.planned')}</span>
