@@ -497,10 +497,10 @@ def needs_print(order: BaseOrder, skus: dict[str, SkuTarget], had: dict[str, int
     result = []
     for line in lines:
         target = skus.get(str(line.get("sku") or "").casefold())
-        if target is not None and target.product_id is None:
-            continue
-        if target is not None and held.get(target.product_id, 0) >= wanted.get(target.product_id, 0):
-            continue
+        if target is not None:
+            product_id = target.product_id
+            if product_id is None or held.get(product_id, 0) >= wanted.get(product_id, 0):
+                continue
         result.append(line)
     return result
 
