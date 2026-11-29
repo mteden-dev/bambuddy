@@ -468,6 +468,26 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
   - `:<wersja>-custom-<sha>` – konkretny build, do przypięcia lub cofnięcia.
 
 Branch `custom` bazuje na **wydaniach** (`main` / tagi `vX.Y.Z`), nie na `dev`.
+  - **ślad decyzji kolejki** (`services/decision_trace.py`, tabela `custom_decision_traces`):
+    każdy przebieg kolejki zapisuje, co zrobił z każdym zadaniem (`queue.select`: wybrana
+    drukarka albo powód czekania) i **każdą drukarkę, którą rozważył**, z werdyktem i kodem
+    powodu (drukuje i ile zostało, stół niepotwierdzony, zajęta w tym przebiegu przez zadanie #N,
+    offline, brak filamentu, zła dysza, tagi, rezerwacja na inną, poza lokalizacją, „dalej w
+    kolejności”), do tego dobór traya AMS dla każdego slotu z alternatywami (`ams.mapping`),
+    kontrolę filamentu slot po slocie z gramami (`filament.deficit`), odczyt modelu z pliku przed
+    wysłaniem (`guard.model`) i wynik wysyłki (`dispatch.result`: wysłano, błąd, odmowa uploadu,
+    watchdog). Wiersz powstaje tylko, gdy decyzja się zmienia (odcisk bez liczb, które rosną co
+    przebieg); ta sama decyzja tylko podbija `repeat_count` i `last_seen_at`, więc zadanie
+    czekające godzinami to jeden wiersz. Identyfikator przebiegu (`q-xxxxxx`) jest też trace id
+    linii `bambuddy.log` z tego przebiegu i z uploadów, które uruchomił. Wiersze trzyma 30 dni.
+    Rejestrowanie niczego nie zmienia w decyzjach (test porównuje przebieg z zapisem i bez) i
+    nie zatrzyma kolejki (każdy błąd jest połykany, zapis raz na przebieg we własnej sesji).
+    Odczyt (uprawnienie `system:read`, klucz API z „odczyt statusu”):
+    `GET /api/v1/decisions?queue_item_id=&printer_id=&kind=&pass_id=&since=&format=text`,
+    `GET /api/v1/decisions/explain/queue-item/{id}` (oś czasu zadania tekstem) i
+    `GET /api/v1/decisions/explain/printer/{id}?hours=24`; ostatnia doba trafia też do paczki
+    wsparcia (`decision-trace.txt`, z nazwami ocenzurowanymi jak w logu). Każdy wiersz ma
+    `code_version` (wersja + commit, a w obrazie bez gita skrót `print_scheduler.py`),
 Dzięki temu baza danych dostaje tylko migracje z wydanych wersji i zawsze można
 wrócić na oficjalny obraz tej samej lub nowszej wersji. Poprawki dokładają do
 bazy wiersze w tabeli ustawień (`hidden_filament_presets`,
@@ -479,7 +499,8 @@ bazy wiersze w tabeli ustawień (`hidden_filament_presets`,
 oficjalna wersja po prostu pomija, i własne tabele zakładane przez `create_all` bez migracji:
 `custom_queue_item_tags` (tagi ustawione zadaniu w oknie druku), `custom_queue_reservations`
 (rezerwacje z planu osi czasu i planera produktów), `custom_slot_reload_prompts` (sloty pytające „Ta sama szpula?”),
-`custom_plate_clears` (momenty zdjęcia płyty, do nauki prognozy) oraz tabele produktów
+`custom_plate_clears` (momenty zdjęcia płyty, do nauki prognozy), `custom_decision_traces`
+(ślad decyzji kolejki, 30 dni) oraz tabele produktów
 `custom_products`, `custom_product_parts`, `custom_product_plates`, `custom_product_plate_parts`,
 `custom_product_orders`, `custom_product_jobs`, `custom_product_stock`, `custom_product_skus` i
 `custom_base_orders` (kolumny dodane później, np. `custom_base_orders.ship_by` i

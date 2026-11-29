@@ -195,12 +195,21 @@ def declared_models(path: Path, plate_id: int | None = None) -> dict[str, set[st
     return {"gcode": {normalize_printer_model(raw) or raw} if raw else set()}
 
 
-def file_refusal(path: Path, plate_id: int | None, printer_name: str | None, printer_model: str | None) -> str | None:
+def file_refusal(
+    path: Path,
+    plate_id: int | None,
+    printer_name: str | None,
+    printer_model: str | None,
+    explain: dict | None = None,
+) -> str | None:
     """Why the file at ``path`` may not be sent to this printer; None only when it surely may.
 
     Refused: a printer with no model, a file that cannot be read or declares
     no model, and a file any of whose declarations does not suit the printer.
     Blocking: reads the file (the whole G-code at worst); run it in a thread.
+
+    ``explain`` gets the models the file declares, per place it says so
+    (services/decision_trace).
     """
     if not (printer_model or "").strip():
         return f"Not sent: printer {printer_name or '?'} has no model set"
@@ -209,6 +218,8 @@ def file_refusal(path: Path, plate_id: int | None, printer_name: str | None, pri
     except Exception as e:  # unreadable is not "fits"
         logger.warning("Model check: could not read %s: %s", path, e)
         return "Not sent: the file could not be read to check which printer it was sliced for"
+    if explain is not None:
+        explain["declared"] = {source: sorted(found) for source, found in declared.items()}
     models = {m for found in declared.values() for m in found if m}
     if not models:
         return "Not sent: the file does not say which printer it was sliced for" if REFUSE_UNDECLARED else None
