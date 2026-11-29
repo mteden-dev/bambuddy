@@ -143,6 +143,29 @@ class TestWhatIsGoingOnNow:
         assert turnaround.away_until == _at(23, 19, 30)
         assert turnaround.waiting_plate(1) == (_at(23, 13, 30), _at(23, 19, 30), "away")
 
+    def test_a_plate_waiting_now_is_not_cleared_during_the_night_marked_away(self):
+        # 23:24, away from midnight: the plate finished at 17:30 would go by its wait so far
+        # (to about 05:20), in the middle of the night nobody is there.
+        hours = _hours(_away("24T00:00", "24T07:30"))
+        turnaround = PlateTurnaround.build(hours, True, _at(23, 23, 24), waiting_since={1: _at(23, 17, 30)})
+        assert turnaround.waiting_plate(1) == (_at(23, 17, 30), _at(24, 7, 35), "absent")
+        assert turnaround.away_until == _at(24, 7, 35)
+
+    def test_a_plate_waiting_now_is_cleared_before_an_absence_it_does_not_run_into(self):
+        hours = _hours(_away("24T00:00", "24T07:30"))
+        turnaround = PlateTurnaround.build(hours, True, _at(23, 20), waiting_since={1: _at(23, 19, 50)})
+        assert turnaround.waiting_plate(1) == (_at(23, 19, 50), _at(23, 20, 5), "waiting")
+
+    def test_a_plate_still_waiting_after_someone_was_to_be_back_waits_out_the_next_absence(self):
+        # As above, it would be cleared at 19:30; nobody is there from 19:00 to 22:00.
+        hours = _hours(_away("23T13:00", "23T15:00"), _away("23T19:00", "23T22:00"))
+        turnaround = PlateTurnaround.build(
+            hours, True, _at(23, 16), learned=_learned(), waiting_since={1: _at(23, 13, 30), 2: _at(23, 15, 50)}
+        )
+        assert turnaround.waiting_plate(1) == (_at(23, 13, 30), _at(23, 22, 5), "absent")
+        # Whoever comes then clears the other plate too.
+        assert turnaround.waiting_plate(2) == (_at(23, 15, 50), _at(23, 22, 5), "away")
+
     def test_just_back_from_an_absence_a_plate_is_cleared_shortly(self):
         hours = _hours(_away("23T13:00", "23T15:00"))
         turnaround = PlateTurnaround.build(

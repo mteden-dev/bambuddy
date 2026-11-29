@@ -418,7 +418,12 @@ class PlateTurnaround:
                     remaining = min(waited, GUESS_MAX) if is_long else clear
                 cleared_since = last_clear is not None and last_clear >= since
             ready = max(now + remaining, self.next_staffed(now) + clear)
-            expected[printer_id] = (since, ready, "waiting")
+            reason = "waiting"
+            if self.mark_at(ready) is False:
+                # The likely wait runs into a marked absence: nobody clears the plate until
+                # it is over, as for a print ending then (``_go_by_history``).
+                ready, reason = self.next_staffed(ready) + clear, "absent"
+            expected[printer_id] = (since, ready, reason)
             if is_long and not cleared_since:
                 # Nobody has cleared anything since this plate was to be cleared.
                 long_waits.append((waited, ready))
@@ -427,7 +432,10 @@ class PlateTurnaround:
             self.away_until = max(long_waits)[1]
             self.present_until = None
         for printer_id, (since, ready, reason) in expected.items():
-            if self.away_until is not None and self.away_until >= ready:
+            # A plate waiting for the end of a marked absence keeps that reason, also when
+            # it is the one that says nobody is there until then.
+            marked = reason == "absent" and self.away_until == ready
+            if self.away_until is not None and self.away_until >= ready and not marked:
                 self.waiting[printer_id] = (since, self.away_until, "away")
             else:
                 self.waiting[printer_id] = (since, ready, reason)
