@@ -105,6 +105,11 @@ export default {
     notADate: 'not a date',
     endAfterStart: 'end must come after start',
     markTooLong: 'a mark is at most 31 days long',
+    slicedForOtherPrinter: 'The file was sliced for {{sliced}} and cannot be printed on {{printer}} ({{model}})',
+    notSentSlicedForOtherPrinter: 'Not sent: the file was sliced for {{sliced}} and cannot be printed on {{printer}} ({{model}})',
+    notSentNoModelInFile: 'Not sent: the file does not say which printer it was sliced for',
+    notSentFileUnreadable: 'Not sent: the file could not be read to check which printer it was sliced for',
+    notSentPrinterNoModel: 'Not sent: printer {{printer}} has no model set',
   },
   // A queue job's waiting_reason (print_scheduler.py), one part at a time.
   waiting: {
@@ -124,6 +129,7 @@ export default {
     ownerLostAccess: 'Its owner no longer has access to this printer — move it to another printer',
     filesDeleted: 'Every file for this job has been deleted — add a file back or remove the item',
     slicedForOtherModel: 'File was sliced for {{sliced}}, which is not compatible with {{target}} — edit the item and fix its target model',
+    slicedForOtherPrinter: 'The file was sliced for {{sliced}} and cannot be printed on {{printer}} ({{model}}) — move the job to a {{target}} printer or cancel it',
     lastPrintFailed: 'The last print failed on every free matching printer',
     noActivePrinters: 'No active {{model}} printers configured',
     noActivePrintersIn: 'No active {{model}} printers in {{location}} configured',

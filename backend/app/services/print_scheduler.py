@@ -73,6 +73,7 @@ from backend.app.services.printer_manager import (
     supports_drying,
     supports_drying_while_printing,
 )
+from backend.app.services.printer_model_guard import hold_reason as model_hold_reason, metadata_refusal
 from backend.app.services.printer_tags import TagRouting
 from backend.app.services.queue_item_printer import drop_printer_resolved
 from backend.app.services.queue_reservations import QueueReservations
@@ -2328,6 +2329,26 @@ class PrintScheduler:
                             notify=False,
                         )
                         skip_reasons["printer_out_of_scope"] = skip_reasons.get("printer_out_of_scope", 0) + 1
+                        continue
+
+                    # Fork, gate 2 of services/printer_model_guard: a job pinned to
+                    # a printer its file was not sliced for waits, it never goes
+                    # out. Upstream's gate (#2578) only covers "Any <model>" jobs.
+                    # The printer stays free for the jobs that do fit it.
+                    pinned_name, pinned_model = pinned_printers.get(item.printer_id, ("", ""))
+                    sliced_for = (item.archive.sliced_for_model if item.archive is not None else None) or (
+                        _sliced_for_model(None, item.library_file)
+                    )
+                    if sliced_for and metadata_refusal(sliced_for, pinned_name, pinned_model):
+                        logger.error(
+                            "Queue item %s: file sliced for %s, pinned to printer %s (%s) — held",
+                            item.id,
+                            sliced_for,
+                            item.printer_id,
+                            pinned_model,
+                        )
+                        await hold_item(item, model_hold_reason(sliced_for, pinned_name, pinned_model))
+                        skip_reasons["sliced_model_mismatch"] = skip_reasons.get("sliced_model_mismatch", 0) + 1
                         continue
 
                     # Held by a sensor interlock (#1148). Checked before the
@@ -9425,6 +9446,52 @@ class PrintScheduler:
         await refresh_batches_after([item.id])
         return True
 
+    async def _refuse_other_model(
+        self, db: AsyncSession, item: PrintQueueItem, printer: Printer, file_path: Path, filename: str | None
+    ) -> bool:
+        """Fork, gate 1 of services/printer_model_guard: the file itself against the printer.
+
+        Reads the 3MF that is about to be sent -- not the database -- and fails
+        the job when it declares a model that does not suit the printer, no
+        model at all, or cannot be read, or the printer has no model set.
+        Called before anything is done with the file (archive, library
+        cleanup, preheat, upload). Returns whether the job was refused; a
+        missing file is left to the dispatch's own check.
+        """
+        from backend.app.services.printer_model_guard import file_refusal
+
+        if not file_path.exists():
+            return False
+        refusal = await asyncio.to_thread(
+            file_refusal, file_path, _effective_plate_id(item.plate_id, file_path), printer.name, printer.model
+        )
+        if refusal is None:
+            return False
+        logger.error("Queue item %s: refused for printer %s — %s", item.id, printer.id, refusal)
+        if not await self._fail_dispatch(db, item, refusal):
+            return True
+        try:
+            await notification_service.on_queue_job_failed(
+                job_name=(filename or "").replace(".gcode.3mf", "").replace(".3mf", ""),
+                printer_id=printer.id,
+                printer_name=printer.name,
+                reason=refusal,
+                db=db,
+            )
+        except Exception as e:
+            logger.warning("Queue item %s: model refusal notification failed: %s", item.id, e)
+        try:
+            await ws_manager.send_queue_item_failed(
+                user_id=item.created_by_id,
+                queue_item_id=item.id,
+                printer_id=item.printer_id,
+                reason="model_mismatch",
+            )
+        except Exception:
+            pass
+        await self._power_off_if_needed(db, item)
+        return True
+
     @staticmethod
     async def _defer_until_printer_idle(db: AsyncSession, item: PrintQueueItem) -> None:
         """Put a job whose printer turned busy before the start back in the queue.
@@ -9598,6 +9665,12 @@ class PrintScheduler:
                 await self._power_off_if_needed(db, item)
                 return
 
+            # Fork: never a file sliced for another model (services/printer_model_guard).
+            if await self._refuse_other_model(
+                db, item, printer, settings.base_dir / archive.file_path, archive.filename
+            ):
+                return
+
             # Persist the queue item's selected plate onto the archive so Print
             # History can show the actual plate after cancel/fail/complete (#2603).
             # The archive shows its latest run's plate; each run keeps its own
@@ -9649,6 +9722,11 @@ class PrintScheduler:
             lib_path = Path(library_file.file_path)
             file_path = lib_path if lib_path.is_absolute() else settings.base_dir / library_file.file_path
             filename = library_file.filename
+
+            # Fork: never a file sliced for another model (services/printer_model_guard).
+            # Before the archive is made and the library file used up.
+            if await self._refuse_other_model(db, item, printer, file_path, filename):
+                return
 
             # Create archive from library file so usage tracking has access to the 3MF
             queue_item_id = item.id

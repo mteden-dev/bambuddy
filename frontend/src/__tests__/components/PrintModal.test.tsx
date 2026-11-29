@@ -3213,10 +3213,10 @@ describe('PrintModal default printer', () => {
         return HttpResponse.json({ id: 1, filename: 'test.3mf', sliced_for_model: 'X1C' });
       }),
     );
-    const user = userEvent.setup();
     render(<PrintModal mode="create" archiveId={1} archiveName="Test Print" onClose={vi.fn()} />);
-    // The P1S is hidden behind "show all" as another model than X1C.
-    await user.click(await screen.findByText('show all'));
+    // The P1S may print X1C G-code (one family), so it is listed, just not
+    // preselected as the default for a file of another model.
+    await screen.findByText('P1S');
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(screen.getByText('P1S').closest('button')).not.toHaveClass('border-bambu-green');

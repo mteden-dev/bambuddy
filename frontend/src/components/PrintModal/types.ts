@@ -233,6 +233,9 @@ export interface PrinterSelectorProps {
   onTargetLocationChange?: (location: string | null) => void;
   /** Suggested model from sliced file (for pre-selection) */
   slicedForModel?: string | null;
+  /** Fork: drop selected printers the file does not fit (default). Off for
+   *  separate jobs, whose selection also keeps printers already done. */
+  dropUnfitSelection?: boolean;
 }
 
 /**

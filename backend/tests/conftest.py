@@ -1142,3 +1142,13 @@ def assert_no_log_errors(capture_logs):
     errors = capture_logs.get_errors()
     if errors:
         pytest.fail(f"Unexpected log errors:\n{capture_logs.format_errors()}")
+
+
+@pytest.fixture(autouse=True)
+def _fork_undeclared_files_print_in_tests(monkeypatch):
+    """Fork: the dispatch refuses a file that declares no printer model
+    (services/printer_model_guard), and the suite's stand-in files are a few
+    bytes that declare nothing. The guard's own tests switch it back on."""
+    from backend.app.services import printer_model_guard
+
+    monkeypatch.setattr(printer_model_guard, "REFUSE_UNDECLARED", False)

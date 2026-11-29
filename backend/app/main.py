@@ -162,6 +162,7 @@ from backend.app.services.printer_manager import (
     printer_tray_layout,
     resolve_plate_id,
 )
+from backend.app.services.printer_model_guard import PrinterModelMismatch
 from backend.app.services.slot_kprofile import find_slot_kprofile_for_extruder
 from backend.app.services.slot_nozzle import (
     nozzle_diameter_for_extruder,
@@ -12907,6 +12908,12 @@ async def _validation_error(_request, exc: RequestValidationError) -> JSONRespon
     which JSON cannot hold: the request ended in an error instead of a 422.
     """
     return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
+
+
+@app.exception_handler(PrinterModelMismatch)
+async def _printer_model_mismatch(_request, exc: PrinterModelMismatch) -> JSONResponse:
+    """Fork: a write that would pin a waiting job to a printer of another model (services/printer_model_guard)."""
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
 # =============================================================================

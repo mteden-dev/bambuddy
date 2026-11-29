@@ -8620,4 +8620,6 @@ async def repair_wallet_ledger_internal(session: AsyncSession):
 from backend.app.core import sqlite_fk  # noqa: E402, F401
 
 # A pipeline job stores its queue entry's final status: hooks on every flush.
-from backend.app.services import pipeline_job_status  # noqa: E402, F401
+# Fork: and no flush puts a waiting job on a printer of another model than its
+# file's (services/printer_model_guard).
+from backend.app.services import pipeline_job_status, printer_model_guard  # noqa: E402, F401

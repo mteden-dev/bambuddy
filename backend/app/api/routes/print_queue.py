@@ -89,6 +89,7 @@ from backend.app.services.print_batch import (
     refresh_batches_after,
 )
 from backend.app.services.print_cost_estimate import estimate_queue_source_cost
+from backend.app.services.printer_model_guard import queue_job_refusal_async
 from backend.app.services.printer_tags import check_tag_ids, printer_queue_filter, set_override
 from backend.app.services.queue_announcements import announce_queue_jobs_added
 from backend.app.services.queue_forecast import ForecastVariant, build_queue_forecast
@@ -1534,6 +1535,17 @@ async def add_to_queue(
                 f"File was sliced for {sliced_for} and cannot be dispatched to {target_model_norm} printers",
             )
 
+    # Fork: the same for a job pinned to one printer (services/printer_model_guard).
+    if data.printer_id is not None:
+        refusal = await queue_job_refusal_async(
+            db,
+            printer_id=data.printer_id,
+            archive_id=archive.id if archive else None,
+            library_file_id=library_file.id if library_file else None,
+        )
+        if refusal:
+            raise HTTPException(400, refusal)
+
     # Extract filament types for model-based assignment (used by scheduler for validation)
     required_filament_types = None
     file_path = None
@@ -1926,6 +1938,19 @@ async def bulk_update_queue_items(
         if rebinds and item.variants:
             skipped_count += 1
             continue
+        # Fork: a job whose file does not suit the new printer stays where it is
+        # (services/printer_model_guard).
+        if rebinds and item_update_data["printer_id"] is not None:
+            refusal = await queue_job_refusal_async(
+                db,
+                printer_id=item_update_data["printer_id"],
+                archive_id=item.archive_id,
+                library_file_id=item.library_file_id,
+            )
+            if refusal:
+                logger.warning("Bulk update: queue item %s left on its printer — %s", item.id, refusal)
+                skipped_count += 1
+                continue
         if validates_billing_fields:
             trusted_estimated_cost = await _trusted_item_estimated_cost(
                 db,
@@ -2742,6 +2767,15 @@ async def update_queue_item(
         result = await db.execute(select(Printer).where(Printer.id == update_data["printer_id"]))
         if not result.scalar_one_or_none():
             raise HTTPException(400, "Printer not found")
+        # Fork: never onto a printer of another model than the file's (services/printer_model_guard).
+        refusal = await queue_job_refusal_async(
+            db,
+            printer_id=update_data["printer_id"],
+            archive_id=item.archive_id,
+            library_file_id=item.library_file_id,
+        )
+        if refusal:
+            raise HTTPException(400, refusal)
 
     # Validate target_model has active printers
     if "target_model" in update_data and update_data["target_model"]:
