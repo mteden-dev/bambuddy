@@ -188,7 +188,10 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     odcinek. Na żywo: płyta czekająca dużo dłużej niż zwykle o tej porze (min. 30 min) znaczy, że
     nikogo nie ma, więc wszystkie płyty czekają do przewidywanego powrotu (napis „Chyba nikogo
     nie ma” na osi); płyta zdjęta przed chwilą znaczy, że ktoś jest, więc wydruk kończący się w
-    ciągu 30 min dostaje tylko czas zdjęcia. W oknie godzin obsady jest mapa typowych czasów
+    ciągu 30 min dostaje tylko czas zdjęcia. Płyta, która już czeka, a jej przewidywane zdjęcie
+    wypada w zaznaczonej nieobecności, czeka do końca nieobecności, jak wydruk kończący się w
+    nieobecności (drukarka zostawiona z płytą wieczorem nie rusza w prognozie i w planie
+    produktów w środku nocy). W oknie godzin obsady jest mapa typowych czasów
     7 × 24 (stuknięcie w godzinę mówi pod mapą, ile zwykle wtedy czeka płyta). W kalendarzu
     tego okna palec maluje zaznaczenia (tu jestem / mnie nie ma) tylko po „Edytuj zaznaczenia”,
     inaczej przesunięcie przewija okno, a stuknięcie wybiera zaznaczenie; myszą maluje się zawsze.
