@@ -2,31 +2,79 @@ import type { BaseOrder, BaseOrderLine, ProductJobOrders, ProductOrderTag } from
 import { formatDateTime, formatTimeOnly, parseUTCDate } from './date';
 import type { TimeFormat } from './date';
 
-/** Products an order's mapped lines want: product id -> units. A line someone has already wants none. */
+/** line key -> units had: applied once the order is in production, its draft's while it waits. */
+export function linesHad(order: BaseOrder): Map<string, number> {
+  const had = new Map<string, number>();
+  if (order.state === 'accepted') {
+    for (const line of order.lines) if (line.have > 0) had.set(line.key, line.have);
+  } else {
+    for (const [key, n] of Object.entries(order.draft?.lines ?? {})) if (n > 0) had.set(key, n);
+  }
+  return had;
+}
+
+/** An order's lines less the units had, as the server counts them (lines with the same key in turn). */
+function linesToMake(order: BaseOrder): BaseOrderLine[] {
+  const left = linesHad(order);
+  const result: BaseOrderLine[] = [];
+  for (const line of order.lines) {
+    const taken = Math.min(line.quantity, left.get(line.key) ?? 0);
+    if (taken) left.set(line.key, (left.get(line.key) ?? 0) - taken);
+    if (line.quantity - taken > 0) result.push({ ...line, quantity: line.quantity - taken });
+  }
+  return result;
+}
+
+/** Products an order's mapped lines want: product id -> units. */
 export function wantedUnits(order: BaseOrder): Map<number, number> {
   const wanted = new Map<number, number>();
-  for (const line of order.lines) {
-    if (line.mapping === 'product' && line.product_id != null && !line.have) {
+  for (const line of linesToMake(order)) {
+    if (line.mapping === 'product' && line.product_id != null) {
       wanted.set(line.product_id, (wanted.get(line.product_id) ?? 0) + line.quantity * line.units);
     }
   }
   return wanted;
 }
 
-/** Lines that are no product (not even "not printed") and nobody has yet: they keep an order from ready. */
+/** Lines no product is mapped to (not even "not printed"), less what is had: they keep an order from ready. */
 export function openLines(order: BaseOrder): BaseOrderLine[] {
-  return order.lines.filter((line) => line.mapping === 'unmapped' && !line.have);
+  return linesToMake(order).filter((line) => line.mapping === 'unmapped');
 }
 
-/** Nothing to make for the order: its draft leaves nothing to print, or every line is had or not printed. */
-export function nothingToMake(order: BaseOrder): boolean {
-  if (order.draft) return order.draft.nothing_to_print;
-  return order.lines.some((line) => line.have) && order.lines.every((line) => line.have || line.mapping === 'not_printed');
+/** A line held in the order's parts like a product: no product is mapped to it yet (or some of it is had). */
+export interface HeldLine {
+  key: string;
+  name: string;
+  sku: string;
+  /** Units the order's lines with this key want. */
+  quantity: number;
+  /** No product is mapped to it (else it is one mapped later, some of it had before). */
+  unmapped: boolean;
+}
+
+/** The lines the parts panel holds next to the products, one per key. */
+export function heldLines(order: BaseOrder): HeldLine[] {
+  const had = linesHad(order);
+  const byKey = new Map<string, HeldLine>();
+  for (const line of order.lines) {
+    if (line.mapping !== 'unmapped' && !had.get(line.key)) continue;
+    const found = byKey.get(line.key);
+    if (found) found.quantity += line.quantity;
+    else
+      byKey.set(line.key, {
+        key: line.key,
+        name: line.name,
+        sku: line.sku,
+        quantity: line.quantity,
+        unmapped: line.mapping === 'unmapped',
+      });
+  }
+  return [...byKey.values()];
 }
 
 /** What sending a waiting order does: print it all, print what the shelf leaves, or nothing to print. */
 export function sendLabel(order: BaseOrder): string {
-  if (nothingToMake(order)) return 'baseSync.markReady';
+  if (order.draft?.nothing_to_print) return 'baseSync.markReady';
   return order.draft ? 'baseSync.printRest' : 'baseSync.print';
 }
 

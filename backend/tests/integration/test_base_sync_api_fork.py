@@ -595,7 +595,7 @@ async def test_a_waiting_order_keeps_a_draft_until_it_is_sent(async_client: Asyn
     body = response.json()
     assert (body["state"], body["draft"]) == (
         "new",
-        {"held": {}, "on_hand": {str(base): 1}, "nothing_to_print": False},
+        {"held": {}, "on_hand": {str(base): 1}, "lines": {}, "nothing_to_print": False},
     )
     assert list((await db_session.execute(select(ProductStockAdjustment))).scalars()) == []
     assert await _product_orders(db_session) == []
@@ -697,15 +697,28 @@ async def test_an_order_still_printing_stays_in_production(async_client: AsyncCl
     assert (counts["accepted"]["allegro"], counts["ready"]["allegro"]) == (1, 0)
 
 
-async def _have(client: AsyncClient, order_id: int, sku: str, have: bool = True, connected: set[int] | None = None):
+async def _have(client: AsyncClient, order_id: int, have: dict[str, int], connected: set[int] | None = None):
+    """Send an order, or change one in production, saying how much of its lines someone has."""
     online, status = _live(connected or set())
     with online, status:
-        response = await client.post(f"/api/v1/base-sync/orders/{order_id}/have", json={"sku": sku, "have": have})
+        response = await client.post(
+            f"/api/v1/base-sync/orders/{order_id}/accept",
+            json={"lines": [{"key": key, "have": n} for key, n in have.items()]},
+        )
     assert response.status_code == 200, response.text
     return response.json()
 
 
-async def test_a_line_with_no_product_is_ready_once_someone_has_it(
+async def _draft_lines(client: AsyncClient, order_id: int, have: dict[str, int]):
+    response = await client.post(
+        f"/api/v1/base-sync/orders/{order_id}/draft",
+        json={"lines": [{"key": key, "have": n} for key, n in have.items()]},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_a_line_with_no_product_is_ready_once_all_of_it_is_had(
     async_client: AsyncClient, db_session, shop, fake_base
 ):
     # Made by hand: in no product yet.
@@ -716,10 +729,15 @@ async def test_a_line_with_no_product_is_ready_once_someone_has_it(
         body = (await async_client.post("/api/v1/base-sync/orders/5821/accept")).json()
     # Sent, it is in production, not ready: nobody said they have it.
     assert (body["state"], body["ready"]) == ("accepted", False)
+    assert [(line["key"], line["have"]) for line in body["lines"]] == [("sku-handmade", 0)]
     assert [o["order_id"] for o in (await async_client.get("/api/v1/base-sync/orders?state=accepted")).json()] == [5821]
 
-    body = await _have(async_client, 5821, "sku-handmade")  # any case
-    assert [(line["mapping"], line["have"]) for line in body["lines"]] == [("unmapped", True)]
+    # One of two made: still waiting.
+    body = await _have(async_client, 5821, {"sku-handmade": 1})
+    assert (body["lines"][0]["have"], body["ready"]) == (1, False)
+
+    body = await _have(async_client, 5821, {"sku-handmade": 5})  # at most what the line wants
+    assert [(line["mapping"], line["have"]) for line in body["lines"]] == [("unmapped", 2)]
     assert body["ready"] is True
     assert [o["order_id"] for o in (await async_client.get("/api/v1/base-sync/orders?state=ready")).json()] == [5821]
     counts = (await async_client.get("/api/v1/base-sync/orders/counts")).json()
@@ -729,8 +747,8 @@ async def test_a_line_with_no_product_is_ready_once_someone_has_it(
     assert await _product_orders(db_session) == []
 
     # Taken back: in production again.
-    body = await _have(async_client, 5821, "SKU-HANDMADE", have=False)
-    assert (body["lines"][0]["have"], body["ready"]) == (False, False)
+    body = await _have(async_client, 5821, {"sku-handmade": 0})
+    assert (body["lines"][0]["have"], body["ready"]) == (0, False)
 
 
 async def test_a_line_with_no_product_keeps_its_order_from_ready(
@@ -743,17 +761,38 @@ async def test_a_line_with_no_product_keeps_its_order_from_ready(
         "/api/v1/base-sync/orders/5822/draft", json={"products": [{"product_id": shop.product_id, "units": 0}]}
     )
     assert response.json()["draft"]["nothing_to_print"] is False
-    body = await _have(async_client, 5822, "SKU-HANDMADE")
-    assert body["state"] == "new" and body["draft"]["nothing_to_print"] is True
+    # The line is kept in the same draft, next to the product.
+    body = await _draft_lines(async_client, 5822, {"sku-handmade": 1})
+    assert body["state"] == "new"
+    assert body["draft"]["held"] == {str(shop.product_id): 1}
+    assert (body["draft"]["lines"], body["draft"]["nothing_to_print"]) == ({"sku-handmade": 1}, True)
+    assert body["lines"][1]["have"] == 0  # not applied yet
 
-    await _have(async_client, 5822, "SKU-HANDMADE", have=False)
+    body = await _draft_lines(async_client, 5822, {"sku-handmade": 0})
+    assert (body["draft"]["lines"], body["draft"]["nothing_to_print"]) == ({}, False)
     online, status = _live({shop.printer})
     with online, status:
         body = (await async_client.post("/api/v1/base-sync/orders/5822/accept")).json()
     assert (body["state"], body["held"], body["ready"]) == ("accepted", {str(shop.product_id): 1}, False)
-    # Done by hand later: now it can be packed.
-    body = await _have(async_client, 5822, "SKU-HANDMADE")
-    assert body["ready"] is True
+    # Done by hand later: now it can be packed; the box stays held back.
+    body = await _have(async_client, 5822, {"sku-handmade": 1})
+    assert (body["held"], body["ready"]) == ({str(shop.product_id): 1}, True)
+
+
+async def test_sending_an_order_applies_the_lines_of_its_draft(async_client: AsyncClient, db_session, shop, fake_base):
+    fake_base.orders = [_order(5825, [("SKU-HANDMADE", 1)])]
+    await _sync(async_client, {shop.printer})
+    body = await _draft_lines(async_client, 5825, {"sku-handmade": 1})
+    assert body["draft"]["nothing_to_print"] is True
+    online, status = _live({shop.printer})
+    with online, status:
+        body = (await async_client.post("/api/v1/base-sync/orders/5825/accept")).json()
+    assert (body["state"], body["draft"], body["lines"][0]["have"], body["ready"]) == ("accepted", None, 1, True)
+
+    # Taken back, it waits as it came from Base: what was had is forgotten, as held products are.
+    with online, status:
+        body = (await async_client.post("/api/v1/base-sync/orders/5825/reset")).json()
+    assert (body["state"], body["draft"], body["lines"][0]["have"]) == ("new", None, 0)
 
 
 async def test_a_line_had_prints_nothing_when_its_sku_is_mapped_later(
@@ -764,17 +803,17 @@ async def test_a_line_had_prints_nothing_when_its_sku_is_mapped_later(
     online, status = _live({shop.printer})
     with online, status:
         await async_client.post("/api/v1/base-sync/orders/5823/accept")
-    await _have(async_client, 5823, "SKU-BOX-100-G")
+    await _have(async_client, 5823, {"sku-box-100-g": 1})
     # Sliced at last and mapped: the order has it already, nothing prints for it.
     with online, status:
         response = await async_client.put("/api/v1/base-sync/skus/SKU-BOX-100-G", json={"product_id": shop.product_id})
     assert response.status_code == 200, response.text
     assert await _product_orders(db_session) == []
     [order] = (await async_client.get("/api/v1/base-sync/orders?state=ready")).json()
-    assert [(line["mapping"], line["have"]) for line in order["lines"]] == [("product", True)]
+    assert [(line["mapping"], line["have"]) for line in order["lines"]] == [("product", 1)]
 
     # Taken back: it prints.
-    body = await _have(async_client, 5823, "SKU-BOX-100-G", have=False, connected={shop.printer})
+    body = await _have(async_client, 5823, {"sku-box-100-g": 0}, connected={shop.printer})
     assert body["ready"] is False
     [po] = await _product_orders(db_session)
     assert (po.product_id, po.quantity, po.status) == (shop.product_id, 1, "open")
@@ -783,10 +822,49 @@ async def test_a_line_had_prints_nothing_when_its_sku_is_mapped_later(
 async def test_only_a_line_of_the_order_can_be_had(async_client: AsyncClient, db_session, shop, fake_base):
     fake_base.orders = [_order(5824, [("SKU-HANDMADE", 1)])]
     await _sync(async_client, {shop.printer})
-    response = await async_client.post("/api/v1/base-sync/orders/5824/have", json={"sku": "SKU-OTHER", "have": True})
-    assert response.status_code == 400
-    assert response.json()["detail"] == "The order has no such line"
+    for action in ("draft", "accept"):
+        response = await async_client.post(
+            f"/api/v1/base-sync/orders/5824/{action}", json={"lines": [{"key": "sku-other", "have": 1}]}
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "The order has no such line"
     row = await db_session.get(BaseOrder, 5824)
+    await db_session.refresh(row)
+    assert (row.state, row.draft, row.have_lines) == ("new", None, None)
+
+
+async def test_lines_had_before_counts_mean_all_of_them():
+    # Marked before the counts: a list of keys.
+    order = SimpleNamespace(
+        state="accepted",
+        have_lines=["sku-handmade"],
+        draft=None,
+        items=[{"sku": "SKU-HANDMADE", "quantity": 2}, {"sku": "", "name": "Sticker", "quantity": 1}],
+    )
+    assert base_sync.had_lines(order) == {"sku-handmade": 2}
+    # On a waiting order they are its draft, as what is marked there before it is sent.
+    order.state = "new"
+    assert (base_sync.had_lines(order), base_sync.draft_lines(order)) == ({}, {"sku-handmade": 2})
+    order.state = "accepted"
+    order.have_lines = {"sku-handmade": 1, "name:sticker": 3, "gone": 1}
+    assert base_sync.had_lines(order) == {"sku-handmade": 1, "name:sticker": 1}
+
+
+async def test_a_waiting_order_shows_lines_marked_before_the_counts_as_its_draft(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    fake_base.orders = [_order(5826, [("SKU-HANDMADE", 2), ("SKU-STICKER", 1)])]
+    await _sync(async_client, {shop.printer})
+    row = await db_session.get(BaseOrder, 5826)
+    row.have_lines = ["sku-handmade"]
+    await db_session.commit()
+    [order] = [
+        o for o in (await async_client.get("/api/v1/base-sync/orders?state=new")).json() if o["order_id"] == 5826
+    ]
+    assert order["draft"]["lines"] == {"sku-handmade": 2}
+    # Saving the draft takes them in; they are kept, next to the new line.
+    body = await _draft_lines(async_client, 5826, {"sku-sticker": 1})
+    assert (body["draft"]["lines"], body["draft"]["nothing_to_print"]) == ({"sku-handmade": 2, "sku-sticker": 1}, True)
     await db_session.refresh(row)
     assert row.have_lines is None
 

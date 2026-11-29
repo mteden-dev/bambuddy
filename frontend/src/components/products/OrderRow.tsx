@@ -12,16 +12,17 @@ import {
   ShoppingBag,
 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { BaseOrder, BaseOrderAcceptProduct, BaseOrderLine } from '../../api/client';
+import type { BaseOrder, BaseOrderChoice, BaseOrderLine } from '../../api/client';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { useUiSettings } from '../../hooks/useUiSettings';
 import { formatDateOnly, formatDateTime, formatRelativeTime } from '../../utils/date';
 import type { TimeFormat } from '../../utils/date';
 import {
+  heldLines,
   isLate,
+  linesHad,
   missingParts,
-  nothingToMake,
   openLines,
   ORDER_GRID,
   orderLate,
@@ -46,7 +47,7 @@ interface OrderRowProps {
   partNames: Map<number, string>;
   busy: boolean;
   /** body: the choices of an open parts panel (unsaved ones too); none prints the saved draft. */
-  onPrint: (body?: { products: BaseOrderAcceptProduct[] }) => void;
+  onPrint: (body?: BaseOrderChoice) => void;
   onSkip: () => void;
   onRestore: () => void;
   onWithdraw: () => void;
@@ -54,8 +55,6 @@ interface OrderRowProps {
   onRequeue: () => void;
   /** Open the plates the plan prints for an order in production (a preferred printer per plate). */
   onPlates: () => void;
-  /** Say someone has a line already ("I have it": made by hand, no product yet), or take it back. */
-  onHave: (line: BaseOrderLine, have: boolean) => void;
 }
 
 /** Allegro: an orange "A"; a shop: a bag. The account name says which Allegro account. */
@@ -118,7 +117,7 @@ function WhenCell({ order }: { order: BaseOrder }) {
   );
 }
 
-function LineThumb({ line }: { line: BaseOrderLine }) {
+function LineThumb({ line, had }: { line: BaseOrderLine; had: boolean }) {
   const [broken, setBroken] = useState(false);
   const size = 'w-12 h-12 xl:w-10 xl:h-10';
   if (line.mapping === 'product' && line.product_id != null && line.has_thumbnail && !broken) {
@@ -135,7 +134,7 @@ function LineThumb({ line }: { line: BaseOrderLine }) {
   return (
     <div
       className={`${size} rounded-lg bg-bambu-dark flex items-center justify-center shrink-0 ${
-        line.mapping === 'unmapped' && !line.have ? 'ring-1 ring-amber-500/60' : ''
+        line.mapping === 'unmapped' && !had ? 'ring-1 ring-amber-500/60' : ''
       }`}
     >
       <ImageOff className="w-4 h-4 text-bambu-gray" />
@@ -143,73 +142,19 @@ function LineThumb({ line }: { line: BaseOrderLine }) {
   );
 }
 
-/**
- * "I have it" on a line no product is mapped to (made by hand, not sliced yet), and on one marked so:
- * pressed, nothing is printed for it and it no longer keeps the order from ready.
- */
-function HaveToggle({
-  line,
-  canMark,
-  busy,
-  onHave,
-}: {
-  line: BaseOrderLine;
-  canMark: boolean;
-  busy: boolean;
-  onHave: (line: BaseOrderLine, have: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const have = !!line.have;
-  if (!canMark) {
-    return have ? (
-      <span className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300 shrink-0">
-        <Check className="w-3.5 h-3.5" />
-        {t('baseSync.heldAll')}
-      </span>
-    ) : null;
-  }
-  return (
-    <button
-      type="button"
-      aria-pressed={have}
-      disabled={busy}
-      title={t(have ? 'baseSync.haveUndoTitle' : 'baseSync.haveTitle')}
-      onClick={() => onHave(line, !have)}
-      className={`shrink-0 inline-flex items-center justify-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 any-pointer-coarse:min-h-[44px] any-pointer-coarse:min-w-[64px] ${
-        have
-          ? 'border-sky-500/60 bg-sky-500/15 text-sky-700 dark:text-sky-300'
-          : 'border-bambu-dark-tertiary text-bambu-gray-light hover:border-bambu-gray hover:text-white'
-      }`}
-    >
-      {have && <Check className="w-3.5 h-3.5" />}
-      {t('baseSync.have')}
-    </button>
-  );
-}
-
-function Line({
-  order,
-  line,
-  index,
-  canMark,
-  busy,
-  onHave,
-}: {
-  order: BaseOrder;
-  line: BaseOrderLine;
-  index: number;
-  canMark: boolean;
-  busy: boolean;
-  onHave: (line: BaseOrderLine, have: boolean) => void;
-}) {
+function Line({ order, line, index }: { order: BaseOrder; line: BaseOrderLine; index: number }) {
   const { t } = useTranslation();
   const held = line.product_id != null ? (order.held?.[String(line.product_id)] ?? 0) : 0;
   const total = line.product_id != null ? (wantedUnits(order).get(line.product_id) ?? 0) : 0;
   // Held back per product: said once, on its first line.
   const firstOfProduct = order.lines.findIndex((other) => other.product_id === line.product_id) === index;
+  // A line no product is mapped to is held like one, in the parts (lines with the same key together).
+  const lineTotal = order.lines.filter((other) => other.key === line.key).reduce((sum, other) => sum + other.quantity, 0);
+  const firstOfKey = order.lines.findIndex((other) => other.key === line.key) === index;
+  const allHad = (linesHad(order).get(line.key) ?? 0) >= lineTotal;
   return (
     <li className="flex items-center gap-2.5 min-h-[56px] xl:min-h-[44px]">
-      <LineThumb line={line} />
+      <LineThumb line={line} had={allHad} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-white text-base font-semibold">{line.quantity}×</span>
@@ -225,7 +170,7 @@ function Line({
           {line.mapping === 'unmapped' && (
             <span
               className={`px-1.5 rounded ${
-                line.have ? 'bg-bambu-dark-tertiary text-bambu-gray' : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                allHad ? 'bg-bambu-dark-tertiary text-bambu-gray' : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
               }`}
             >
               {t('baseSync.mapping.unmapped')}
@@ -234,17 +179,20 @@ function Line({
           {line.mapping === 'not_printed' && (
             <span className="px-1.5 rounded bg-bambu-dark-tertiary text-bambu-gray">{t('baseSync.mapping.not_printed')}</span>
           )}
-          {held > 0 && firstOfProduct && !line.have && (
+          {held > 0 && firstOfProduct && (
             // All of it on hand is nothing to warn about; printing only some is.
             <span className={held >= total ? 'text-sky-700 dark:text-sky-300' : 'text-amber-600 dark:text-amber-300'}>
               {held >= total ? t('baseSync.heldAll') : t('baseSync.heldBack', { print: total - held, total })}
             </span>
           )}
+          {line.have > 0 && firstOfKey && (
+            // Some of it only: the rest is still to be made by hand.
+            <span className={line.have >= lineTotal ? 'text-sky-700 dark:text-sky-300' : 'text-amber-600 dark:text-amber-300'}>
+              {line.have >= lineTotal ? t('baseSync.heldAll') : t('baseSync.heldSome', { n: line.have, total: lineTotal })}
+            </span>
+          )}
         </div>
       </div>
-      {(line.mapping === 'unmapped' || line.have) && (
-        <HaveToggle line={line} canMark={canMark} busy={busy} onHave={onHave} />
-      )}
     </li>
   );
 }
@@ -255,7 +203,7 @@ function ProgressCell({ order, partNames }: { order: BaseOrder; partNames: Map<n
   const { data: ui } = useUiSettings();
   const timeFormat: TimeFormat = ui?.time_format || 'system';
   const missing = missingParts(order);
-  // In production, lines no product is mapped to keep it from ready until someone has them.
+  // In production, lines no product is mapped to keep it from ready until all of them is had.
   const open = order.state === 'accepted' ? openLines(order) : [];
   const openHint = open.length > 0 && (
     <div role="status" className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-300">
@@ -328,7 +276,7 @@ function ProgressCell({ order, partNames }: { order: BaseOrder; partNames: Map<n
     );
   }
   if (openHint) return openHint;
-  if (order.state !== 'accepted' && nothingToMake(order)) {
+  if (order.draft?.nothing_to_print) {
     return (
       <span className="inline-flex items-center gap-1 text-xs text-sky-700 dark:text-sky-300">
         <PackageCheck className="w-3.5 h-3.5 shrink-0" />
@@ -349,6 +297,9 @@ function ProgressCell({ order, partNames }: { order: BaseOrder; partNames: Map<n
       ...Object.entries(order.draft.on_hand).map(
         ([partId, n]) => `${partNames.get(Number(partId)) ?? `#${partId}`} ${n}`,
       ),
+      ...Object.entries(order.draft.lines ?? {})
+        .filter(([, n]) => n > 0)
+        .map(([key, n]) => `${n}× ${order.lines.find((l) => l.key === key)?.name ?? key}`),
     ];
     if (have.length) {
       return <span className="text-xs text-sky-700 dark:text-sky-300">{t('baseSync.haveDraft', { list: have.join(', ') })}</span>;
@@ -377,7 +328,6 @@ export function OrderRow(props: OrderRowProps) {
     onWithdraw,
     onRequeue,
     onPlates,
-    onHave,
   } = props;
   const { t } = useTranslation();
   const { data: ui } = useUiSettings();
@@ -390,13 +340,13 @@ export function OrderRow(props: OrderRowProps) {
     const body = expanded && parts.current ? await parts.current.flush() : null;
     onPrint(body ?? undefined);
   };
-  // Products to print: a line someone has already prints nothing.
-  const hasProducts = order.lines.some((line) => line.mapping === 'product' && !line.have);
+  const hasProducts = order.lines.some((line) => line.mapping === 'product');
+  // The parts open for products, and for lines no product is mapped to yet (held the same way).
+  const hasParts = hasProducts || heldLines(order).length > 0;
   const waiting = order.state === 'new' || order.state === 'skipped';
   // Packed in Base: done, listed with the ready ones; nothing to do on it any more.
   const packedState = !!order.packed && (order.state === 'new' || order.state === 'accepted');
   const act = canAct && !order.packed;
-  const canMark = act && order.state !== 'cancelled';
   const missing = missingParts(order).length > 0;
   // Three lines; the rest behind "+N" (all of them once the row is open).
   const shownLines = allLines || expanded ? order.lines : order.lines.slice(0, 3);
@@ -413,7 +363,7 @@ export function OrderRow(props: OrderRowProps) {
         className={`grid gap-3 ${ORDER_GRID} xl:items-start cursor-pointer`}
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('button, a, input, select')) return;
-          if (hasProducts) onToggle();
+          if (hasParts) onToggle();
         }}
       >
         <div className="flex items-center gap-2.5 xl:contents">
@@ -459,15 +409,7 @@ export function OrderRow(props: OrderRowProps) {
         <div className="min-w-0">
           <ul className="space-y-1">
             {shownLines.map((line, index) => (
-              <Line
-                key={`${line.sku}-${index}`}
-                order={order}
-                line={line}
-                index={index}
-                canMark={canMark}
-                busy={busy}
-                onHave={onHave}
-              />
+              <Line key={`${line.sku}-${index}`} order={order} line={line} index={index} />
             ))}
           </ul>
           {hiddenLines > 0 && (
@@ -497,7 +439,7 @@ export function OrderRow(props: OrderRowProps) {
                 {t('baseSync.restore')}
               </Button>
             )}
-            {hasProducts && (waiting || order.state === 'accepted') && (
+            {hasParts && (waiting || order.state === 'accepted') && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -526,7 +468,7 @@ export function OrderRow(props: OrderRowProps) {
                 {busy || partsSaving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  nothingToMake(order) && <PackageCheck className="w-4 h-4" />
+                  order.draft?.nothing_to_print && <PackageCheck className="w-4 h-4" />
                 )}
                 {t(sendLabel(order))}
               </Button>
@@ -534,7 +476,7 @@ export function OrderRow(props: OrderRowProps) {
           </div>
         )}
       </div>
-      {expanded && hasProducts && (
+      {expanded && hasParts && (
         <OrderPartsPanel
           order={order}
           canAct={act}

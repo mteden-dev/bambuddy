@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, ImageOff, Info, Loader2, PackageCheck } from 'lucide-react';
 import { api } from '../../api/client';
-import type { BaseOrder, BaseOrderAcceptProduct, ProductDetail } from '../../api/client';
+import type { BaseOrder, BaseOrderAcceptProduct, BaseOrderChoice, ProductDetail } from '../../api/client';
 import { Button } from '../Button';
 import { PieceStepper } from './PieceStepper';
 import { useToast } from '../../contexts/ToastContext';
 import { useUndoToast } from '../../hooks/useUndoToast';
-import { nothingToMake, sendLabel, wantedUnits } from '../../utils/baseOrders';
+import { heldLines, linesHad, sendLabel, wantedUnits } from '../../utils/baseOrders';
+import type { HeldLine } from '../../utils/baseOrders';
 import { invalidatePlanQueries } from '../../utils/products';
 
 const TOUCH = 'any-pointer-coarse:min-h-[44px]!';
@@ -27,22 +28,26 @@ interface Choice {
 
 /** What the row's Print asks of an open panel: the choices on screen, unsaved ones too. */
 export interface OrderPartsControls {
-  /** Stops a pending save, waits for one under way and gives every product's choice (null: not all known). */
-  flush: () => Promise<{ products: BaseOrderAcceptProduct[] } | null>;
+  /** Stops a pending save, waits for one under way and gives every product's and line's choice (null: not all known). */
+  flush: () => Promise<BaseOrderChoice | null>;
 }
 
-interface ProductHandle {
-  flush: () => Promise<BaseOrderAcceptProduct | null>;
+/**
+ * One card of the panel, a product (`p:<id>`, a Choice) or a line no product is
+ * mapped to yet (`l:<key>`, the units had): both are kept the same way.
+ */
+interface Handle<C> {
+  flush(): Promise<C | null>;
   /** An order in production: the change on screen not applied yet, and the applied choice it replaces. */
-  pending: () => { choice: Choice; before: Choice } | null;
+  pending(): { choice: C; before: C } | null;
   /** The server holds this choice now (applied, or undone to it); `show` puts it on screen too. */
-  settle: (c: Choice, show: boolean) => void;
+  settle(c: C, show: boolean): void;
 }
 
 interface Change {
-  productId: number;
-  choice: Choice;
-  before: Choice;
+  id: string;
+  choice: unknown;
+  before: unknown;
 }
 
 function toBody(productId: number, c: Choice): BaseOrderAcceptProduct {
@@ -55,7 +60,21 @@ function toBody(productId: number, c: Choice): BaseOrderAcceptProduct {
   };
 }
 
-function toggled(current: Set<number>, id: number, on: boolean): Set<number> {
+const productId = (id: number) => `p:${id}`;
+const lineId = (key: string) => `l:${key}`;
+
+/** The cards' choices as one accept/draft body (what has no card is left out). */
+function bodyOf(choices: [string, unknown][]): BaseOrderChoice {
+  const products: BaseOrderAcceptProduct[] = [];
+  const lines: { key: string; have: number }[] = [];
+  for (const [id, c] of choices) {
+    if (id.startsWith('p:')) products.push(toBody(Number(id.slice(2)), c as Choice));
+    else lines.push({ key: id.slice(2), have: c as number });
+  }
+  return { ...(products.length ? { products } : {}), ...(lines.length ? { lines } : {}) };
+}
+
+function toggled(current: Set<string>, id: string, on: boolean): Set<string> {
   if (current.has(id) === on) return current;
   const next = new Set(current);
   if (on) next.add(id);
@@ -83,11 +102,12 @@ function asNumbers(record: Record<string, number> | undefined | null): Record<nu
 
 /**
  * Fork (Base sync): an order's parts, opened under its row. Per product the
- * operator marks what is there already (whole products, loose parts); what is
- * left to print is only read. On a waiting order this is saved by itself as a
- * draft (nothing goes to stock or the queue until it is sent); on one in
- * production each change replans, so it waits for the one "Apply" under all
- * the products, which sends every change at once, with "Undo".
+ * operator marks what is there already (whole products, loose parts), and per
+ * line no product is mapped to yet (made by hand, not sliced yet) how many
+ * they have; what is left to print is only read. On a waiting order this is
+ * saved by itself as a draft (nothing goes to stock or the queue until it is
+ * sent); on one in production each change replans, so it waits for the one
+ * "Apply" under all the cards, which sends every change at once, with "Undo".
  */
 export function OrderPartsPanel({
   order,
@@ -103,16 +123,19 @@ export function OrderPartsPanel({
   const { showToast } = useToast();
   const undoToast = useUndoToast();
   const [showInfo, setShowInfo] = useState(false);
-  const [savingIds, setSavingIds] = useState<Set<number>>(() => new Set());
-  const [unappliedIds, setUnappliedIds] = useState<Set<number>>(() => new Set());
+  const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
+  const [unappliedIds, setUnappliedIds] = useState<Set<string>>(() => new Set());
   const [applying, setApplying] = useState(false);
   // The last Apply went through and nothing changed since.
   const [applied, setApplied] = useState(false);
-  const handles = useRef(new Map<number, ProductHandle>());
+  const handles = useRef(new Map<string, Handle<unknown>>());
   const accepted = order.state === 'accepted';
   const waiting = order.state === 'new' || order.state === 'skipped';
   const wanted = wantedUnits(order);
   const productIds = [...wanted.keys()];
+  const lines = heldLines(order);
+  const had = linesHad(order);
+  const ids = [...productIds.map(productId), ...lines.map((line) => lineId(line.key))];
   const nameOf = new Map(
     order.lines.filter((l) => l.product_id != null).map((l) => [l.product_id as number, l]),
   );
@@ -120,15 +143,15 @@ export function OrderPartsPanel({
   const unapplied = accepted && unappliedIds.size > 0;
   const orderId = order.order_id;
 
-  const register = useCallback((productId: number, handle: ProductHandle | null) => {
-    if (handle) handles.current.set(productId, handle);
-    else handles.current.delete(productId);
+  const register = useCallback((id: string, handle: Handle<unknown> | null) => {
+    if (handle) handles.current.set(id, handle);
+    else handles.current.delete(id);
   }, []);
-  const onSaving = useCallback((productId: number, busy: boolean) => {
-    setSavingIds((current) => toggled(current, productId, busy));
+  const onSaving = useCallback((id: string, busy: boolean) => {
+    setSavingIds((current) => toggled(current, id, busy));
   }, []);
-  const onUnapplied = useCallback((productId: number, on: boolean) => {
-    setUnappliedIds((current) => toggled(current, productId, on));
+  const onUnapplied = useCallback((id: string, on: boolean) => {
+    setUnappliedIds((current) => toggled(current, id, on));
   }, []);
 
   useEffect(() => {
@@ -137,29 +160,29 @@ export function OrderPartsPanel({
 
   // Undo goes through the API: it works when the row has left the list or the panel is closed.
   const undo = (changes: Change[]) => {
-    for (const c of changes) handles.current.get(c.productId)?.settle(c.before, true);
+    for (const c of changes) handles.current.get(c.id)?.settle(c.before, true);
     setApplied(false);
     api
-      .acceptBaseOrder(orderId, { products: changes.map((c) => toBody(c.productId, c.before)) })
+      .acceptBaseOrder(orderId, bodyOf(changes.map((c) => [c.id, c.before])))
       .then(() => invalidatePlanQueries(queryClient))
       .catch((e: Error) => showToast(e.message, 'error'));
   };
 
-  /** Every product's change in one go: one replan, one Undo. */
+  /** Every card's change in one go: one replan, one Undo. */
   const apply = async () => {
-    const changes: Change[] = productIds.flatMap((productId) => {
-      const p = handles.current.get(productId)?.pending();
-      return p ? [{ productId, ...p }] : [];
+    const changes: Change[] = ids.flatMap((id) => {
+      const p = handles.current.get(id)?.pending();
+      return p ? [{ id, ...p }] : [];
     });
     if (changes.length === 0) return;
     setApplying(true);
     try {
-      await api.acceptBaseOrder(orderId, { products: changes.map((c) => toBody(c.productId, c.choice)) });
+      const sent = await api.acceptBaseOrder(orderId, bodyOf(changes.map((c) => [c.id, c.choice])));
       // What is on screen counts from here at once, not from when the list is read again.
-      for (const c of changes) handles.current.get(c.productId)?.settle(c.choice, false);
+      for (const c of changes) handles.current.get(c.id)?.settle(c.choice, false);
       setApplied(true);
       invalidatePlanQueries(queryClient);
-      undoToast(t('baseSync.parts.changed'), () => undo(changes));
+      undoToast(t(sent.ready && !order.ready ? 'baseSync.toast.ready' : 'baseSync.parts.changed'), () => undo(changes));
     } catch (e) {
       showToast((e as Error).message, 'error');
     } finally {
@@ -167,14 +190,14 @@ export function OrderPartsPanel({
     }
   };
 
-  const idsKey = productIds.join(',');
+  const idsKey = JSON.stringify(ids);
   useEffect(() => {
     if (!controls) return;
     controls.current = {
       flush: async () => {
-        const ids = idsKey ? idsKey.split(',').map(Number) : [];
-        const products = await Promise.all(ids.map((id) => handles.current.get(id)?.flush() ?? Promise.resolve(null)));
-        return products.every((p): p is BaseOrderAcceptProduct => p != null) ? { products } : null;
+        const all = JSON.parse(idsKey) as string[];
+        const choices = await Promise.all(all.map((id) => handles.current.get(id)?.flush() ?? Promise.resolve(null)));
+        return choices.every((c) => c != null) ? bodyOf(all.map((id, i) => [id, choices[i]])) : null;
       },
     };
     return () => {
@@ -204,18 +227,30 @@ export function OrderPartsPanel({
       </div>
       {showInfo && <p className="text-xs text-bambu-gray-light">{t('baseSync.parts.info')}</p>}
       <div className="grid gap-3 xl:grid-cols-2 items-start">
-        {productIds.map((productId) => (
+        {productIds.map((id) => (
           <ProductParts
-            key={productId}
+            key={productId(id)}
             order={order}
-            productId={productId}
-            name={nameOf.get(productId)?.product_name ?? nameOf.get(productId)?.name ?? `#${productId}`}
+            productId={id}
+            name={nameOf.get(id)?.product_name ?? nameOf.get(id)?.name ?? `#${id}`}
             thumbnail={
-              nameOf.get(productId)?.has_thumbnail
-                ? api.getProductThumbnailUrl(productId, nameOf.get(productId)?.thumbnail_version ?? null)
+              nameOf.get(id)?.has_thumbnail
+                ? api.getProductThumbnailUrl(id, nameOf.get(id)?.thumbnail_version ?? null)
                 : null
             }
-            wanted={wanted.get(productId) ?? 0}
+            wanted={wanted.get(id) ?? 0}
+            canAct={canAct && (waiting || accepted)}
+            register={register}
+            onSaving={onSaving}
+            onUnapplied={onUnapplied}
+          />
+        ))}
+        {lines.map((line) => (
+          <LineParts
+            key={lineId(line.key)}
+            order={order}
+            line={line}
+            had={had.get(line.key) ?? 0}
             canAct={canAct && (waiting || accepted)}
             register={register}
             onSaving={onSaving}
@@ -223,7 +258,7 @@ export function OrderPartsPanel({
           />
         ))}
       </div>
-      {waiting && nothingToMake(order) && (
+      {waiting && order.draft?.nothing_to_print && (
         <p role="status" className={`flex items-start gap-2 text-sm ${HAVE_TEXT}`}>
           <PackageCheck aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0" />
           {t('baseSync.parts.orderNothing')}
@@ -260,7 +295,7 @@ export function OrderPartsPanel({
               {printing || saving ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                nothingToMake(order) && <PackageCheck className="w-4 h-4" />
+                order.draft?.nothing_to_print && <PackageCheck className="w-4 h-4" />
               )}
               {t(sendLabel(order))}
             </Button>
@@ -271,17 +306,203 @@ export function OrderPartsPanel({
   );
 }
 
-interface ProductPartsProps {
+interface CardProps {
+  register: (id: string, handle: Handle<unknown> | null) => void;
+  onSaving: (id: string, saving: boolean) => void;
+  /** An order in production: this card has a change not applied yet. */
+  onUnapplied: (id: string, unapplied: boolean) => void;
+}
+
+/**
+ * A card's choice kept with the server: on a waiting order saved by itself as
+ * the draft (a moment after the last tap, one save at a time); on one in
+ * production held until the panel's Apply. A change from elsewhere shows at
+ * once unless one here is not saved yet: then it says so instead.
+ */
+function useSyncedChoice<C>({
+  id,
+  server,
+  keyOf,
+  save,
+  accepted,
+  register,
+  onSaving,
+  onUnapplied,
+}: CardProps & {
+  id: string;
+  /** The choice the server holds (null: not known yet). */
+  server: C | null;
+  /** Comparable form of a choice. */
+  keyOf: (c: C | null) => string | null;
+  /** Saves a waiting order's draft with this choice. */
+  save: (c: C) => Promise<unknown>;
+  accepted: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const [choice, setChoice] = useState<C | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  // The order changed in Base under a choice not saved yet.
+  const [stale, setStale] = useState(false);
+  // A new baseline (applied from the panel) shows at once.
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+
+  const choiceRef = useRef<C | null>(null);
+  choiceRef.current = choice;
+  // The server's choice the one on screen started from, and the drafts sent since (their echo is ours).
+  const baseline = useRef<C | null>(null);
+  const sent = useRef(new Set<string>());
+  // A waiting order's draft: one save at a time, a change made meanwhile waits here, only the latest.
+  const inFlight = useRef<Promise<void> | null>(null);
+  const queued = useRef<C | null>(null);
+  const timer = useRef<number | null>(null);
+  const latest = useRef({ accepted, save });
+  latest.current = { accepted, save };
+
+  const serverKey = keyOf(server);
+
+  const start = (c: C) => {
+    sent.current.add(keyOf(c) as string);
+    setSaving(true);
+    inFlight.current = latest.current
+      .save(c)
+      .then(() => {
+        setSaved(true);
+        invalidatePlanQueries(queryClient);
+      })
+      .catch((e: Error) => {
+        sent.current.delete(keyOf(c) as string);
+        showToast(e.message, 'error');
+      })
+      .finally(() => {
+        inFlight.current = null;
+        const next = queued.current;
+        queued.current = null;
+        if (next != null && !latest.current.accepted) start(next);
+        else setSaving(false);
+      });
+  };
+  // Sent to production meanwhile: the change waits for Apply instead.
+  const enqueue = (c: C) => {
+    if (latest.current.accepted) return;
+    if (inFlight.current) queued.current = c;
+    else start(c);
+  };
+  const cancelTimer = () => {
+    if (timer.current != null) window.clearTimeout(timer.current);
+    timer.current = null;
+  };
+
+  // Follows the server: a fresh choice when it changed and nothing here is unsaved;
+  // a note instead of overwriting what the operator is changing.
+  useEffect(() => {
+    if (server == null) return;
+    const mine = keyOf(choiceRef.current);
+    if (baseline.current === null) {
+      baseline.current = server;
+      setChoice(server);
+      return;
+    }
+    if (serverKey === keyOf(baseline.current)) return;
+    if (sent.current.has(serverKey as string) || serverKey === mine) {
+      // Our own save came back.
+      baseline.current = server;
+      setStale(false);
+      return;
+    }
+    const unsaved =
+      mine !== keyOf(baseline.current) || timer.current != null || queued.current != null || inFlight.current != null;
+    if (!unsaved) {
+      baseline.current = server;
+      sent.current.clear();
+      setChoice(server);
+      return;
+    }
+    setStale(true);
+    // Only the server's answer matters here; `server` is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverKey]);
+
+  const reload = () => {
+    if (server == null) return;
+    cancelTimer();
+    queued.current = null;
+    baseline.current = server;
+    sent.current.clear();
+    setChoice(server);
+    setStale(false);
+  };
+
+  useEffect(() => {
+    onSaving(id, saving);
+  }, [id, saving, onSaving]);
+
+  useEffect(() => {
+    const handle: Handle<C> = {
+      flush: async () => {
+        // Print sends the choice itself: a draft save not yet sent is dropped, one under way is waited for.
+        cancelTimer();
+        queued.current = null;
+        while (inFlight.current) await inFlight.current;
+        const c = choiceRef.current;
+        if (c == null) return null;
+        sent.current.add(keyOf(c) as string);
+        return c;
+      },
+      pending: () => {
+        const c = choiceRef.current;
+        const before = baseline.current;
+        if (!latest.current.accepted || c == null || before == null || keyOf(c) === keyOf(before)) return null;
+        return { choice: c, before };
+      },
+      settle: (c, show) => {
+        baseline.current = c;
+        if (show) {
+          cancelTimer();
+          setChoice(c);
+        }
+        setStale(false);
+        rerender();
+      },
+    };
+    register(id, handle as Handle<unknown>);
+    return () => register(id, null);
+    // keyOf is a module function; the handle reads everything else through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, register]);
+
+  useEffect(() => () => cancelTimer(), []);
+
+  const change = (next: C) => {
+    setChoice(next);
+    setSaved(false);
+    if (accepted) return; // applied with "Apply": each change replans
+    cancelTimer();
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      enqueue(next);
+    }, SAVE_AFTER_MS);
+  };
+
+  // An order in production: a change not applied yet (the panel's one Apply sends it).
+  const unapplied = accepted && choice != null && keyOf(choice) !== keyOf(baseline.current);
+  useEffect(() => {
+    onUnapplied(id, unapplied);
+  }, [id, unapplied, onUnapplied]);
+  useEffect(() => () => onUnapplied(id, false), [id, onUnapplied]);
+
+  // A draft's "Saved" means nothing once the order is in production.
+  return { choice, change, saving, saved: saved && !accepted, stale, reload };
+}
+
+interface ProductPartsProps extends CardProps {
   order: BaseOrder;
   productId: number;
   name: string;
   thumbnail: string | null;
   wanted: number;
   canAct: boolean;
-  register: (productId: number, handle: ProductHandle | null) => void;
-  onSaving: (productId: number, saving: boolean) => void;
-  /** An order in production: this product has a change not applied yet. */
-  onUnapplied: (productId: number, unapplied: boolean) => void;
 }
 
 /** The choice the server holds for one product: the draft of a waiting order, what an accepted one applies. */
@@ -306,6 +527,10 @@ function keyOf(c: Choice | null): string | null {
   return JSON.stringify([c.units, have]);
 }
 
+function countKey(n: number | null): string | null {
+  return n == null ? null : String(n);
+}
+
 function ProductParts({
   order,
   productId,
@@ -318,154 +543,22 @@ function ProductParts({
   onUnapplied,
 }: ProductPartsProps) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const { showToast } = useToast();
   const accepted = order.state === 'accepted';
+  const orderId = order.order_id;
   const { data: product, isLoading, isError, refetch } = useQuery({
     queryKey: ['product', productId],
     queryFn: () => api.getProduct(productId),
   });
-  const [choice, setChoice] = useState<Choice | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  // The order changed in Base under a choice not saved yet.
-  const [stale, setStale] = useState(false);
-  // A new baseline (applied from the panel) shows at once.
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
-
-  const choiceRef = useRef<Choice | null>(null);
-  choiceRef.current = choice;
-  // The server's choice the one on screen started from, and the drafts sent since (their echo is ours).
-  const baseline = useRef<Choice | null>(null);
-  const sent = useRef(new Set<string>());
-  // A waiting order's draft: one save at a time, a change made meanwhile waits here, only the latest.
-  const inFlight = useRef<Promise<void> | null>(null);
-  const queued = useRef<Choice | null>(null);
-  const timer = useRef<number | null>(null);
-  const latest = useRef({ accepted, orderId: order.order_id });
-  latest.current = { accepted, orderId: order.order_id };
-
-  const server = product ? serverChoice(order, productId, wanted, product) : null;
-  const serverKey = keyOf(server);
-
-  const start = (c: Choice) => {
-    sent.current.add(keyOf(c) as string);
-    setSaving(true);
-    inFlight.current = api
-      .saveBaseOrderDraft(latest.current.orderId, { products: [toBody(productId, c)] })
-      .then(() => {
-        setSaved(true);
-        invalidatePlanQueries(queryClient);
-      })
-      .catch((e: Error) => {
-        sent.current.delete(keyOf(c) as string);
-        showToast(e.message, 'error');
-      })
-      .finally(() => {
-        inFlight.current = null;
-        const next = queued.current;
-        queued.current = null;
-        if (next && !latest.current.accepted) start(next);
-        else setSaving(false);
-      });
-  };
-  // Sent to production meanwhile: the change waits for Apply instead.
-  const enqueue = (c: Choice) => {
-    if (latest.current.accepted) return;
-    if (inFlight.current) queued.current = c;
-    else start(c);
-  };
-  const cancelTimer = () => {
-    if (timer.current != null) window.clearTimeout(timer.current);
-    timer.current = null;
-  };
-
-  // Follows the server: a fresh choice when it changed and nothing here is unsaved;
-  // a note instead of overwriting what the operator is changing.
-  useEffect(() => {
-    if (!server) return;
-    const mine = keyOf(choiceRef.current);
-    if (baseline.current === null) {
-      baseline.current = server;
-      setChoice(server);
-      return;
-    }
-    if (serverKey === keyOf(baseline.current)) return;
-    if (sent.current.has(serverKey as string) || serverKey === mine) {
-      // Our own save came back.
-      baseline.current = server;
-      setStale(false);
-      return;
-    }
-    const unsaved = mine !== keyOf(baseline.current) || timer.current != null || queued.current != null || inFlight.current != null;
-    if (!unsaved) {
-      baseline.current = server;
-      sent.current.clear();
-      setChoice(server);
-      return;
-    }
-    setStale(true);
-    // Only the server's answer matters here; `server` is rebuilt every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverKey]);
-
-  const reload = () => {
-    if (!server) return;
-    cancelTimer();
-    queued.current = null;
-    baseline.current = server;
-    sent.current.clear();
-    setChoice(server);
-    setStale(false);
-  };
-
-  useEffect(() => {
-    onSaving(productId, saving);
-  }, [productId, saving, onSaving]);
-
-  useEffect(() => {
-    register(productId, {
-      flush: async () => {
-        // Print sends the choice itself: a draft save not yet sent is dropped, one under way is waited for.
-        cancelTimer();
-        queued.current = null;
-        while (inFlight.current) await inFlight.current;
-        const c = choiceRef.current;
-        if (!c) return null;
-        sent.current.add(keyOf(c) as string);
-        return toBody(productId, c);
-      },
-      pending: () => {
-        const c = choiceRef.current;
-        const before = baseline.current;
-        if (!latest.current.accepted || !c || !before || keyOf(c) === keyOf(before)) return null;
-        return { choice: c, before };
-      },
-      settle: (c, show) => {
-        baseline.current = c;
-        if (show) {
-          cancelTimer();
-          setChoice(c);
-        }
-        setStale(false);
-        rerender();
-      },
-    });
-    return () => register(productId, null);
-  }, [productId, register]);
-
-  useEffect(() => () => cancelTimer(), []);
-
-  const change = (next: Choice) => {
-    setChoice(next);
-    setSaved(false);
-    if (accepted) return; // applied with "Apply": each change replans
-    cancelTimer();
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      enqueue(next);
-    }, SAVE_AFTER_MS);
-  };
+  const { choice, change, saving, saved, stale, reload } = useSyncedChoice<Choice>({
+    id: `p:${productId}`,
+    server: product ? serverChoice(order, productId, wanted, product) : null,
+    keyOf,
+    save: (c) => api.saveBaseOrderDraft(orderId, { products: [toBody(productId, c)] }),
+    accepted,
+    register,
+    onSaving,
+    onUnapplied,
+  });
   const inStock = (partId: number) =>
     (product?.stock ?? []).filter((s) => s.part_id === partId && s.pieces > 0).reduce((sum, s) => sum + s.pieces, 0);
   const progress = order.progress.find((p) => p.product_id === productId);
@@ -481,14 +574,6 @@ function ProductParts({
   });
   const nothingLeft = choice != null && (choice.units === 0 || (rows.length > 0 && rows.every((r) => r.toPrint === 0)));
   const touched = choice != null && (held > 0 || Object.values(choice.have).some((n) => n > 0));
-  // An order in production: a change not applied yet (the panel's one Apply sends it).
-  const unapplied = accepted && choice != null && keyOf(choice) !== keyOf(baseline.current);
-  // A draft's "Saved" means nothing once the order is in production.
-  const savedNote = saved && !accepted;
-  useEffect(() => {
-    onUnapplied(productId, unapplied);
-  }, [productId, unapplied, onUnapplied]);
-  useEffect(() => () => onUnapplied(productId, false), [productId, onUnapplied]);
 
   const setHeld = (n: number) => {
     if (!choice) return;
@@ -532,23 +617,10 @@ function ProductParts({
           </Button>
         </div>
       )}
-      {stale && (
-        <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-300">
-          <AlertTriangle aria-hidden="true" className="w-4 h-4 shrink-0" />
-          <span className="flex-1 min-w-0">{t('baseSync.partsBaseChanged')}</span>
-          <Button size="sm" variant="secondary" className={TOUCH} onClick={reload}>
-            {t('baseSync.partsReload')}
-          </Button>
-        </div>
-      )}
+      {stale && <StaleNote onReload={reload} />}
       {product && choice && (
         <div className="mt-3">
-          {/* Column heads on wide screens; on a phone each row carries its own labels. */}
-          <div className={`hidden sm:grid ${ROW_GRID} pb-1 text-[11px] font-semibold uppercase tracking-wide`}>
-            <span />
-            <span className={HAVE_TEXT}>{t('baseSync.parts.colHave')}</span>
-            <span className="text-right text-bambu-green">{t('baseSync.parts.colPrint')}</span>
-          </div>
+          <ColumnHeads />
           <PartsRow
             label={t('baseSync.parts.whole')}
             meta={t('baseSync.parts.ordered', { n: wanted })}
@@ -613,35 +685,159 @@ function ProductParts({
             </>
           )}
           {nothingLeft && (
-            <p role="status" className={`mt-1 flex items-start gap-2 rounded-md bg-sky-500/10 px-3 py-2 text-sm ${HAVE_TEXT}`}>
-              <PackageCheck aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0" />
-              {t(choice.units === 0 ? 'baseSync.parts.haveWhole' : 'baseSync.parts.haveAllParts')}
-            </p>
+            <HaveNote>{t(choice.units === 0 ? 'baseSync.parts.haveWhole' : 'baseSync.parts.haveAllParts')}</HaveNote>
           )}
-          {(saving || savedNote || (canAct && touched)) && (
-            <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-xs">
-              {saving ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-bambu-gray" />
-              ) : (
-                savedNote && (
-                  <span className="flex items-center gap-1 text-bambu-gray-light">
-                    <Check className="w-3.5 h-3.5" />
-                    {t('baseSync.parts.saved')}
-                  </span>
-                )
-              )}
-              {canAct && touched && (
-                <button
-                  type="button"
-                  className="text-bambu-gray hover:text-white underline px-1 py-2 any-pointer-coarse:min-h-[44px]"
-                  onClick={() => change({ units: wanted, have: {} })}
-                >
-                  {t('baseSync.parts.clear')}
-                </button>
-              )}
-            </div>
-          )}
+          <SaveBar
+            saving={saving}
+            saved={saved}
+            onClear={canAct && touched ? () => change({ units: wanted, have: {} }) : null}
+          />
         </div>
+      )}
+    </div>
+  );
+}
+
+interface LinePartsProps extends CardProps {
+  order: BaseOrder;
+  line: HeldLine;
+  /** Units the server holds as had (the draft of a waiting order, what an accepted one applies). */
+  had: number;
+  canAct: boolean;
+}
+
+/**
+ * A line no product is mapped to yet (made by hand, not sliced yet), held like
+ * a product: Bambuddy prints nothing for it, and the order is ready once all of
+ * it is had.
+ */
+function LineParts({ order, line, had, canAct, register, onSaving, onUnapplied }: LinePartsProps) {
+  const { t } = useTranslation();
+  const orderId = order.order_id;
+  const { choice, change, saving, saved, stale, reload } = useSyncedChoice<number>({
+    id: `l:${line.key}`,
+    server: had,
+    keyOf: countKey,
+    save: (have) => api.saveBaseOrderDraft(orderId, { lines: [{ key: line.key, have }] }),
+    accepted: order.state === 'accepted',
+    register,
+    onSaving,
+    onUnapplied,
+  });
+  const have = Math.min(choice ?? 0, line.quantity);
+
+  return (
+    <div className="rounded-lg bg-bambu-dark/60 p-3">
+      <div className="flex items-center gap-3">
+        <div className="w-12 h-12 rounded-lg bg-bambu-dark flex items-center justify-center shrink-0">
+          <ImageOff className="w-5 h-5 text-bambu-gray" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <span className="block text-white font-medium break-words">{line.name}</span>
+          <span className="flex flex-wrap items-center gap-x-2 text-xs">
+            {line.sku && <span className="text-bambu-gray">{line.sku}</span>}
+            {line.unmapped && (
+              <span className="px-1.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                {t('baseSync.mapping.unmapped')}
+              </span>
+            )}
+          </span>
+        </div>
+      </div>
+      {stale && <StaleNote onReload={reload} />}
+      <div className="mt-3">
+        <ColumnHeads />
+        <PartsRow
+          label={t('baseSync.parts.whole')}
+          meta={t('baseSync.parts.ordered', { n: line.quantity })}
+          strong
+          toPrint="–"
+          toPrintLabel={t('baseSync.parts.notPrinted', { name: line.name })}
+          printing={false}
+        >
+          <PieceStepper
+            label={t('baseSync.parts.wholeLabel', { name: line.name })}
+            max={line.quantity}
+            value={have}
+            tone="shelf"
+            disabled={!canAct}
+            onChange={change}
+          />
+          {canAct && line.quantity > SEGMENTS_UP_TO && (
+            <AllButton disabled={have >= line.quantity} onClick={() => change(line.quantity)} />
+          )}
+        </PartsRow>
+        {have >= line.quantity ? (
+          <HaveNote>{t('baseSync.parts.haveWhole')}</HaveNote>
+        ) : (
+          line.unmapped && <p className="mt-1 text-xs text-amber-600 dark:text-amber-300">{t('baseSync.parts.lineHint')}</p>
+        )}
+        <SaveBar saving={saving} saved={saved} onClear={canAct && have > 0 ? () => change(0) : null} />
+      </div>
+    </div>
+  );
+}
+
+/** The order changed in Base under a choice not saved yet. */
+function StaleNote({ onReload }: { onReload: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-300">
+      <AlertTriangle aria-hidden="true" className="w-4 h-4 shrink-0" />
+      <span className="flex-1 min-w-0">{t('baseSync.partsBaseChanged')}</span>
+      <Button size="sm" variant="secondary" className={TOUCH} onClick={onReload}>
+        {t('baseSync.partsReload')}
+      </Button>
+    </div>
+  );
+}
+
+/** Column heads on wide screens; on a phone each row carries its own labels. */
+function ColumnHeads() {
+  const { t } = useTranslation();
+  return (
+    <div className={`hidden sm:grid ${ROW_GRID} pb-1 text-[11px] font-semibold uppercase tracking-wide`}>
+      <span />
+      <span className={HAVE_TEXT}>{t('baseSync.parts.colHave')}</span>
+      <span className="text-right text-bambu-green">{t('baseSync.parts.colPrint')}</span>
+    </div>
+  );
+}
+
+/** Nothing of a card is printed: what is had covers it. */
+function HaveNote({ children }: { children: ReactNode }) {
+  return (
+    <p role="status" className={`mt-1 flex items-start gap-2 rounded-md bg-sky-500/10 px-3 py-2 text-sm ${HAVE_TEXT}`}>
+      <PackageCheck aria-hidden="true" className="w-4 h-4 mt-0.5 shrink-0" />
+      {children}
+    </p>
+  );
+}
+
+/** A card's save state ("Saved" on a waiting order) and "Clear" once something is marked. */
+function SaveBar({ saving, saved, onClear }: { saving: boolean; saved: boolean; onClear: (() => void) | null }) {
+  const { t } = useTranslation();
+  if (!saving && !saved && !onClear) return null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-xs">
+      {saving ? (
+        <Loader2 className="w-3.5 h-3.5 animate-spin text-bambu-gray" />
+      ) : (
+        saved && (
+          <span className="flex items-center gap-1 text-bambu-gray-light">
+            <Check className="w-3.5 h-3.5" />
+            {t('baseSync.parts.saved')}
+          </span>
+        )
+      )}
+      {onClear && (
+        <button
+          type="button"
+          className="text-bambu-gray hover:text-white underline px-1 py-2 any-pointer-coarse:min-h-[44px]"
+          onClick={onClear}
+        >
+          {t('baseSync.parts.clear')}
+        </button>
       )}
     </div>
   );

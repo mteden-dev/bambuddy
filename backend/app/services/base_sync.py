@@ -20,12 +20,12 @@ the sync:
    automatically. Sending it, someone may hold products back (``held``: from
    the shelf, made another way) and say which parts they have already (those
    go into stock as pieces of no known printer, which the planner pairs with
-   any printer's). A line can be marked as had already (``have_lines``: made
-   by hand, or a product not in Bambuddy yet): nothing is printed for it, and
-   a line no product is mapped to keeps an accepted order from ready until it
-   is. An accepted order's product orders follow its lines while it stays in
-   those statuses (a line added, a quantity changed, a SKU mapped), less what
-   was held back and the lines had;
+   any printer's). A line no product is mapped to yet (made by hand, not
+   sliced yet) is held the same way, by line (``have_lines``): nothing is
+   printed for it, and it keeps an accepted order from ready until all of it
+   is had. An accepted order's product orders follow its lines while it stays
+   in those statuses (a line added, a quantity changed, a SKU mapped), less
+   what was held back;
 4. cancels the open product orders of an order found in the cancelled status,
    and its done ones too while it was still in those statuses (not packed or
    sent yet): their boxes go back to stock;
@@ -400,26 +400,74 @@ def line_key(line: dict) -> str:
     return sku.casefold() if sku else "name:" + str(line.get("name") or "").strip().casefold()
 
 
-def have_lines(order: BaseOrder) -> set[str]:
-    """The keys of the lines someone has already for this order ("I have it")."""
-    return {str(key) for key in (order.have_lines or []) if key}
+def line_quantities(order: BaseOrder) -> dict[str, int]:
+    """line key -> units an order's lines want (lines with the same key together)."""
+    result: dict[str, int] = {}
+    for line in order.items or []:
+        key = line_key(line)
+        result[key] = result.get(key, 0) + int(line.get("quantity") or 0)
+    return result
 
 
-def lines_to_make(order: BaseOrder) -> list[dict]:
-    """An order's lines less the ones someone has already: what is made for it."""
-    had = have_lines(order)
-    return [line for line in order.items or [] if line_key(line) not in had]
+def _had(raw, order: BaseOrder) -> dict[str, int]:
+    """line key -> units had, at most what the lines want; a list of keys (before counts) is all of them."""
+    quantities = line_quantities(order)
+    if isinstance(raw, list):
+        raw = {key: quantities.get(str(key), 0) for key in raw}
+    result = {}
+    for key, n in (raw or {}).items():
+        try:
+            count = min(int(n), quantities.get(str(key), 0))
+        except (TypeError, ValueError):
+            continue
+        if count > 0:
+            result[str(key)] = count
+    return result
 
 
-def had_lines(order: BaseOrder) -> list[dict]:
-    """An order's lines someone has already."""
-    had = have_lines(order)
-    return [line for line in order.items or [] if line_key(line) in had]
+def had_lines(order: BaseOrder) -> dict[str, int]:
+    """line key -> units someone has for an order in production (applied, like ``held``).
+
+    On a waiting order an old list of keys is its draft instead (``draft_lines``).
+    """
+    if isinstance(order.have_lines, list) and order.state != "accepted":
+        return {}
+    return _had(order.have_lines, order)
 
 
-def open_lines(order: BaseOrder, skus: dict[str, SkuTarget]) -> list[dict]:
-    """Lines that map to nothing (not even "not printed") and nobody has yet: they keep it from ready."""
-    return [line for line in lines_to_make(order) if str(line.get("sku") or "").casefold() not in skus]
+def draft_lines(order: BaseOrder) -> dict[str, int]:
+    """line key -> units had in a waiting order's saved choice.
+
+    Lines marked on a waiting order before the counts (a list of keys) count
+    here too, until its draft is saved (``save_draft`` takes them in).
+    """
+    before = _had(order.have_lines, order) if isinstance(order.have_lines, list) and order.state != "accepted" else {}
+    return {**before, **_had((order.draft or {}).get("lines"), order)}
+
+
+def lines_had_now(order: BaseOrder) -> dict[str, int]:
+    """What counts as had for the order as it is: applied once in production, the draft while it waits."""
+    return had_lines(order) if order.state == "accepted" else draft_lines(order)
+
+
+def lines_to_make(order: BaseOrder, had: dict[str, int] | None = None) -> list[dict]:
+    """An order's lines less the units someone has already (``had``; the order's own by default)."""
+    left = dict(lines_had_now(order) if had is None else had)
+    result = []
+    for line in order.items or []:
+        key = line_key(line)
+        quantity = int(line.get("quantity") or 0)
+        taken = min(quantity, left.get(key, 0))
+        if taken:
+            left[key] -= taken
+        if quantity - taken > 0:
+            result.append({**line, "quantity": quantity - taken})
+    return result
+
+
+def open_lines(order: BaseOrder, skus: dict[str, SkuTarget], had: dict[str, int] | None = None) -> list[dict]:
+    """Lines that map to nothing (not even "not printed"), less what is had: they keep it from ready."""
+    return [line for line in lines_to_make(order, had) if str(line.get("sku") or "").casefold() not in skus]
 
 
 def held_products(order: BaseOrder) -> dict[int, int]:
@@ -650,7 +698,7 @@ async def close_packed_orders(db: AsyncSession) -> set[int]:
 def unmapped_lines(orders: list[BaseOrder], skus: dict[str, SkuTarget]) -> dict[str, dict]:
     """SKU -> {"name", "orders"} for the lines of waiting or accepted orders (not packed) that map to nothing.
 
-    A line someone has already for its order ("I have it") needs no answer there.
+    A line someone has all of for its order needs no answer there.
     """
     found: dict[str, dict] = {}
     for order in orders:
@@ -860,6 +908,25 @@ class ProductChoice:
     have: dict[int, int] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class LineChoice:
+    """Units of one line of an order someone has already (a line no product is mapped to yet)."""
+
+    key: str  # line_key
+    have: int
+
+
+def _check_lines(order: BaseOrder, lines: list[LineChoice]) -> dict[str, int]:
+    """Every choice names a line of the order; returns line key -> units had, at most the line's."""
+    quantities = line_quantities(order)
+    result = {}
+    for choice in lines:
+        if choice.key not in quantities:
+            raise ValueError("The order has no such line")
+        result[choice.key] = min(max(0, choice.have), quantities[choice.key])
+    return result
+
+
 def on_hand_parts(order: BaseOrder) -> dict[int, int]:
     """part id -> pieces on hand that were put into stock for this order."""
     result = {}
@@ -914,11 +981,13 @@ def draft_parts(order: BaseOrder) -> tuple[dict[int, int], dict[int, int]]:
     return ints(draft.get("held")), ints(draft.get("on_hand"))
 
 
-async def _check_choices(db: AsyncSession, order: BaseOrder, choices: list[ProductChoice], skus) -> dict[int, set[int]]:
+async def _check_choices(
+    db: AsyncSession, order: BaseOrder, choices: list[ProductChoice], skus, had: dict[str, int] | None = None
+) -> dict[int, set[int]]:
     """Every choice names a product of the order and parts of that product; returns product -> its parts."""
     from backend.app.models.products import ProductPart
 
-    wanted = wanted_products(lines_to_make(order), skus)
+    wanted = wanted_products(lines_to_make(order, had), skus)
     parts: dict[int, set[int]] = {}
     for choice in choices:
         if choice.product_id not in wanted:
@@ -935,15 +1004,21 @@ async def _check_choices(db: AsyncSession, order: BaseOrder, choices: list[Produ
     return parts
 
 
-async def save_draft(db: AsyncSession, order: BaseOrder, choices: list[ProductChoice]) -> None:
+async def save_draft(
+    db: AsyncSession, order: BaseOrder, choices: list[ProductChoice], lines: list[LineChoice] | None = None
+) -> None:
     """Keep a choice on a waiting order without sending it: nothing goes into stock or the queue.
 
-    The choices replace the saved ones for their products; sending the order
-    applies them. The caller commits.
+    The choices replace the saved ones for their products, and ``lines`` for
+    their lines; sending the order applies them. The caller commits.
     """
     skus = await sku_map(db)
-    await _check_choices(db, order, choices, skus)
-    wanted = wanted_products(lines_to_make(order), skus)
+    had = {**draft_lines(order), **_check_lines(order, lines or [])}
+    had = {key: n for key, n in had.items() if n > 0}
+    if isinstance(order.have_lines, list):
+        order.have_lines = None  # taken into the draft
+    await _check_choices(db, order, choices, skus, had)
+    wanted = wanted_products(lines_to_make(order, had), skus)
     held, on_hand = draft_parts(order)
     owner = await _part_products(db, set(on_hand))
     for choice in choices:
@@ -955,20 +1030,24 @@ async def save_draft(db: AsyncSession, order: BaseOrder, choices: list[ProductCh
                 on_hand[part_id] = pieces
     held = {pid: n for pid, n in held.items() if n > 0}
     order.draft = (
-        {"held": {str(k): v for k, v in held.items()}, "on_hand": {str(k): v for k, v in on_hand.items()}}
-        if held or on_hand
+        {
+            "held": {str(k): v for k, v in held.items()},
+            "on_hand": {str(k): v for k, v in on_hand.items()},
+            "lines": had,
+        }
+        if held or on_hand or had
         else None
     )
     await db.flush()
 
 
-async def _draft_choices(db: AsyncSession, order: BaseOrder, skus) -> list[ProductChoice] | None:
-    """The saved choice as choices for every product of the order; None without one."""
+async def _draft_choices(db: AsyncSession, order: BaseOrder, skus, had: dict[str, int]) -> list[ProductChoice] | None:
+    """The saved choice as choices for every product of the order (less the lines ``had``); None without one."""
     if not order.draft:
         return None
     held, on_hand = draft_parts(order)
     owner = await _part_products(db, set(on_hand))
-    wanted = wanted_products(lines_to_make(order), skus)
+    wanted = wanted_products(lines_to_make(order, had), skus)
     return [
         ProductChoice(
             product_id,
@@ -979,7 +1058,12 @@ async def _draft_choices(db: AsyncSession, order: BaseOrder, skus) -> list[Produ
     ]
 
 
-async def accept(db: AsyncSession, order: BaseOrder, choices: list[ProductChoice] | None = None) -> set[int]:
+async def accept(
+    db: AsyncSession,
+    order: BaseOrder,
+    choices: list[ProductChoice] | None = None,
+    lines: list[LineChoice] | None = None,
+) -> set[int]:
     """Send an order to production (or change what it prints); returns the products changed.
 
     Without choices the choice saved while it waited (``draft``) is sent, or
@@ -987,20 +1071,27 @@ async def accept(db: AsyncSession, order: BaseOrder, choices: list[ProductChoice
     the products it does not print and says which parts are on hand for the
     order: they are in stock as pieces of no known printer (a correction noted
     with the order). On hand is a total: changing it later puts in or takes
-    out only the difference, so saving twice never counts a piece twice. The
-    caller replans and commits.
+    out only the difference, so saving twice never counts a piece twice.
+    ``lines`` say how much of a line someone has (a line no product is mapped
+    to yet): nothing is printed for it; the draft's go too, ``lines`` over
+    them. The caller replans and commits.
     """
     from backend.app.models.products import ProductPart
 
     config = await read_config(db)
     skus = await sku_map(db)
     changed: set[int] = set()
+    had = {**had_lines(order), **draft_lines(order)}
+    if lines is not None:
+        had.update(_check_lines(order, lines))
+    had = {key: n for key, n in had.items() if n > 0}
     if choices is None:
         # A choice saved while it waited is what is sent.
-        choices = await _draft_choices(db, order, skus)
+        choices = await _draft_choices(db, order, skus, had)
     order.draft = None
+    order.have_lines = had or None
     if choices is not None:
-        wanted = wanted_products(lines_to_make(order), skus)
+        wanted = wanted_products(lines_to_make(order, had), skus)
         held = held_products(order)
         on_hand = on_hand_parts(order)
         owner = await _part_products(db, set(on_hand))
@@ -1034,36 +1125,13 @@ async def accept(db: AsyncSession, order: BaseOrder, choices: list[ProductChoice
     return changed
 
 
-async def set_have(db: AsyncSession, order: BaseOrder, key: str, have: bool) -> set[int]:
-    """Say someone has a line of the order already ("I have it"), or no more; returns the products changed.
-
-    Nothing is printed for a line someone has, whatever its SKU maps to: an
-    accepted order's product orders follow at once. A waiting order keeps it
-    until it is sent, and sending it, taking that back or skipping it leaves it
-    as it is: it is about the thing on the shelf, not the order's printing.
-    The caller replans and commits.
-    """
-    if not any(line_key(line) == key for line in order.items or []):
-        raise ValueError("The order has no such line")
-    had = have_lines(order)
-    if have:
-        had.add(key)
-    else:
-        had.discard(key)
-    order.have_lines = sorted(had) or None
-    await db.flush()
-    if order.state != "accepted":
-        return set()
-    return await reconcile(db, order, await sku_map(db), await read_config(db))
-
-
 async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
     """Take a decision back: the order waits again, as it came from Base; returns the products changed.
 
     Its product orders are cancelled (done ones give their pieces back to
-    stock: it is undone), what was held back is forgotten and the pieces put
-    into stock as on hand for it are taken out again. The caller replans and
-    commits.
+    stock: it is undone), what was held back (products and lines) is forgotten
+    and the pieces put into stock as on hand for it are taken out again. The
+    caller replans and commits.
     """
     changed = await cancel_orders_of(db, order, return_done=True)
     on_hand = on_hand_parts(order)
@@ -1074,6 +1142,7 @@ async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
             changed.add(owner[part_id])
     order.on_hand = None
     order.held = None
+    order.have_lines = None
     order.draft = None
     order.state = "new"
     await db.flush()
