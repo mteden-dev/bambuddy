@@ -40,8 +40,9 @@ class BaseOrder(Base):
     """An order the sync found in Base, and what Bambuddy did with it.
 
     ``state``: ``new`` waits for someone to send it to production (unless
-    orders are accepted automatically), ``accepted`` has product orders,
-    ``skipped`` was left out on purpose, ``cancelled`` was cancelled in Base.
+    orders are accepted automatically), ``accepted`` has product orders (all
+    of its lines, or the ones in ``started``), ``skipped`` was left out on
+    purpose, ``cancelled`` was cancelled in Base.
     """
 
     __tablename__ = "custom_base_orders"
@@ -82,6 +83,12 @@ class BaseOrder(Base):
     # line keeps the order from ready until all of it is had. (A list of keys,
     # from before the counts, means every unit of those lines.)
     have_lines: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    # line keys (services/base_sync.line_key) an accepted order prints when only
+    # some of its lines were sent to print, each with its own Print: the others
+    # wait for theirs, and the order is listed with the waiting ones until every
+    # line is sent. None: every line, as sending the whole order does (and every
+    # order from before this was kept).
+    started: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # The last sync found it in one of the statuses orders are taken from.
     in_status: Mapped[bool] = mapped_column(Boolean, default=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

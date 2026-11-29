@@ -4817,6 +4817,25 @@ export interface BaseOrderLine {
   key: string;
   /** Units of it had for the order in production (lines with the same key together); a waiting order's are in draft.lines. */
   have: number;
+  /** Sent to print: the order is in production with it (whole, or this line sent with its own Print). */
+  started?: boolean;
+  /** A product's line: every part is on a plate (false: not sliced yet; sent, it prints once it has plates). */
+  sliced?: boolean | null;
+}
+
+/** Fork (Base sync): where one product of an order in production stands, as the plan has it. */
+export interface BaseOrderStage {
+  product_id: number;
+  /** waiting: nothing in the queue for it now (the progress' no_estimate_reason says why). */
+  stage: 'done' | 'printing' | 'planned' | 'unsliced' | 'waiting';
+  /** The printer printing it now, else the one its next plate is planned on. */
+  printer_name: string | null;
+  /** A printing plate's end (UTC). */
+  until: string | null;
+  /** The next planned plate's start (UTC), from the queue forecast. */
+  starts_at: string | null;
+  plates_printing: number;
+  plates_planned: number;
 }
 
 export interface BaseOrder {
@@ -4856,6 +4875,13 @@ export interface BaseOrder {
   } | null;
   /** In production: each product's parts there of the ones needed, and when it is expected. */
   progress: BaseOrderProgress[];
+  /** In production: where each product sent to print stands. */
+  stages?: BaseOrderStage[];
+  /**
+   * Accepted with only some lines sent to print (each with its own Print), the rest waiting for
+   * theirs: listed with the waiting orders, never ready.
+   */
+  partial?: boolean;
   /** From accept, skip, reset and requeue (empty in the list and draft answers). */
   also_replanned?: PlanSideEffects['also_replanned'];
   plan_failed?: PlanSideEffects['plan_failed'];
@@ -4946,6 +4972,10 @@ export interface BaseOrderAcceptLine {
 export interface BaseOrderChoice {
   products?: BaseOrderAcceptProduct[];
   lines?: BaseOrderAcceptLine[];
+  /** Send only these lines (BaseOrderLine.key) to print, sliced or not; the rest waits for its own Print. */
+  start?: string[];
+  /** Send every line (the rest of an order sent in part). */
+  start_rest?: boolean;
 }
 
 /** Fork (products): a finished product job waiting to be checked. */
@@ -8334,6 +8364,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  /** Take lines back from the ones an order in production prints (undo of sending them on their own). */
+  stopBaseOrderLines: (orderId: number, keys: string[]) =>
+    request<BaseOrder>(`/base-sync/orders/${orderId}/stop`, { method: 'POST', body: JSON.stringify({ keys }) }),
   /** Undo sending or skipping: the order waits again. */
   resetBaseOrder: (orderId: number) => request<BaseOrder>(`/base-sync/orders/${orderId}/reset`, { method: 'POST' }),
   /** Save a choice on a waiting order without sending it ("I have the base"). */

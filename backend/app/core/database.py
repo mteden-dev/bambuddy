@@ -6171,6 +6171,8 @@ async def _run_migrations(conn):
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN draft JSON")
     # Fork (Base sync): the lines of an order someone has already (lines no product is mapped to yet).
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN have_lines JSON")
+    # Fork (Base sync): the lines of an accepted order sent to print when only some of it was.
+    await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN started JSON")
     # Fork (queue): who reserved a job for a printer, the product planner or someone.
     await _safe_execute(conn, "ALTER TABLE custom_queue_reservations ADD COLUMN source VARCHAR(8)")
     # Fork (products): someone checked a finished job's pieces, and the bad ones.

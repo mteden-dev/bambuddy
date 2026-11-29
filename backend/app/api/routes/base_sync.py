@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -27,7 +27,9 @@ from backend.app.core.auth import RequirePermissionIfAuthEnabled, require_owners
 from backend.app.core.database import get_db
 from backend.app.core.permissions import Permission
 from backend.app.models.base_sync import BaseOrder, ProductSku
-from backend.app.models.products import Product, ProductOrder
+from backend.app.models.library import LibraryFile
+from backend.app.models.printer import Printer
+from backend.app.models.products import Product, ProductOrder, ProductPlate, ProductPlatePart
 from backend.app.models.user import User
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
 from backend.app.schemas.print_queue import NaiveUTCDatetime, UTCDatetime
@@ -217,6 +219,12 @@ class OrderLineOut(BaseModel):
     # Units of it someone has for the order in production (lines with the same key together):
     # nothing is printed for them; a waiting order's are in ``draft.lines``.
     have: int = 0
+    # Sent to print: the order is in production with this line (all of it, or this line
+    # among the ones sent with their own Print). False on a waiting order.
+    started: bool = False
+    # A line of a product: every part of it is on a plate of a file in the library, so the
+    # planner can print it. False: not sliced yet (sent, it prints once it has plates).
+    sliced: bool | None = None
 
 
 class ProductOrderRef(BaseModel):
@@ -235,6 +243,23 @@ class DraftOut(BaseModel):
     # The choice leaves nothing to print: every product held back or all its parts on hand,
     # and every line that is no product had already.
     nothing_to_print: bool = False
+
+
+class ProductStageOut(BaseModel):
+    """Where one product of an order in production stands, as the plan has it."""
+
+    product_id: int
+    # "done" (printed, its order closed), "printing" (a plate of it prints now),
+    # "planned" (plates wait in the queue), "unsliced" (sent, but a part of it is on no
+    # plate yet) or "waiting" (nothing in the queue for it: progress says why).
+    stage: str
+    # The printer printing it now, else the one its next plate is planned on.
+    printer_name: str | None = None
+    # A printing plate's end; a planned one's start (from the queue forecast).
+    until: UTCDatetime = None
+    starts_at: UTCDatetime = None
+    plates_printing: int = 0
+    plates_planned: int = 0
 
 
 class BaseOrderOut(AlsoReplanned):
@@ -264,12 +289,65 @@ class BaseOrderOut(AlsoReplanned):
     draft: DraftOut | None = None
     # An order in production: its products' parts there of the ones needed, and when it is expected.
     progress: list[ProductProgress] = Field(default_factory=list)
+    # An order in production: where each product sent to print stands (printing, planned, ...).
+    stages: list[ProductStageOut] = Field(default_factory=list)
+    # Accepted with only some lines sent to print (each with its own Print), others still
+    # waiting for theirs: listed with the waiting orders (``state=new``), never ready.
+    partial: bool = False
     # Every product order is done: the order can be packed.
     ready: bool = False
 
 
+async def _sliced_parts(db: AsyncSession) -> set[int]:
+    """The parts on a plate of a file still in the library (their own product's plate or a shared one)."""
+    rows = await db.execute(
+        select(ProductPlatePart.part_id)
+        .join(ProductPlate, ProductPlate.id == ProductPlatePart.plate_id)
+        .join(LibraryFile, LibraryFile.id == ProductPlate.library_file_id)
+        .where(LibraryFile.deleted_at.is_(None))
+        .distinct()
+    )
+    return set(rows.scalars())
+
+
+async def _stages(
+    db: AsyncSession, product_orders: list[ProductOrder], sliced: dict[int, bool], forecast
+) -> dict[int, ProductStageOut]:
+    """Product order id -> where it stands: printed, printing (where, until when), planned (where, from
+    when), not sliced yet or waiting with nothing in the queue."""
+    live = [po for po in product_orders if po.status in ("open", "done")]
+    open_ids = {po.id for po in live if po.status == "open"}
+    plates = await product_service.order_plates(db, open_ids, forecast) if open_ids else []
+    names = dict((await db.execute(select(Printer.id, Printer.name))).all()) if plates else {}
+    serving: dict[int, list] = {}
+    for plate in plates:  # the printing ones first, then by forecast start
+        for tag in plate.orders:
+            if tag.product_order_id in open_ids:
+                serving.setdefault(tag.product_order_id, []).append(plate)
+    result = {}
+    for po in live:
+        stage = ProductStageOut(product_id=po.product_id, stage="done")
+        if po.status == "open":
+            found = serving.get(po.id, [])
+            printing = [p for p in found if p.status == "printing"]
+            planned = [p for p in found if p.status != "printing"]
+            stage.plates_printing, stage.plates_planned = len(printing), len(planned)
+            first = printing[0] if printing else planned[0] if planned else None
+            if first is not None:
+                stage.stage = "printing" if printing else "planned"
+                stage.printer_name = names.get(first.printer_id) if first.printer_id is not None else None
+                if printing:
+                    stage.until = _utc(first.end)
+                else:
+                    stage.starts_at = _utc(first.start)
+            else:
+                stage.stage = "waiting" if sliced.get(po.product_id, True) else "unsliced"
+        result[po.id] = stage
+    return result
+
+
 async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrderOut]:
-    from backend.app.models.products import ProductPlate
+    from backend.app.services.queue_forecast import build_queue_forecast
 
     skus = await svc.sku_map(db)
     wanted_ids = {t.product_id for t in skus.values() if t.product_id is not None}
@@ -294,13 +372,19 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
         ]
         for order_id, found in product_orders.items()
     }
-    progress = await order_progress(
-        db, [po for row in rows if row.state == "accepted" for po in product_orders.get(row.order_id, [])]
-    )
+    # Sliced: every part is on a plate, so the planner can print it.
+    on_plates = await _sliced_parts(db)
+    sliced = {pid: bool(p.parts) and all(part.id in on_plates for part in p.parts) for pid, p in products.items()}
+    in_production = [po for row in rows if row.state == "accepted" for po in product_orders.get(row.order_id, [])]
+    # One forecast for the estimates and the stages.
+    forecast = await build_queue_forecast(db) if any(po.status == "open" for po in in_production) else None
+    progress = await order_progress(db, in_production, forecast)
+    stages = await _stages(db, in_production, sliced, forecast)
     result = []
     for row in rows:
         lines = []
         had = svc.had_lines(row)
+        sent = svc.started_keys(row)
         for line in row.items or []:
             target = skus.get(str(line.get("sku") or "").casefold())
             if target is None:
@@ -325,6 +409,8 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                     ),
                     key=svc.line_key(line),
                     have=had.get(svc.line_key(line), 0),
+                    started=row.state == "accepted" and (sent is None or svc.line_key(line) in sent),
+                    sliced=sliced.get(product_id) if product_id in products else None,
                 )
             )
         own = refs.get(row.order_id, [])
@@ -333,12 +419,15 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
         draft_held, draft_on_hand = svc.draft_parts(row)
         wanted = {pid: n for pid, n in svc.wanted_products(svc.lines_to_make(row), skus).items() if pid in products}
         row_progress = []
+        row_stages = []
         for po in product_orders.get(row.order_id, []):
             entry = progress.get(po.id)
             if entry is not None:
                 for part in entry.parts:
                     part.on_hand = min(part.needed, on_hand.get(part.part_id, 0))
                 row_progress.append(entry)
+            if po.id in stages and row.state == "accepted":
+                row_stages.append(stages[po.id])
         result.append(
             BaseOrderOut(
                 order_id=row.order_id,
@@ -357,6 +446,8 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                     else None
                 ),
                 progress=row_progress,
+                stages=row_stages,
+                partial=svc.is_partial(row, skus),
                 source=row.source,
                 source_name=row.source_name,
                 date_confirmed=row.date_confirmed,
@@ -440,10 +531,11 @@ def _ready(row: BaseOrder, skus: dict[str, svc.SkuTarget], wanted: dict[int, int
 
     Holding back every product (or line) leaves it no product order, and it is ready all the
     same. A line no product is mapped to keeps it from ready until all of it is had, or its SKU
-    is mapped (to a product, or as not printed). Ready orders are listed apart from the ones in
-    production (``state=ready``).
+    is mapped (to a product, or as not printed); so does a line not sent to print yet on an
+    order sent in part. Ready orders are listed apart from the ones in production
+    (``state=ready``).
     """
-    if row.state != "accepted" or svc.open_lines(row, skus):
+    if row.state != "accepted" or svc.open_lines(row, skus) or svc.is_partial(row, skus):
         return False
     if not (live or wanted or svc.had_lines(row)):
         return False
@@ -460,6 +552,8 @@ async def order_counts(db: AsyncSession = Depends(get_db, scope="function"), _=R
 
     Accepted orders that are ready count under ``ready``, not ``accepted``; so
     do waiting and accepted ones packed in Base (gone from the statuses).
+    Accepted ones sent to print only in part count under ``new``, where they
+    are listed.
     """
     counts = {state: {"allegro": 0, "shop": 0} for state in ("new", "accepted", "ready", "skipped", "cancelled")}
     rows = await db.execute(
@@ -477,11 +571,15 @@ async def order_counts(db: AsyncSession = Depends(get_db, scope="function"), _=R
         ).scalars()
     )
     ready = await _ready_orders(db, accepted)
+    skus = await svc.sku_map(db)
     for row in accepted:
+        kind = "allegro" if row.source == "allegro" else "shop"
         if row.order_id in ready:
-            kind = "allegro" if row.source == "allegro" else "shop"
             counts["accepted"][kind] -= 1
             counts["ready"][kind] += 1
+        elif svc.is_partial(row, skus):
+            counts["accepted"][kind] -= 1
+            counts["new"][kind] += 1
     return counts
 
 
@@ -498,7 +596,10 @@ async def list_orders(
     ``accepted`` is the orders in production; ``ready`` the accepted ones that
     are ready (printed, or held back in full), which ``accepted`` leaves out,
     and after them the waiting and accepted ones packed in Base (gone from the
-    statuses; ``packed``), which ``new`` and ``accepted`` leave out.
+    statuses; ``packed``), which ``new`` and ``accepted`` leave out. ``new``
+    lists with the waiting ones the accepted ones sent to print only in part
+    (``partial``), which ``accepted`` leaves out: some of their lines still
+    wait for their Print.
 
     Waiting and accepted ones come in the order they are to be made: by ship-by
     deadline (today and tomorrow first, then the day after, then later), then
@@ -515,18 +616,29 @@ async def list_orders(
         )
     else:
         query = select(BaseOrder).order_by(BaseOrder.date_confirmed.desc().nulls_last(), BaseOrder.order_id.desc())
-    if state:
+    if state == "new":
+        # With the ones sent in part (``started`` is NULL on every other accepted one, or JSON null).
+        query = query.where(
+            or_(BaseOrder.state == "new", and_(BaseOrder.state == "accepted", BaseOrder.started.is_not(None)))
+        )
+    elif state:
         query = query.where(BaseOrder.state == state)
     if state in ("new", "accepted"):
         query = query.where(BaseOrder.in_status.is_(True))
     query = _of_source(query, source)
-    if state != "accepted":
+    if state not in ("new", "accepted"):
         rows = list((await db.execute(query.limit(300))).scalars())
         return await _orders_out(db, rows)
-    # Which accepted ones are ready is worked out here, so the limit comes after.
+    # Which accepted ones are ready, or sent only in part, is worked out here, so the limit comes after.
     rows = list((await db.execute(query)).scalars())
+    skus = await svc.sku_map(db)
+    if state == "new":
+        rows = [row for row in rows if row.state == "new" or svc.is_partial(row, skus)]
+        return await _orders_out(db, rows[:300])
     ready = await _ready_orders(db, rows)
-    return await _orders_out(db, [row for row in rows if row.order_id not in ready][:300])
+    return await _orders_out(
+        db, [row for row in rows if row.order_id not in ready and not svc.is_partial(row, skus)][:300]
+    )
 
 
 def _of_source(query, source: str | None):
@@ -614,6 +726,11 @@ class AcceptIn(BaseModel):
     products: list[AcceptProduct] | None = Field(None, max_length=100)
     # Lines no product is mapped to yet, held like products; without them the draft's (or what was set).
     lines: list[AcceptLine] | None = Field(None, max_length=100)
+    # Send only these lines to print (lines[].key), sliced or not: the rest waits for its own
+    # Print, and the order stays with the waiting ones (``partial``) until every line is sent.
+    start: list[str] | None = Field(None, min_length=1, max_length=100)
+    # Send every line (an order sent in part: the rest of it).
+    start_rest: bool = False
 
 
 def _choices(products: list[AcceptProduct] | None) -> list[svc.ProductChoice] | None:
@@ -647,9 +764,20 @@ async def accept_order(
     the line ``key``): nothing is printed for them, and the order is ready
     once all of each is had. Saves on one order run one after the other
     (``base_sync.order_lock``).
+
+    ``start`` sends only the lines with these keys to print (a waiting order
+    goes into production with them alone; an order sent in part adds them),
+    whether their product is sliced yet or not: a product with no plates gets
+    its order and prints once it has plates, a line no product is mapped to
+    once its SKU is mapped. ``start_rest`` sends every line. Without either,
+    what was sent stays as it was (all of a waiting order).
     """
     choices = _choices(data.products) if data is not None else None
     lines = _line_choices(data.lines) if data is not None else None
+    start = data.start if data is not None else None
+    start_rest = bool(data and data.start_rest)
+    if start is not None and start_rest:
+        raise HTTPException(400, "Send some lines or the rest, not both")
     async with svc.order_lock(order_id):
         row = await _get_order(db, order_id)
         if row.state == "cancelled":
@@ -657,9 +785,42 @@ async def accept_order(
         if svc.is_packed(row):
             raise HTTPException(409, "The order is packed in Base: nothing to print for it")
         try:
-            changed = await svc.accept(db, row, choices, lines)
+            changed = await svc.accept(db, row, choices, lines, start=start, start_rest=start_rest)
         except ValueError as exc:
             # Undone before the next save on the order goes ahead.
+            await db.rollback()
+            raise HTTPException(400, str(exc)) from exc
+        done = await _replan(db, changed)
+        await db.commit()
+    await _announce(done)
+    return await _order_answer(db, order_id, done)
+
+
+class StopIn(BaseModel):
+    # The lines (lines[].key) to take back from the ones sent to print.
+    keys: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/orders/{order_id}/stop", response_model=BaseOrderOut)
+async def stop_lines(
+    order_id: int,
+    data: StopIn,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+):
+    """Take lines back from the ones an order in production prints (the undo of sending them alone),
+    then replan: their open product orders are cancelled and they wait for their Print again.
+    A print of them under way finishes, its pieces into stock.
+    """
+    async with svc.order_lock(order_id):
+        row = await _get_order(db, order_id)
+        if svc.is_packed(row):
+            raise HTTPException(409, "The order is packed in Base: nothing to print for it")
+        if row.state != "accepted":
+            raise HTTPException(409, "Only an order in production prints lines")
+        try:
+            changed = await svc.stop_lines(db, row, data.keys)
+        except ValueError as exc:
             await db.rollback()
             raise HTTPException(400, str(exc)) from exc
         done = await _replan(db, changed)

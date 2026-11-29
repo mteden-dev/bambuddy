@@ -67,6 +67,8 @@ export default {
     baseNotJson: 'Base sent an answer that is not JSON',
     orderNoLineForProduct: 'The order has no line for product {{product}}',
     orderNoSuchLine: 'The order has no such line',
+    linesOrRest: 'Send some lines or the rest, not both',
+    onlyInProductionPrintsLines: 'Only an order in production prints lines',
     partNotOfProductId: 'Part {{part}} is not a part of product {{product}}',
     printerNotFound: 'Printer not found',
     slotSpoolsNeedInventory: 'Slot spools need the built-in inventory (Spoolman mode is on)',

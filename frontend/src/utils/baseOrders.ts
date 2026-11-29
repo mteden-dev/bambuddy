@@ -1,4 +1,11 @@
-import type { BaseOrder, BaseOrderLine, ProductJobOrders, ProductOrderTag } from '../api/client';
+import type {
+  BaseOrder,
+  BaseOrderLine,
+  BaseOrderProgress,
+  BaseOrderStage,
+  ProductJobOrders,
+  ProductOrderTag,
+} from '../api/client';
 import { formatDateTime, formatTimeOnly, parseUTCDate } from './date';
 import type { TimeFormat } from './date';
 
@@ -70,6 +77,61 @@ export function heldLines(order: BaseOrder): HeldLine[] {
       });
   }
   return [...byKey.values()];
+}
+
+/** The held-back products as the order has them now: applied once in production, the draft's while it waits. */
+function heldNow(order: BaseOrder): Record<string, number> {
+  return order.state === 'accepted' ? order.held : (order.draft?.held ?? {});
+}
+
+/**
+ * The line keys something must still be printed for, sent or not, one per key in the order of
+ * the lines: not a SKU nobody prints, not all of it had, not a product held back in full.
+ */
+export function keysToPrint(order: BaseOrder): string[] {
+  const wanted = wantedUnits(order);
+  const held = heldNow(order);
+  const keys: string[] = [];
+  for (const line of linesToMake(order)) {
+    if (line.mapping === 'not_printed' || keys.includes(line.key)) continue;
+    if (line.mapping === 'product' && line.product_id != null) {
+      if ((held[String(line.product_id)] ?? 0) >= (wanted.get(line.product_id) ?? 0)) continue;
+    }
+    keys.push(line.key);
+  }
+  return keys;
+}
+
+/** Of an order sent in part, the line keys still waiting for their own Print. */
+export function keysNotSent(order: BaseOrder): string[] {
+  if (order.state !== 'accepted') return [];
+  // A line without the flag (an answer from before it was sent) is one of an order sent whole.
+  const sent = new Set(order.lines.filter((line) => line.started !== false).map((line) => line.key));
+  return keysToPrint(order).filter((key) => !sent.has(key));
+}
+
+/**
+ * Where one line stands, said on the first line of its key (and of its product):
+ * - `off`: not sent to print yet (a waiting order's line, or one of an order sent in part);
+ * - `noProduct`: sent, but no product is mapped to it yet (it prints once its SKU is);
+ * - `stage`: sent, its product as the plan has it (printing, planned, printed, not sliced, waiting).
+ * Null when there is nothing to say (not printed, had or held back, packed, ready).
+ */
+export type LineStage =
+  | { kind: 'off'; sliced: boolean | null }
+  | { kind: 'noProduct' }
+  | { kind: 'stage'; stage: BaseOrderStage; progress: BaseOrderProgress | undefined };
+
+export function lineStage(order: BaseOrder, line: BaseOrderLine, index: number): LineStage | null {
+  if (order.packed || order.ready || (order.state !== 'new' && order.state !== 'accepted')) return null;
+  if (order.lines.findIndex((other) => other.key === line.key) !== index) return null;
+  if (!keysToPrint(order).includes(line.key)) return null;
+  if (order.state === 'new' || line.started === false) return { kind: 'off', sliced: line.sliced ?? null };
+  if (line.mapping !== 'product' || line.product_id == null) return { kind: 'noProduct' };
+  if (order.lines.findIndex((other) => other.product_id === line.product_id) !== index) return null;
+  const stage = order.stages?.find((entry) => entry.product_id === line.product_id);
+  if (!stage) return null;
+  return { kind: 'stage', stage, progress: order.progress.find((entry) => entry.product_id === line.product_id) };
 }
 
 /** What sending a waiting order does: print it all, print what the shelf leaves, or nothing to print. */
