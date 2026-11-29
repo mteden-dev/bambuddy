@@ -1048,6 +1048,132 @@ describe('BaseOrdersView', () => {
     expect(await screen.findByText('no estimate: no printer can take its plates now')).toBeInTheDocument();
   });
 
+  describe('sending an order line by line', () => {
+    const NEW_LINE = {
+      ...LINE,
+      sku: 'SKU-NEW',
+      name: 'New box',
+      quantity: 1,
+      product_id: 5,
+      product_name: 'New box',
+      has_thumbnail: false,
+      key: 'sku-new',
+      sliced: false,
+    };
+    // The box prints, the new one is not sent yet: the order waits with the others.
+    const PARTIAL: BaseOrder = {
+      ...ORDER,
+      state: 'accepted',
+      partial: true,
+      lines: [{ ...LINE, started: true, sliced: true }, { ...NEW_LINE, started: false }],
+      product_orders: [{ id: 9, product_id: 4, quantity: 2, status: 'open' }],
+      progress: [
+        {
+          product_id: 4,
+          product_order_id: 9,
+          status: 'open',
+          units: 2,
+          units_ready: 0,
+          estimated_ready_at: at(1, 10),
+          parts: [{ part_id: 41, name: 'Lid', ready: 0, needed: 2, on_hand: 0, missing: 0 }],
+        },
+      ],
+      stages: [
+        {
+          product_id: 4,
+          stage: 'printing',
+          printer_name: 'P1S-A',
+          until: at(0, 23),
+          starts_at: null,
+          plates_printing: 1,
+          plates_planned: 1,
+        },
+      ],
+    };
+    let stops: { id: number; body: unknown }[];
+
+    beforeEach(() => {
+      stops = [];
+      server.use(
+        http.post('/api/v1/base-sync/orders/:id/stop', async ({ params, request }) => {
+          stops.push({ id: Number(params.id), body: await request.json() });
+          return HttpResponse.json(PARTIAL);
+        }),
+      );
+    });
+
+    it('sends one line of a waiting order alone, sliced or not, and undo takes the order back', async () => {
+      orders = [{ ...ORDER, lines: [{ ...LINE, sliced: true }, NEW_LINE] }];
+      acceptReply = PARTIAL;
+      const user = userEvent.setup();
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      // Not sliced yet: said on its line, and it can be sent all the same.
+      expect(await screen.findByText('not sliced')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Print only New box' }));
+      await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start: ['sku-new'] } }]));
+      expect(await screen.findByText('Sent to print: New box. The rest of the order waits.')).toBeInTheDocument();
+      // Only a line was sent: no plates dialog over the list.
+      expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(resets).toEqual([5001]));
+    });
+
+    it('a single line to print has no button of its own', async () => {
+      orders = [{ ...ORDER, lines: [LINE] }];
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      expect(await screen.findByRole('button', { name: 'Print' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Print only/ })).not.toBeInTheDocument();
+    });
+
+    it('an order sent in part says where each product stands and sends the rest', async () => {
+      orders = [PARTIAL];
+      acceptReply = { ...PARTIAL, partial: false };
+      const user = userEvent.setup();
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      expect(await screen.findByText('in production 1 of 2')).toBeInTheDocument();
+      expect(screen.getByText(/printing on P1S-A/)).toBeInTheDocument();
+      expect(screen.getByText(/ready around/)).toBeInTheDocument();
+      expect(screen.getByText('not sent to print')).toBeInTheDocument();
+      // The line sent prints: no button of its own; the other has one, and the rest goes in one tap.
+      expect(screen.queryByRole('button', { name: 'Print only 9mm 100 Black' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Print only New box' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Print the remaining' }));
+      await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start_rest: true } }]));
+      expect(await screen.findByText('The order goes to production.')).toBeInTheDocument();
+      // Undo takes back only what was not sent before.
+      await user.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(stops).toEqual([{ id: 5001, body: { keys: ['sku-new'] } }]));
+      expect(resets).toEqual([]);
+    });
+
+    it('a planned, printed or not yet sliced product says so on its line', async () => {
+      orders = [
+        {
+          ...PARTIAL,
+          partial: false,
+          lines: [
+            { ...LINE, started: true, sliced: true },
+            { ...NEW_LINE, started: true },
+            { ...NEW_LINE, sku: 'SKU-C', key: 'sku-c', product_id: 6, product_name: 'Crate', started: true, sliced: true },
+          ],
+          stages: [
+            { product_id: 4, stage: 'planned', printer_name: 'H2S', until: null, starts_at: at(0, 23), plates_printing: 0, plates_planned: 2 },
+            { product_id: 5, stage: 'unsliced', printer_name: null, until: null, starts_at: null, plates_printing: 0, plates_planned: 0 },
+            { product_id: 6, stage: 'done', printer_name: null, until: null, starts_at: null, plates_printing: 0, plates_planned: 0 },
+          ],
+        },
+      ];
+      localStorage.setItem('baseOrders.filter', 'accepted');
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      expect(await screen.findByText(/planned on H2S/)).toBeInTheDocument();
+      expect(screen.getByText('not sliced – prints once it has plates')).toBeInTheDocument();
+      expect(screen.getByText('printed')).toBeInTheDocument();
+      expect(screen.queryByText(/in production \d of/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Print only/ })).not.toBeInTheDocument();
+    });
+  });
+
   it('names the other products a sent order replanned', async () => {
     acceptReply = { ...ORDER, state: 'accepted', ready: true, also_replanned: [{ product_id: 7, name: 'Clip', created: 1, replaced: 1 }] };
     const user = userEvent.setup();

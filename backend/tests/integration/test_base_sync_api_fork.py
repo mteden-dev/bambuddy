@@ -1347,3 +1347,189 @@ async def test_a_sync_that_plans_tells_every_client(async_client: AsyncClient, d
     with patch("backend.app.core.websocket.ws_manager.broadcast", broadcast):
         await _sync(async_client, {shop.printer})
     broadcast.assert_not_awaited()
+
+
+# --- sending an order line by line, sliced or not -------------------------------------------
+
+
+async def _unsliced_product(client: AsyncClient, sku: str) -> int:
+    """A product with a part and a SKU but no plate yet (not sliced)."""
+    response = await client.post(
+        "/api/v1/products/", json={"name": f"New {sku}", "parts": [{"name": "Body"}], "skus": [{"sku": sku}]}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
+
+
+async def _send(client: AsyncClient, order_id: int, body: dict | None, connected: set[int], what: str = "accept"):
+    online, status = _live(connected)
+    with online, status:
+        return await client.post(f"/api/v1/base-sync/orders/{order_id}/{what}", json=body)
+
+
+def _line(order: dict, sku: str) -> dict:
+    return next(line for line in order["lines"] if line["sku"] == sku)
+
+
+def _stage(order: dict, product_id: int) -> dict:
+    return next(stage for stage in order["stages"] if stage["product_id"] == product_id)
+
+
+async def test_one_line_of_an_order_is_sent_on_its_own_and_the_order_waits_for_the_rest(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    new_id = await _unsliced_product(async_client, "SKU-NEW")
+    fake_base.orders = [_order(6101, [("SKU-BOX-100-B", 1), ("SKU-NEW", 2), ("SKU-NONE", 1)])]
+    await _sync(async_client, {shop.printer})
+    [waiting] = await _listed(async_client, "new", {shop.printer})
+    assert _line(waiting, "SKU-BOX-100-B")["sliced"] is True
+    assert _line(waiting, "SKU-NEW")["sliced"] is False
+    assert _line(waiting, "SKU-NONE")["sliced"] is None
+    assert not any(line["started"] for line in waiting["lines"])
+
+    # The box alone: it prints, the rest waits, and the order stays with the waiting ones.
+    response = await _send(async_client, 6101, {"start": ["sku-box-100-b"]}, {shop.printer})
+    assert response.status_code == 200, response.text
+    order = response.json()
+    assert (order["state"], order["partial"], order["ready"]) == ("accepted", True, False)
+    assert {line["sku"]: line["started"] for line in order["lines"]} == {
+        "SKU-BOX-100-B": True,
+        "SKU-NEW": False,
+        "SKU-NONE": False,
+    }
+    [po] = await _product_orders(db_session)
+    assert (po.product_id, po.quantity, po.status) == (shop.product_id, 1, "open")
+    assert _stage(order, shop.product_id)["stage"] == "planned"
+    assert _stage(order, shop.product_id)["printer_name"] == "P1S-A"
+    assert [o["order_id"] for o in await _listed(async_client, "new", {shop.printer})] == [6101]
+    assert await _listed(async_client, "accepted", {shop.printer}) == []
+    counts = (await async_client.get("/api/v1/base-sync/orders/counts")).json()
+    assert (counts["new"]["allegro"], counts["accepted"]["allegro"]) == (1, 0)
+
+    # A product not sliced yet is sent all the same: it has its order, and waits for plates.
+    order = (await _send(async_client, 6101, {"start": ["sku-new"]}, {shop.printer})).json()
+    assert order["partial"] is True
+    assert _stage(order, new_id)["stage"] == "unsliced"
+    assert {po.product_id: (po.quantity, po.status) for po in await _product_orders(db_session)} == {
+        shop.product_id: (1, "open"),
+        new_id: (2, "open"),
+    }
+
+    # Sliced later: its order plans by itself.
+    f = LibraryFile(
+        filename="body.gcode.3mf",
+        file_path="/test/body.gcode.3mf",
+        file_size=1,
+        file_type="3mf",
+        file_metadata={"sliced_for_model": "P1S", "print_time_seconds": H, "printable_objects": {"1": "body"}},
+    )
+    db_session.add(f)
+    await db_session.commit()
+    online, status = _live({shop.printer})
+    with online, status:
+        response = await async_client.post(
+            f"/api/v1/products/{new_id}/plates",
+            json={"plates": [{"library_file_id": f.id, "pieces": [{"part_name": "Body", "pieces": 1}]}]},
+        )
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    jobs = list((await db_session.execute(select(ProductJob).where(ProductJob.product_id == new_id))).scalars())
+    assert sum(n for job in jobs for n in job.pieces.values()) == 2
+    [order] = await _listed(async_client, "new", {shop.printer})
+    assert _stage(order, new_id)["stage"] == "planned"
+    assert _line(order, "SKU-NEW")["sliced"] is True
+
+    # The rest: the line no product is mapped to is sent too, and the order is in production.
+    order = (await _send(async_client, 6101, {"start_rest": True}, {shop.printer})).json()
+    assert (order["partial"], order["ready"]) == (False, False)
+    assert all(line["started"] for line in order["lines"])
+    assert await _listed(async_client, "new", {shop.printer}) == []
+    assert [o["order_id"] for o in await _listed(async_client, "accepted", {shop.printer})] == [6101]
+
+
+async def test_a_line_sent_on_its_own_can_be_taken_back(async_client: AsyncClient, db_session, shop, fake_base):
+    new_id = await _unsliced_product(async_client, "SKU-NEW")
+    fake_base.orders = [_order(6201, [("SKU-BOX-100-B", 1), ("SKU-NEW", 1)])]
+    await _sync(async_client, {shop.printer})
+    # Only an order in production prints lines.
+    response = await _send(async_client, 6201, {"keys": ["sku-new"]}, {shop.printer}, "stop")
+    assert response.status_code == 409
+    await _send(async_client, 6201, {"start": ["sku-box-100-b"]}, {shop.printer})
+    await _send(async_client, 6201, {"start": ["sku-new"]}, {shop.printer})
+
+    response = await _send(async_client, 6201, {"keys": ["sku-new"]}, {shop.printer}, "stop")
+    assert response.status_code == 200, response.text
+    order = response.json()
+    assert (order["state"], order["partial"]) == ("accepted", True)
+    assert not _line(order, "SKU-NEW")["started"]
+    assert {po.product_id: po.status for po in await _product_orders(db_session)} == {
+        shop.product_id: "open",
+        new_id: "cancelled",
+    }
+    # Sent again: the same product order opens again.
+    order = (await _send(async_client, 6201, {"start": ["sku-new"]}, {shop.printer})).json()
+    assert order["partial"] is False
+    assert {po.product_id: po.status for po in await _product_orders(db_session)} == {
+        shop.product_id: "open",
+        new_id: "open",
+    }
+
+    # Taken back whole (the undo of the first line): it waits again, as it came.
+    body = (await _send(async_client, 6201, None, {shop.printer}, "reset")).json()
+    assert (body["state"], body["partial"]) == ("new", False)
+    assert not any(line["started"] for line in body["lines"])
+
+
+async def test_a_line_added_in_base_waits_on_an_order_sent_in_part(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    new_id = await _unsliced_product(async_client, "SKU-NEW")
+    fake_base.orders = [_order(6301, [("SKU-BOX-100-B", 1), ("SKU-NEW", 1)])]
+    await _sync(async_client, {shop.printer})
+    await _send(async_client, 6301, {"start": ["sku-box-100-b"]}, {shop.printer})
+    # More boxes: the line sent follows Base; the other one still waits for its Print.
+    fake_base.orders = [_order(6301, [("SKU-BOX-100-B", 3), ("SKU-NEW", 1)])]
+    await _sync(async_client, {shop.printer})
+    [po] = await _product_orders(db_session)
+    assert (po.product_id, po.quantity) == (shop.product_id, 3)
+    [order] = await _listed(async_client, "new", {shop.printer})
+    assert order["partial"] is True
+
+    # Every line sent, one by one: the order counts as sent whole, and a line added later prints.
+    await _send(async_client, 6301, {"start": ["sku-new"]}, {shop.printer})
+    db_session.expire_all()
+    assert (await db_session.get(BaseOrder, 6301)).started is None
+    other = await _unsliced_product(async_client, "SKU-OTHER")
+    fake_base.orders = [_order(6301, [("SKU-BOX-100-B", 3), ("SKU-NEW", 1), ("SKU-OTHER", 1)])]
+    await _sync(async_client, {shop.printer})
+    assert {po.product_id for po in await _product_orders(db_session) if po.status == "open"} == {
+        shop.product_id,
+        new_id,
+        other,
+    }
+
+
+async def test_a_line_held_back_or_not_printed_needs_no_print_of_its_own(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    new_id = await _unsliced_product(async_client, "SKU-NEW")
+    await async_client.put("/api/v1/base-sync/skus/SKU-STICKER", json={"product_id": None})
+    fake_base.orders = [_order(6401, [("SKU-BOX-100-B", 1), ("SKU-NEW", 1), ("SKU-STICKER", 1)])]
+    await _sync(async_client, {shop.printer})
+    # The new product is on the shelf: sending the box is sending all there is to print.
+    body = {"start": ["sku-box-100-b"], "products": [{"product_id": new_id, "units": 0}]}
+    order = (await _send(async_client, 6401, body, {shop.printer})).json()
+    assert (order["state"], order["partial"]) == ("accepted", False)
+    db_session.expire_all()
+    assert (await db_session.get(BaseOrder, 6401)).started is None
+
+
+async def test_only_lines_of_the_order_are_sent(async_client: AsyncClient, db_session, shop, fake_base):
+    fake_base.orders = [_order(6501, [("SKU-BOX-100-B", 1)])]
+    await _sync(async_client, {shop.printer})
+    response = await _send(async_client, 6501, {"start": ["sku-nope"]}, {shop.printer})
+    assert response.status_code == 400
+    response = await _send(async_client, 6501, {"start": ["sku-box-100-b"], "start_rest": True}, {shop.printer})
+    assert response.status_code == 400
+    db_session.expire_all()
+    assert (await db_session.get(BaseOrder, 6501)).state == "new"

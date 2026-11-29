@@ -355,6 +355,21 @@ i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuj
   (wydruk usunięty, anulowany albo drukarka go nie przyjęła). `POST /base-sync/orders/{order_id}/requeue`
   wysyła takie zamówienie ponownie: przelicza plan jego produktów (409, gdy nie jest w produkcji).
   `GET /base-sync/orders/counts` zwraca liczby zamówień w każdym stanie, osobno z Allegro i ze sklepu.
+- **Zamówienie po kawałku**: `accept` z `{"start": ["sku-box-100-b"]}` wysyła do druku tylko te
+  pozycje (`lines[].key`), pocięte czy nie, z produktem czy bez: zamówienie dostaje zamówienia
+  produktów tylko dla nich, a reszta czeka na swoje „Drukuj” (kolejne `start` dokłada pozycje,
+  `{"start_rest": true}` wysyła wszystkie). Produkt bez płyt (niepocięty) ma zamówienie od razu i
+  rusza sam, gdy dostanie płyty (zapis produktu albo `POST /products/{id}/plates`, które wtedy
+  przeliczają plan); pozycja bez produktu rusza po zmapowaniu SKU. Takie zamówienie ma
+  `state: "accepted"` i `partial: true`, jest na liście `state=new` (z czekającymi, nie w
+  `accepted`) i w liczbach `new`, a gotowe nie jest, dopóki jakaś pozycja do druku nie wyszła.
+  Gdy wyjdą wszystkie, liczy się jak wysłane w całości (nowe pozycje z Base idą wtedy same).
+  `POST /base-sync/orders/{order_id}/stop` z `{"keys": [...]}` cofa wysłanie pozycji (ich otwarte
+  zamówienia produktów się anulują; 409 na zamówieniu, które nie jest w produkcji). Pozycja ma
+  `started` (wysłana do druku) i `sliced` (produkt: każda część jest na płycie), a zamówienie w
+  produkcji `stages`: na produkt `stage` (`printing`, `planned`, `done`, `unsliced` albo
+  `waiting`), `printer_name`, `until` (koniec drukującej się płyty), `starts_at` (start następnej
+  z prognozy kolejki) i liczby płyt drukujących się i czekających.
 - **Szkic** na zamówieniu czekającym: `POST /base-sync/orders/{order_id}/draft` z tym samym ciałem
   co `accept` zapisuje wybór („mam już dół”) bez wysyłania do druku: nic nie trafia do stanu ani
   do kolejki. Zamówienie pokazuje go jako `draft`, a `accept` bez treści wysyła go i czyści.
@@ -400,6 +415,9 @@ curl -s -X POST "$BB/base-sync/orders/10000001/accept" -H "X-API-Key: $KEY" -H '
   -d '{"products": [{"product_id": 7, "units": 1, "have": [{"part_id": 21, "pieces": 1}]}]}'
 curl -s -X PUT "$BB/base-sync/skus/SKU-STICKER-W" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
   -d '{"product_id": null}'
+# tylko pudełko, reszta zamówienia poczeka (np. aż drugi produkt będzie pocięty)
+curl -s -X POST "$BB/base-sync/orders/10000001/accept" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"start": ["sku-box-100-b"]}'
 # wkładka zrobiona ręcznie (produktu jeszcze nie ma): mam ją dla tego zamówienia
 curl -s -X POST "$BB/base-sync/orders/10000001/accept" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
   -d '{"lines": [{"key": "sku-insert-eva", "have": 1}]}'

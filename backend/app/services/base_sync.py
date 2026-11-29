@@ -470,6 +470,65 @@ def open_lines(order: BaseOrder, skus: dict[str, SkuTarget], had: dict[str, int]
     return [line for line in lines_to_make(order, had) if str(line.get("sku") or "").casefold() not in skus]
 
 
+def started_keys(order: BaseOrder) -> set[str] | None:
+    """The line keys an accepted order prints when only some lines were sent; None: all of them."""
+    if order.started is None:
+        return None
+    return {str(key) for key in order.started}
+
+
+def lines_started(order: BaseOrder, had: dict[str, int] | None = None) -> list[dict]:
+    """``lines_to_make`` of the lines sent to print (every line when the whole order was sent)."""
+    keys = started_keys(order)
+    lines = lines_to_make(order, had)
+    return lines if keys is None else [line for line in lines if line_key(line) in keys]
+
+
+def needs_print(order: BaseOrder, skus: dict[str, SkuTarget], had: dict[str, int] | None = None) -> list[dict]:
+    """Lines (less what is had) that something must still be printed for, sent or not.
+
+    A line of a SKU nobody prints needs nothing, and neither does one whose
+    product is held back in full (from the shelf); a line no product is mapped
+    to yet does (it is printed once its SKU is mapped).
+    """
+    lines = lines_to_make(order, had)
+    wanted = wanted_products(lines, skus)
+    held = held_products(order)
+    result = []
+    for line in lines:
+        target = skus.get(str(line.get("sku") or "").casefold())
+        if target is not None and target.product_id is None:
+            continue
+        if target is not None and held.get(target.product_id, 0) >= wanted.get(target.product_id, 0):
+            continue
+        result.append(line)
+    return result
+
+
+def unstarted_lines(order: BaseOrder, skus: dict[str, SkuTarget]) -> list[dict]:
+    """Lines of an accepted order not sent to print yet that need printing: they wait for their Print.
+
+    An order with any is only partly in production: it is listed with the
+    waiting ones and is not ready. None on a waiting order (nothing is sent) or
+    one sent whole.
+    """
+    keys = started_keys(order)
+    if order.state != "accepted" or keys is None:
+        return []
+    return [line for line in needs_print(order, skus) if line_key(line) not in keys]
+
+
+def is_partial(order: BaseOrder, skus: dict[str, SkuTarget]) -> bool:
+    """Accepted with some lines sent to print and others still waiting for theirs."""
+    return bool(unstarted_lines(order, skus))
+
+
+def _settle_started(order: BaseOrder, skus: dict[str, SkuTarget]) -> None:
+    """Every line that needs printing is sent: the order counts as sent whole (lines Base adds later follow)."""
+    if order.started is not None and not unstarted_lines(order, skus):
+        order.started = None
+
+
 def held_products(order: BaseOrder) -> dict[int, int]:
     """product id -> products held back from printing for this order."""
     result = {}
@@ -532,15 +591,16 @@ async def reconcile(
     """Make an accepted order's open product orders match its lines; returns the products changed.
 
     A product order that is done stays done. One whose line went away (or
-    whose SKU was unmapped, or someone has the line already) is cancelled; a
-    quantity change follows the line.
+    whose SKU was unmapped, or someone has the line already, or it was taken
+    back from the lines sent to print) is cancelled; a quantity change follows
+    the line. Only the lines sent to print (``started``) get product orders.
     ``refresh_due`` (its ship-by deadline was just read, or ``handling_days``
     changed) sets the open ones' due date again; otherwise a due date set by
     hand stays.
     """
     from backend.app.models.products import Product
 
-    wanted = wanted_products(lines_to_make(order), skus)
+    wanted = wanted_products(lines_started(order), skus)
     held = held_products(order)
     wanted = {pid: n - held.get(pid, 0) for pid, n in wanted.items()}
     existing_products = set((await db.execute(select(Product.id).where(Product.id.in_(wanted)))).scalars())
@@ -1063,6 +1123,9 @@ async def accept(
     order: BaseOrder,
     choices: list[ProductChoice] | None = None,
     lines: list[LineChoice] | None = None,
+    *,
+    start: list[str] | None = None,
+    start_rest: bool = False,
 ) -> set[int]:
     """Send an order to production (or change what it prints); returns the products changed.
 
@@ -1074,13 +1137,25 @@ async def accept(
     out only the difference, so saving twice never counts a piece twice.
     ``lines`` say how much of a line someone has (a line no product is mapped
     to yet): nothing is printed for it; the draft's go too, ``lines`` over
-    them. The caller replans and commits.
+    them.
+
+    ``start`` sends only these lines (line keys) to print, sliced or not, mapped
+    or not: a waiting order prints just them and waits for the rest, an
+    accepted one sent in part adds them. A line not sliced yet gets its product
+    order all the same and prints once its product has plates; one no product
+    is mapped to, once its SKU is mapped. ``start_rest`` sends every line.
+    Neither leaves what is sent as it was (a waiting order: all of it). The
+    caller replans and commits.
     """
     from backend.app.models.products import ProductPart
 
     config = await read_config(db)
     skus = await sku_map(db)
     changed: set[int] = set()
+    if start is not None:
+        quantities = line_quantities(order)
+        if not start or any(str(key) not in quantities for key in start):
+            raise ValueError("The order has no such line")
     had = {**had_lines(order), **draft_lines(order)}
     if lines is not None:
         had.update(_check_lines(order, lines))
@@ -1120,9 +1195,38 @@ async def accept(
                     on_hand.pop(part_id, None)
         order.held = {str(pid): n for pid, n in held.items() if n > 0} or None
         order.on_hand = {str(pid): n for pid, n in on_hand.items() if n > 0} or None
+    if start_rest:
+        order.started = None
+    elif start is not None:
+        sent = started_keys(order) if order.state == "accepted" else set()
+        if sent is not None:
+            order.started = sorted(sent | {str(key) for key in start})
     order.state = "accepted"
+    _settle_started(order, skus)
     changed |= await reconcile(db, order, skus, config)
     return changed
+
+
+async def stop_lines(db: AsyncSession, order: BaseOrder, keys: list[str]) -> set[int]:
+    """Take lines back from the ones an accepted order prints (the undo of sending them); returns the
+    products changed.
+
+    Their open product orders are cancelled (a print under way finishes, its
+    pieces into stock); the order waits for their Print again. The caller
+    replans and commits.
+    """
+    if order.state != "accepted":
+        raise ValueError("Only an order in production prints lines")
+    quantities = line_quantities(order)
+    if not keys or any(str(key) not in quantities for key in keys):
+        raise ValueError("The order has no such line")
+    skus = await sku_map(db)
+    sent = started_keys(order)
+    if sent is None:
+        sent = {line_key(line) for line in needs_print(order, skus)}
+    order.started = sorted(sent - {str(key) for key in keys})
+    _settle_started(order, skus)
+    return await reconcile(db, order, skus, await read_config(db))
 
 
 async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
@@ -1144,6 +1248,7 @@ async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
     order.held = None
     order.have_lines = None
     order.draft = None
+    order.started = None
     order.state = "new"
     await db.flush()
     return changed

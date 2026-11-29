@@ -64,6 +64,8 @@ export default {
     baseNotJson: 'Base przysłał odpowiedź, która nie jest JSON-em',
     orderNoLineForProduct: 'Zamówienie nie ma pozycji z produktem {{product}}',
     orderNoSuchLine: 'Zamówienie nie ma takiej pozycji',
+    linesOrRest: 'Wyślij wybrane pozycje albo resztę, nie jedno i drugie',
+    onlyInProductionPrintsLines: 'Pozycje drukuje tylko zamówienie w produkcji',
     partNotOfProductId: 'Część {{part}} nie należy do produktu {{product}}',
     printerNotFound: 'Nie znaleziono drukarki',
     slotSpoolsNeedInventory: 'Szpule w slotach wymagają wbudowanego magazynu (włączony jest tryb Spoolman)',

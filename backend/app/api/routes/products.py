@@ -946,16 +946,34 @@ async def _write_product(db: AsyncSession, product: Product, data: ProductIn, ac
     await db.flush()
 
 
-async def _follow_base_orders(db: AsyncSession, data: ProductIn) -> svc.PassOutcome | None:
-    """New or changed SKUs: accepted Base orders still waiting get their product orders, then replan."""
-    if not data.skus:
-        return None
+async def _follow_base_orders(
+    db: AsyncSession, data: ProductIn, also: set[int] | None = None
+) -> svc.PassOutcome | None:
+    """New or changed SKUs: accepted Base orders still waiting get their product orders, then replan
+    them and ``also`` (products just sliced: see ``_newly_sliced``)."""
     from backend.app.services import base_sync
 
-    changed = await base_sync.refresh_accepted(db)
+    changed = set(also or ())
+    if data.skus:
+        changed |= await base_sync.refresh_accepted(db)
     if not changed:
         return None
     return await base_sync.replan_products(db, changed, await base_sync.read_config(db))
+
+
+async def _newly_sliced(db: AsyncSession, product_id: int, was_unsliced: bool) -> set[int]:
+    """The product, when it was not sliced before a change, is now and has open orders: they plan now.
+
+    An order sent to print before its product had plates (a Base order's line
+    sent on its own) waits for this; other plate changes leave the plan as it
+    is until something replans (``POST /products/{id}/replan``).
+    """
+    if not was_unsliced:
+        return set()
+    product = await _get_product(db, product_id)
+    if await svc.unsliced(db, product) or not await svc.open_orders(db, product_id):
+        return set()
+    return {product_id}
 
 
 async def _plan_response(
@@ -1091,13 +1109,15 @@ class OrderPlateOut(BaseModel):
     learned: bool = False
 
 
-async def order_progress(db: AsyncSession, orders: list[ProductOrder]) -> dict[int, ProductProgress]:
-    """Product order id -> its parts there of the ones it needs, and when it is expected (open ones)."""
+async def order_progress(db: AsyncSession, orders: list[ProductOrder], forecast=None) -> dict[int, ProductProgress]:
+    """Product order id -> its parts there of the ones it needs, and when it is expected (open ones).
+
+    ``forecast``: the queue forecast to use (built when needed and not given).
+    """
     from backend.app.services.queue_forecast import build_queue_forecast
 
     result: dict[int, ProductProgress] = {}
     live = [po for po in orders if po.status in ("open", "done")]
-    forecast = None
     for product_id in sorted({po.product_id for po in live}):
         product = await svc.load_product(db, product_id)
         if product is None:
@@ -1906,8 +1926,9 @@ async def update_product(
     actor: User | ApiKeyActor | None = RequestActor,
 ):
     product = await _get_product(db, product_id)
+    was_unsliced = await svc.unsliced(db, product)
     await _write_product(db, product, data, actor)
-    done = await _follow_base_orders(db, data)
+    done = await _follow_base_orders(db, data, await _newly_sliced(db, product_id, was_unsliced))
     await db.commit()
     if done is not None:
         await svc.announce_replanned(done.changed_ids)
@@ -2205,15 +2226,28 @@ async def add_plates(
     plate, joined to the plate of the file that product is on when there is
     one. The other products' pieces named are set, the rest stay (take them
     off with PUT /products/{id} and ``others``). Open orders are not
-    replanned: POST /products/{id}/replan when they should use the new plates.
+    replanned (POST /products/{id}/replan when they should use the new plates),
+    except a product's that had a part on no plate before and now has every
+    part on one: nothing could print them before (an order sent before the
+    product was sliced).
     """
     product = await _get_product(db, product_id)
     await _check_plate_files(db, {plate.library_file_id for plate in data.plates}, actor)
+    was_unsliced = await svc.unsliced(db, product)
     resolved = [(plate, await _resolve_pieces(db, product, plate.pieces)) for plate in data.plates]
     for plate, (pieces, others) in resolved:
         await _set_plate(db, product, plate.library_file_id, plate.plate_id, pieces, others)
     await _check_shared_plates(db, product)
+    await db.flush()
+    done = None
+    sliced = await _newly_sliced(db, product_id, was_unsliced)
+    if sliced:
+        from backend.app.services import base_sync
+
+        done = await base_sync.replan_products(db, sliced, await base_sync.read_config(db))
     await db.commit()
+    if done is not None:
+        await svc.announce_replanned(done.changed_ids)
     return await _detail(db, await _get_product(db, product_id), estimates=False)
 
 

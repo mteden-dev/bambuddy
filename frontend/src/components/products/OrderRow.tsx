@@ -8,6 +8,7 @@ import {
   Layers,
   Loader2,
   PackageCheck,
+  Play,
   RotateCcw,
   ShoppingBag,
 } from 'lucide-react';
@@ -21,6 +22,9 @@ import type { TimeFormat } from '../../utils/date';
 import {
   heldLines,
   isLate,
+  keysNotSent,
+  keysToPrint,
+  lineStage,
   linesHad,
   missingParts,
   openLines,
@@ -31,6 +35,7 @@ import {
   shortWhen,
   wantedUnits,
 } from '../../utils/baseOrders';
+import type { LineStage } from '../../utils/baseOrders';
 import { OrderPartsPanel } from './OrderPartsPanel';
 import type { OrderPartsControls } from './OrderPartsPanel';
 
@@ -48,6 +53,10 @@ interface OrderRowProps {
   busy: boolean;
   /** body: the choices of an open parts panel (unsaved ones too); none prints the saved draft. */
   onPrint: (body?: BaseOrderChoice) => void;
+  /** Send these lines alone to print, sliced or not (body: a waiting order's open parts panel). */
+  onStartLines: (keys: string[], body?: BaseOrderChoice) => void;
+  /** An order sent in part: send the rest of it. */
+  onStartRest: () => void;
   onSkip: () => void;
   onRestore: () => void;
   onWithdraw: () => void;
@@ -142,8 +151,107 @@ function LineThumb({ line, had }: { line: BaseOrderLine; had: boolean }) {
   );
 }
 
-function Line({ order, line, index }: { order: BaseOrder; line: BaseOrderLine; index: number }) {
+/** A time as "until 14:30" / "from Thu 08:10" next to a stage. */
+function StageTime({ label, value }: { label: string; value: string | null }) {
   const { t } = useTranslation();
+  const { data: ui } = useUiSettings();
+  const timeFormat: TimeFormat = ui?.time_format || 'system';
+  if (!value) return null;
+  return <span> · {t(label, { time: shortWhen(value, timeFormat) })}</span>;
+}
+
+/**
+ * Where a line stands, under it: not sent yet (an order sent in part), not sliced, or its
+ * product as the plan has it: printing where and until when, planned where and from when,
+ * printed, with when all of it is expected.
+ */
+function StageText({ order, stage }: { order: BaseOrder; stage: LineStage }) {
+  const { t } = useTranslation();
+  const { data: ui } = useUiSettings();
+  const timeFormat: TimeFormat = ui?.time_format || 'system';
+  const chip = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium';
+  if (stage.kind === 'off') {
+    // A waiting order's lines are all not sent: only "not sliced" is worth saying there.
+    if (order.state !== 'accepted' && stage.sliced !== false) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 text-xs mt-1">
+        {order.state === 'accepted' && (
+          <span className={`${chip} bg-bambu-dark-tertiary text-bambu-gray-light`}>{t('baseSync.lineStage.off')}</span>
+        )}
+        {stage.sliced === false && (
+          <span className={`${chip} bg-amber-500/15 text-amber-600 dark:text-amber-300`} title={t('baseSync.unslicedHint')}>
+            {t('baseSync.unsliced')}
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (stage.kind === 'noProduct') {
+    return <div className="text-xs mt-1 text-amber-600 dark:text-amber-300">{t('baseSync.lineStage.noProduct')}</div>;
+  }
+  const { stage: s, progress } = stage;
+  const eta = s.stage !== 'done' ? progress?.estimated_ready_at : null;
+  const reason = s.stage !== 'done' && !eta ? progress?.no_estimate_reason : null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs mt-1">
+      {s.stage === 'printing' && (
+        <span className={`${chip} bg-sky-500/15 text-sky-700 dark:text-sky-300`}>
+          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />
+          {s.printer_name ? t('baseSync.lineStage.printingOn', { printer: s.printer_name }) : t('baseSync.lineStage.printing')}
+          <StageTime label="baseSync.lineStage.until" value={s.until} />
+        </span>
+      )}
+      {s.stage === 'planned' && (
+        <span className={`${chip} bg-bambu-dark-tertiary text-bambu-gray-light`}>
+          {s.printer_name ? t('baseSync.lineStage.plannedOn', { printer: s.printer_name }) : t('baseSync.lineStage.planned')}
+          <StageTime label="baseSync.lineStage.from" value={s.starts_at} />
+        </span>
+      )}
+      {s.stage === 'done' && (
+        <span className={`${chip} bg-bambu-green/15 text-bambu-green`}>
+          <Check aria-hidden="true" className="w-3 h-3" />
+          {t('baseSync.lineStage.done')}
+        </span>
+      )}
+      {s.stage === 'unsliced' && (
+        <span className={`${chip} bg-amber-500/15 text-amber-600 dark:text-amber-300`}>{t('baseSync.lineStage.unsliced')}</span>
+      )}
+      {s.stage === 'waiting' && !reason && (
+        <span className={`${chip} bg-bambu-dark-tertiary text-bambu-gray-light`}>{t('baseSync.lineStage.waiting')}</span>
+      )}
+      {eta && (
+        <span className="text-bambu-gray">
+          {t('baseSync.readyAround', { time: shortWhen(eta, timeFormat) })}
+          {isLate(eta, order.ship_by) && (
+            <span className="ml-1.5 px-1.5 py-0.5 rounded font-medium bg-red-500/20 text-red-600 dark:text-red-300">
+              {t('products.late')}
+            </span>
+          )}
+        </span>
+      )}
+      {reason && <span className="text-bambu-gray">{t(`products.noEtaReason.${reason}`)}</span>}
+    </div>
+  );
+}
+
+function Line({
+  order,
+  line,
+  index,
+  canStart,
+  busy,
+  onStart,
+}: {
+  order: BaseOrder;
+  line: BaseOrderLine;
+  index: number;
+  /** Lines can be sent one by one here (more than one to print, and allowed). */
+  canStart: boolean;
+  busy: boolean;
+  onStart: (key: string) => void;
+}) {
+  const { t } = useTranslation();
+  const stage = lineStage(order, line, index);
   const held = line.product_id != null ? (order.held?.[String(line.product_id)] ?? 0) : 0;
   const total = line.product_id != null ? (wantedUnits(order).get(line.product_id) ?? 0) : 0;
   // Held back per product: said once, on its first line.
@@ -152,6 +260,7 @@ function Line({ order, line, index }: { order: BaseOrder; line: BaseOrderLine; i
   const lineTotal = order.lines.filter((other) => other.key === line.key).reduce((sum, other) => sum + other.quantity, 0);
   const firstOfKey = order.lines.findIndex((other) => other.key === line.key) === index;
   const allHad = (linesHad(order).get(line.key) ?? 0) >= lineTotal;
+  const name = line.mapping === 'product' ? (line.product_name ?? line.name) : line.name;
   return (
     <li className="flex items-center gap-2.5 min-h-[56px] xl:min-h-[44px]">
       <LineThumb line={line} had={allHad} />
@@ -192,7 +301,22 @@ function Line({ order, line, index }: { order: BaseOrder; line: BaseOrderLine; i
             </span>
           )}
         </div>
+        {stage && <StageText order={order} stage={stage} />}
       </div>
+      {canStart && stage?.kind === 'off' && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className={`${TOUCH} shrink-0`}
+          onClick={() => onStart(line.key)}
+          disabled={busy}
+          aria-label={t('baseSync.printLineLabel', { name })}
+          title={t('baseSync.printLineLabel', { name })}
+        >
+          <Play aria-hidden="true" className="w-3.5 h-3.5" />
+          {t('baseSync.printLine')}
+        </Button>
+      )}
     </li>
   );
 }
@@ -203,8 +327,10 @@ function ProgressCell({ order, partNames }: { order: BaseOrder; partNames: Map<n
   const { data: ui } = useUiSettings();
   const timeFormat: TimeFormat = ui?.time_format || 'system';
   const missing = missingParts(order);
-  // In production, lines no product is mapped to keep it from ready until all of them is had.
-  const open = order.state === 'accepted' ? openLines(order) : [];
+  // In production, lines no product is mapped to keep it from ready until all of them is had
+  // (one not sent yet, of an order sent in part, says so on its line instead).
+  const notSent = new Set(order.lines.filter((line) => line.started === false).map((line) => line.key));
+  const open = order.state === 'accepted' ? openLines(order).filter((line) => !notSent.has(line.key)) : [];
   const openHint = open.length > 0 && (
     <div role="status" className="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-300">
       <AlertTriangle aria-hidden="true" className="w-3.5 h-3.5 mt-0.5 shrink-0" />
@@ -231,10 +357,17 @@ function ProgressCell({ order, partNames }: { order: BaseOrder; partNames: Map<n
     );
   }
   if (order.state === 'accepted' && order.progress.length) {
+    // Each product's estimate is said under its line when it has a stage there.
+    const staged = new Set((order.stages ?? []).map((stage) => stage.product_id));
+    const productName = (id: number) => {
+      const line = order.lines.find((l) => l.product_id === id);
+      return line?.product_name ?? line?.name ?? `#${id}`;
+    };
     return (
       <div className="space-y-1">
         {order.progress.map((product) => (
           <div key={product.product_order_id} className="text-xs text-bambu-gray-light leading-relaxed">
+            {order.progress.length > 1 && <span className="text-white">{productName(product.product_id)}: </span>}
             {product.parts.map((part, i) => (
               <span key={part.part_id} className={part.ready >= part.needed ? 'text-bambu-green' : undefined}>
                 {i > 0 && <span className="text-bambu-gray"> · </span>}
@@ -245,7 +378,7 @@ function ProgressCell({ order, partNames }: { order: BaseOrder; partNames: Map<n
                 )}
               </span>
             ))}
-            {product.estimated_ready_at ? (
+            {staged.has(product.product_id) ? null : product.estimated_ready_at ? (
               <span className="text-bambu-gray">
                 {' · '}
                 {t('baseSync.readyAround', { time: shortWhen(product.estimated_ready_at, timeFormat) })}
@@ -323,6 +456,8 @@ export function OrderRow(props: OrderRowProps) {
     partNames,
     busy,
     onPrint,
+    onStartLines,
+    onStartRest,
     onSkip,
     onRestore,
     onWithdraw,
@@ -340,6 +475,11 @@ export function OrderRow(props: OrderRowProps) {
     const body = expanded && parts.current ? await parts.current.flush() : null;
     onPrint(body ?? undefined);
   };
+  // One line alone: a waiting order sends the choices on screen with it, as Print does.
+  const startLine = async (key: string) => {
+    const body = order.state === 'new' && expanded && parts.current ? await parts.current.flush() : null;
+    onStartLines([key], body ?? undefined);
+  };
   const hasProducts = order.lines.some((line) => line.mapping === 'product');
   // The parts open for products, and for lines no product is mapped to yet (held the same way).
   const hasParts = hasProducts || heldLines(order).length > 0;
@@ -348,6 +488,13 @@ export function OrderRow(props: OrderRowProps) {
   const packedState = !!order.packed && (order.state === 'new' || order.state === 'accepted');
   const act = canAct && !order.packed;
   const missing = missingParts(order).length > 0;
+  // Sent in part: some lines print, the rest waits for its Print (the order stays with the waiting ones).
+  const toPrint = keysToPrint(order);
+  const partial = !!order.partial;
+  const sentCount = partial ? toPrint.length - keysNotSent(order).length : 0;
+  const printingNow = (order.stages ?? []).some((stage) => stage.stage === 'printing');
+  // A line on its own: only where there is more than one to print.
+  const canStartLines = act && toPrint.length > 1 && (order.state === 'new' || partial);
   // Three lines; the rest behind "+N" (all of them once the row is open).
   const shownLines = allLines || expanded ? order.lines : order.lines.slice(0, 3);
   const hiddenLines = order.lines.length - shownLines.length;
@@ -357,7 +504,7 @@ export function OrderRow(props: OrderRowProps) {
       id={`order-${order.order_id}`}
       className={`p-3 ${order.packed ? 'opacity-60' : ''} ${
         expanded ? 'ring-1 ring-bambu-green/40' : ''
-      }`}
+      } ${partial ? 'border-sky-500/70! bg-sky-500/[0.08]!' : ''}`}
     >
       <div
         className={`grid gap-3 ${ORDER_GRID} xl:items-start cursor-pointer`}
@@ -371,7 +518,8 @@ export function OrderRow(props: OrderRowProps) {
             <WhenCell order={order} />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 min-w-0">
+            {/* Badges go under the nick rather than cut it short on a phone. */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <SourceMark order={order} />
               <span
                 className="text-white font-semibold text-base truncate"
@@ -384,7 +532,16 @@ export function OrderRow(props: OrderRowProps) {
                   {t('products.late')}
                 </span>
               )}
-              {showState && (
+              {partial && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0"
+                  title={printingNow ? t('baseSync.printingNow') : undefined}
+                >
+                  {printingNow && <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />}
+                  {t('baseSync.partialBadge', { sent: sentCount, total: toPrint.length })}
+                </span>
+              )}
+              {showState && !partial && (
                 <span className="text-xs px-1.5 py-0.5 rounded bg-bambu-dark-tertiary text-bambu-gray-light shrink-0">
                   {t(
                     packedState
@@ -409,7 +566,15 @@ export function OrderRow(props: OrderRowProps) {
         <div className="min-w-0">
           <ul className="space-y-1">
             {shownLines.map((line, index) => (
-              <Line key={`${line.sku}-${index}`} order={order} line={line} index={index} />
+              <Line
+                key={`${line.sku}-${index}`}
+                order={order}
+                line={line}
+                index={index}
+                canStart={canStartLines}
+                busy={busy || partsSaving}
+                onStart={startLine}
+              />
             ))}
           </ul>
           {hiddenLines > 0 && (
@@ -461,6 +626,12 @@ export function OrderRow(props: OrderRowProps) {
               <Button size="sm" className={TOUCH} onClick={onRequeue} disabled={busy}>
                 {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
                 {t('baseSync.requeue')}
+              </Button>
+            )}
+            {partial && (
+              <Button size="sm" className={TOUCH} onClick={onStartRest} disabled={busy}>
+                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                {t('baseSync.printRemaining')}
               </Button>
             )}
             {waiting && (

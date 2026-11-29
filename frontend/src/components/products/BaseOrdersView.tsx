@@ -11,7 +11,7 @@ import { useUiSettings } from '../../hooks/useUiSettings';
 import { formatDateTime } from '../../utils/date';
 import type { TimeFormat } from '../../utils/date';
 import { useUndoToast } from '../../hooks/useUndoToast';
-import { matchesSearch, ORDER_GRID, orderLate, SECTION_ORDER, sectionOf } from '../../utils/baseOrders';
+import { keysNotSent, matchesSearch, ORDER_GRID, orderLate, SECTION_ORDER, sectionOf } from '../../utils/baseOrders';
 import { invalidatePlanQueries } from '../../utils/products';
 import type { OrderSection } from '../../utils/baseOrders';
 import { BaseSettingsModal } from './BaseSettingsModal';
@@ -194,6 +194,37 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
     onSuccess: (sent) => {
       refresh();
       showToast(withNote(t('baseSync.toast.withdrawUndone'), planNote(sent)), 'success');
+    },
+    onError: (e: Error) => showToast(e.message, 'error'),
+  });
+  // One line (or the rest) of an order sent to print on its own; undo takes just that back.
+  const stopMutation = useMutation({
+    mutationFn: ({ order, keys }: { order: BaseOrder; keys: string[] }) => api.stopBaseOrderLines(order.order_id, keys),
+    ...tracked,
+    onSuccess: (sent) => {
+      refresh();
+      showToast(withNote(t('baseSync.toast.lineUndone'), planNote(sent)), 'success');
+    },
+    onError: (e: Error) => showToast(e.message, 'error'),
+  });
+  const startMutation = useMutation({
+    mutationFn: ({ order, keys, body }: { order: BaseOrder; keys: string[] | 'rest'; body?: BaseOrderChoice }) =>
+      api.acceptBaseOrder(order.order_id, keys === 'rest' ? { start_rest: true } : { ...body, start: keys }),
+    ...tracked,
+    onSuccess: (sent, { order, keys }) => {
+      refresh();
+      const names = keys === 'rest' ? [] : sent.lines.filter((line) => keys.includes(line.key)).map((line) => line.product_name ?? line.name);
+      const message = withNote(
+        sent.partial ? t('baseSync.toast.lineSent', { name: [...new Set(names)].join(', ') }) : t('baseSync.toast.accepted'),
+        planNote(sent),
+      );
+      // A waiting order goes back to waiting whole; one sent in part takes back only these lines.
+      const taken = keys === 'rest' ? keysNotSent(order) : keys;
+      undoToast(message, () =>
+        order.state === 'accepted' && taken.length
+          ? stopMutation.mutate({ order, keys: taken })
+          : resetMutation.mutate({ order, restore: false }),
+      );
     },
     onError: (e: Error) => showToast(e.message, 'error'),
   });
@@ -471,7 +502,16 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
                         showState={filter === 'all' || !!search.trim()}
                         partNames={partNames}
                         busy={pendingIds.has(order.order_id)}
-                        onPrint={(body) => orderMutation.mutate({ order, action: 'accept', body })}
+                        onPrint={(body) =>
+                          orderMutation.mutate({
+                            order,
+                            action: 'accept',
+                            // A whole order sent: every line, also of one withdrawn after it was sent in part.
+                            body: order.state === 'skipped' ? { ...body, start_rest: true } : body,
+                          })
+                        }
+                        onStartLines={(keys, body) => startMutation.mutate({ order, keys, body })}
+                        onStartRest={() => startMutation.mutate({ order, keys: 'rest' })}
                         onSkip={() => orderMutation.mutate({ order, action: 'skip' })}
                         onRestore={() => resetMutation.mutate({ order, restore: true })}
                         onWithdraw={() => setWithdrawing(order)}

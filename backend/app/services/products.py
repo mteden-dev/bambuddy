@@ -277,6 +277,17 @@ async def all_plates(db: AsyncSession, product: Product) -> list[ProductPlate]:
     return [*product.plates, *await shared_plates(db, product)]
 
 
+async def unsliced(db: AsyncSession, product: Product) -> bool:
+    """Not sliced yet: a part of it is on no plate of a file still in the library (or it has no parts),
+    so the planner cannot print it whole."""
+    if not product.parts:
+        return True
+    on_plates = {
+        piece.part_id for plate in await all_plates(db, product) if plate_usable(plate) for piece in plate.pieces
+    }
+    return any(part.id not in on_plates for part in product.parts)
+
+
 async def families(db: AsyncSession) -> dict[int, tuple[int, ...]]:
     """Product id -> its family (itself included, sorted), for every product that shares a plate.
 
@@ -2530,13 +2541,13 @@ class OrderPlate:
     orders: list[OrderTag]
 
 
-async def order_plates(db: AsyncSession, product_order_ids: set[int]) -> list[OrderPlate]:
+async def order_plates(db: AsyncSession, product_order_ids: set[int], forecast=None) -> list[OrderPlate]:
     """The planner's waiting and printing jobs that print for these product orders, the printing first.
 
     Where a waiting job prints and when is the queue forecast's, as the
     planner sees it (a job held for filament starts once someone has loaded
     it), so it agrees with ``order_estimates``; a printing one's end is its
-    printer's.
+    printer's. ``forecast``: the one to use (built when not given).
     """
     from backend.app.models.printer import Printer
     from backend.app.services.queue_forecast import build_queue_forecast
@@ -2558,7 +2569,8 @@ async def order_plates(db: AsyncSession, product_order_ids: set[int]) -> list[Or
             )
         ).scalars()
     )
-    forecast = await build_queue_forecast(db)
+    if forecast is None:
+        forecast = await build_queue_forecast(db)
     placed = {p.item_id: p for p in forecast.planning_placements}
     free_at = {p.printer_id: p.free_at for p in forecast.printers}
     available = {p.printer_id: p.available for p in forecast.printers}

@@ -420,8 +420,15 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     filtr stanu i źródła (Allegro / Sklep) z licznikami i wyszukiwarka (nick, numer, SKU).
     Wiersz (od 1280 px tabela, węziej karta) ma termin, znak źródła, nick kupującego z Allegro
     albo numer ze sklepu (numer z Base obok), pozycje z miniaturami i postęp części w produkcji.
-    „Drukuj” wysyła od razu (z „Cofnij”); „Części” rozwija panel: ile sztuk drukować (reszta
-    zostaje niedrukowana też przy zmianach w Base) i co jest z półki. Na zamówieniu czekającym
+    „Drukuj” wysyła od razu (z „Cofnij”). Zamówienie z kilkoma pozycjami do druku ma też „Drukuj”
+    przy każdej pozycji: wysyła tylko ją, pociętą czy nie (niepocięta czeka i rusza sama, gdy
+    produkt dostanie płyty; bez produktu, gdy SKU zostanie przypisane), a reszta czeka na swoje.
+    Takie zamówienie zostaje w „Czekają” z niebieską ramką i plakietką „w produkcji 1 z 3” (z
+    kropką, gdy coś się drukuje), ma „Drukuj pozostałe”, a „Cofnij” cofa tylko wysłaną pozycję; do
+    „W produkcji” przechodzi, gdy wyjdą wszystkie. Pod każdą wysłaną pozycją jest etap według
+    planera: drukuje się (drukarka, do kiedy), zaplanowany (drukarka, start), wydrukowany,
+    niepocięty albo nic w kolejce, z „gotowe ok.” i plakietką „po terminie”; „Części” rozwija
+    panel: ile sztuk drukować (reszta zostaje niedrukowana też przy zmianach w Base) i co jest z półki. Na zamówieniu czekającym
     to szkic („mam już dół”) zapisywany sam, po jednym zapisie naraz, a „Drukuj” i „Drukuj
     resztę” wysyłają to, co widać na ekranie (także niezapisaną zmianę); w produkcji każda zmiana
     przelicza plan, więc czeka na „Zastosuj”, a „Cofnij” działa przez API także po zamknięciu
@@ -461,13 +468,6 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     `frontend/src/api/serverMessages.json` (tekst albo wzorzec → klucz) i
     `frontend/src/i18n/serverMessages/` (pl, en); nowy lub zmieniony błąd forka potrzebuje wpisu w
     tabeli i tekstu pl i en, inaczej nie przejdzie test backendu `test_server_messages_table.py`,
-  - workflowy forka i ten plik.
-- **Obraz Dockera**: `ghcr.io/mteden-dev/bambuddy`, tylko `linux/arm64` (Raspberry Pi):
-  - `:custom` – zawsze najnowszy build,
-  - `:<wersja>-custom`, np. `:1.3.1-custom`,
-  - `:<wersja>-custom-<sha>` – konkretny build, do przypięcia lub cofnięcia.
-
-Branch `custom` bazuje na **wydaniach** (`main` / tagi `vX.Y.Z`), nie na `dev`.
   - **ślad decyzji kolejki** (`services/decision_trace.py`, tabela `custom_decision_traces`):
     każdy przebieg kolejki zapisuje, co zrobił z każdym zadaniem (`queue.select`: wybrana
     drukarka albo powód czekania) i **każdą drukarkę, którą rozważył**, z werdyktem i kodem
@@ -488,6 +488,13 @@ Branch `custom` bazuje na **wydaniach** (`main` / tagi `vX.Y.Z`), nie na `dev`.
     `GET /api/v1/decisions/explain/printer/{id}?hours=24`; ostatnia doba trafia też do paczki
     wsparcia (`decision-trace.txt`, z nazwami ocenzurowanymi jak w logu). Każdy wiersz ma
     `code_version` (wersja + commit, a w obrazie bez gita skrót `print_scheduler.py`),
+  - workflowy forka i ten plik.
+- **Obraz Dockera**: `ghcr.io/mteden-dev/bambuddy`, tylko `linux/arm64` (Raspberry Pi):
+  - `:custom` – zawsze najnowszy build,
+  - `:<wersja>-custom`, np. `:1.3.1-custom`,
+  - `:<wersja>-custom-<sha>` – konkretny build, do przypięcia lub cofnięcia.
+
+Branch `custom` bazuje na **wydaniach** (`main` / tagi `vX.Y.Z`), nie na `dev`.
 Dzięki temu baza danych dostaje tylko migracje z wydanych wersji i zawsze można
 wrócić na oficjalny obraz tej samej lub nowszej wersji. Poprawki dokładają do
 bazy wiersze w tabeli ustawień (`hidden_filament_presets`,
