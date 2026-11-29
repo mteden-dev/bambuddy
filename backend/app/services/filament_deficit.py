@@ -632,8 +632,13 @@ async def compute_deficit_for_queue_item(
     printer_id: int | None = None,
     ams_mapping: list[int] | None = None,
     require_known: bool = False,
+    explain: dict | None = None,
 ) -> list[FilamentDeficit]:
     """Return per-slot filament shortfalls for ``item``, or [] when it's safe to dispatch.
+
+    Fork: ``explain`` gets why the check stopped (``stopped``), how it weighed
+    (``mode``) and, under ``slots``, each printed slot's tray, grams needed and
+    grams on record (services/decision_trace).
 
     ``printer_id`` and ``ams_mapping`` ask about a printer the item is not
     assigned to yet, with the mapping it would get there: the model-based
@@ -668,12 +673,18 @@ async def compute_deficit_for_queue_item(
     print's total required of that material — matching how the printer
     actually behaves with Filament Backup ON.
     """
-    if await _warnings_disabled(db):
+
+    def _stop(why: str) -> list[FilamentDeficit]:
+        if explain is not None:  # fork: decision trace
+            explain["stopped"] = why
         return []
+
+    if await _warnings_disabled(db):
+        return _stop("filament warnings are disabled")
     if printer_id is None:
         printer_id = item.printer_id
     if printer_id is None:
-        return []
+        return _stop("no printer yet")
 
     # Refresh the relationships we need without assuming the caller eagerly
     # loaded them — both the route and the scheduler call this from contexts
@@ -691,7 +702,7 @@ async def compute_deficit_for_queue_item(
     source_path = _resolve_source_3mf(item)
     if source_path is None:
         # No archive and no library file — nothing was ever attached to check.
-        return []
+        return _stop("no source file")
     if not source_path.exists():
         # Dispatch is not blocked: the upload that follows needs the same file
         # and fails within seconds, where wedging the queue here would strand
@@ -702,15 +713,15 @@ async def compute_deficit_for_queue_item(
             item.id,
             source_path,
         )
-        return []
+        return _stop("source file not found on disk")
 
     requirements = extract_filament_requirements(source_path, item.plate_id)
     if not requirements:
-        return []
+        return _stop("the file has no per-slot grams")
 
     mapping = ams_mapping if ams_mapping is not None else _parse_ams_mapping(item.ams_mapping)
     if not mapping:
-        return []
+        return _stop("no AMS mapping yet")
 
     spoolman_mode = await _is_spoolman_mode(db)
     backup_on, ams_extruder_map, is_dual = await _get_printer_backup_context(printer_id)
@@ -721,6 +732,14 @@ async def compute_deficit_for_queue_item(
         backup_on = False
     live_keys = _live_tray_keys(printer_id) if backup_on else {}
     layout = printer_tray_layout(printer_id)
+    slots_explained: list[dict] = []
+    if explain is not None:  # fork: decision trace
+        explain.update(
+            mode="pool (AMS backup on)" if backup_on else "per slot",
+            spoolman=spoolman_mode,
+            margin_pct=check.margin_pct or None,
+            slots=slots_explained,
+        )
 
     # ------------------------------------------------------------------ phase 1
     # Resolve each requirement to (ams_id, tray_id, identity, remaining_grams).
@@ -746,6 +765,9 @@ async def compute_deficit_for_queue_item(
     undetermined: list[FilamentDeficit] = []
 
     def _undetermined(req: dict, ams_id: int | None = None, tray_id: int | None = None) -> None:
+        slots_explained.append(
+            {"slot": req.get("slot_id"), "ams_id": ams_id, "tray_id": tray_id, "need_g": req.get("used_grams")}
+        )
         undetermined.append(
             FilamentDeficit(
                 slot_id=req["slot_id"],
@@ -871,6 +893,18 @@ async def compute_deficit_for_queue_item(
         required_by_tray: dict[int, float] = defaultdict(float)
         for row in resolved:
             required_by_tray[row.global_tray_id] += row.required
+        for row in resolved:  # fork: decision trace
+            slots_explained.append(
+                {
+                    "slot": row.slot_id,
+                    "ams_id": row.ams_id,
+                    "tray_id": row.tray_id,
+                    "type": row.filament_type,
+                    "need_g": required_by_tray[row.global_tray_id],
+                    "have_g": row.remaining,
+                    "short": row.remaining is not None and row.remaining < required_by_tray[row.global_tray_id],
+                }
+            )
         return unknown + [
             FilamentDeficit(
                 slot_id=row.slot_id,
@@ -901,6 +935,18 @@ async def compute_deficit_for_queue_item(
     deficits: list[FilamentDeficit] = []
     for row in resolved:
         key = (row.identity, row.extruder)
+        slots_explained.append(  # fork: decision trace
+            {
+                "slot": row.slot_id,
+                "ams_id": row.ams_id,
+                "tray_id": row.tray_id,
+                "type": row.filament_type,
+                "need_g": required_by_key[key],
+                "have_g": pool_by_key[key],
+                "pool": True,
+                "short": pool_by_key[key] < required_by_key[key],
+            }
+        )
         # Pool insufficient for the print's TOTAL required of this material on
         # this extruder side → real deficit. The per-slot remaining still gets
         # surfaced so the UI can point at the slot the user assigned.

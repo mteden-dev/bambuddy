@@ -13513,6 +13513,11 @@ from backend.app.api.routes import products as products_routes  # noqa: E402
 
 app.include_router(products_routes.router, prefix=app_settings.api_prefix)
 
+# Fork: why the queue did what it did, read back (services/decision_trace.py).
+from backend.app.api.routes import decision_traces as decision_traces_routes  # noqa: E402
+
+app.include_router(decision_traces_routes.router, prefix=app_settings.api_prefix)
+
 # Fork: orders from Base (base.com) become product orders (services/base_sync.py).
 from backend.app.api.routes import base_sync as base_sync_routes  # noqa: E402
 

@@ -11,7 +11,7 @@ import platform
 import re
 import time
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -1540,6 +1540,19 @@ async def generate_support_bundle(
         # worst on exactly the fleet size this change was written for.
         log_content = await asyncio.to_thread(_get_log_content, sensitive_strings=sensitive_strings)
         zf.writestr("bambuddy.log", log_content)
+
+        # Fork: the queue's decisions of the last day (services/decision_trace),
+        # sanitized like the log, since printer names are in them.
+        try:
+            from backend.app.services import decision_trace
+
+            async with async_session() as db:
+                since = datetime.now(timezone.utc) - timedelta(hours=24)
+                rows = await decision_trace.query(db, since=since, limit=2000)
+                text = decision_trace.render(rows, await decision_trace.printer_names(db))
+            zf.writestr("decision-trace.txt", sanitize_log_content(text, sensitive_strings))
+        except Exception as e:
+            logger.warning("Support bundle: decision trace not included: %s", e)
 
     zip_buffer.seek(0)
 

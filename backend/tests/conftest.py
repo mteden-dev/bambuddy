@@ -1152,3 +1152,14 @@ def _fork_undeclared_files_print_in_tests(monkeypatch):
     from backend.app.services import printer_model_guard
 
     monkeypatch.setattr(printer_model_guard, "REFUSE_UNDECLARED", False)
+
+
+@pytest.fixture(autouse=True)
+def _fork_decision_trace_writes_nothing_in_tests(monkeypatch):
+    """Fork: the queue still builds its decision trace in every test (services/decision_trace),
+    but writes none of it: most tests patch the scheduler's session and not the one
+    the recorder writes with. The trace's own tests switch it back on."""
+    from backend.app.services import decision_trace
+
+    decision_trace.recorder.forget()
+    monkeypatch.setattr(decision_trace.recorder, "enabled", False)

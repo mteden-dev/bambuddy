@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import delete, false, func, or_, select, true, update
@@ -34,6 +34,7 @@ from backend.app.models.smart_plug import SmartPlug
 from backend.app.models.spool_assignment import SpoolAssignment
 from backend.app.models.spoolman_slot_assignment import SpoolmanSlotAssignment
 from backend.app.services import (
+    decision_trace,  # fork: why the queue did what it did
     drying_preflight,
     filament_aliases,  # fork: colours and profiles that are the same
     file_colors,  # fork: every job asks for its file's colours
@@ -1653,6 +1654,8 @@ class PrintScheduler:
                 dispatched = await self.check_queue()
             except Exception as e:
                 logger.error("Scheduler error: %s", e)
+                # Fork: what a pass decided before it failed is still worth having.
+                await decision_trace.end_pass(decision_trace.current_pass())
 
             # Re-check quickly after a productive pass so a draining batch does
             # not stall behind the idle interval; otherwise sleep normally (#2555).
@@ -1845,6 +1848,8 @@ class PrintScheduler:
         # Scoped to one pass: a file re-sliced between ticks must be re-read.
         self._filament_req_memo.clear()
         self._unmatched_memo.clear()
+        # Fork: every decision of this pass, and its id on the log lines (services/decision_trace).
+        dpass = decision_trace.begin_pass()
         # Fork: before any printer is chosen, so the choice already asks for them.
         await self._force_file_colors()
         async with async_session() as db:
@@ -1924,6 +1929,7 @@ class PrintScheduler:
             # blocking dispatch to FINISH-state printers forever with no UI path
             # to clear it (#1865).
             require_plate_clear = await self._get_bool_setting(db, "require_plate_clear", default=False)
+            dpass.note(shortest_first=sjf_enabled, require_plate_clear=require_plate_clear)  # fork: decision trace
 
             # Dispatch and track scheduled drying runs (#2638)
             await self._check_scheduled_dryings(db)
@@ -1947,6 +1953,7 @@ class PrintScheduler:
                 await self._check_auto_drying(db, [], inflight_printers)
                 await self._check_filament_low(db)
                 await self._check_stock_forecast(db)
+                await decision_trace.end_pass(dpass)
                 return bool(self._inflight)
 
             logger.info(
@@ -2001,11 +2008,13 @@ class PrintScheduler:
                 """
                 busy_printers.add(printer_id)
                 busy_reasons.setdefault(printer_id, reason)
+                dpass.exclude(printer_id, reason)  # fork: decision trace
 
             def claim_printer(printer_id: int) -> None:
                 """Reserve ``printer_id`` for an item this pass is dispatching."""
                 claimed_printers.add(printer_id)
                 mark_busy(printer_id, "selected for dispatch in this pass")
+                dpass.claim(printer_id, dpass.current.queue_item_id)  # fork: decision trace
 
             # The user-facing half of `busy_reasons` (#3074). The same decisions
             # worded for a different audience: the log wants "still inside its
@@ -2024,6 +2033,7 @@ class PrintScheduler:
                     select(Printer.id, Printer.name, Printer.model).where(Printer.id.in_(pinned_printer_ids))
                 )
                 pinned_printers = {pid: (name or "", model or "") for pid, name, model in pinned_rows.all()}
+                dpass.names.update({pid: name for pid, (name, _model) in pinned_printers.items()})  # fork
 
             def printer_label(printer_id: int) -> str:
                 """What to call this printer in a queue row."""
@@ -2182,6 +2192,8 @@ class PrintScheduler:
                 # lookup means no holds, not no dispatches.
                 logger.warning("Home Assistant interlock check failed: %s", e)
                 interlocked = {}
+            for held_id, held_why in interlocked.items():  # fork: decision trace
+                dpass.exclude_code(held_id, "interlock", why=held_why)
 
             # Printers a smart plug can bring back, read once for the whole pass
             # (#2786). Used by the model-based branch both to word "Offline" in
@@ -2201,6 +2213,7 @@ class PrintScheduler:
             # loop below only *decides* — the uploads happen afterwards, in
             # parallel (#2555). See _dispatch_selected().
             dispatch_ids: list[int] = []
+            dpass.watch(skip_reasons=skip_reasons, dispatch_ids=dispatch_ids)  # fork: decision trace
 
             # Library rows queued with `cleanup_library_after_dispatch` (the
             # printer-card "upload and print" flow) are CONSUMED by the dispatch
@@ -2253,6 +2266,8 @@ class PrintScheduler:
                 if self._drying_in_progress and await self._get_bool_setting(db, "queue_drying_block")
                 else set()
             )
+            for held_id in drying_held:  # fork: decision trace
+                dpass.exclude_code(held_id, "drying", why="drying, and drying is set to block the queue")
 
             async def _creator_scope(user_id: int | None) -> PrinterScope:
                 if not scope_auth_enabled or user_id is None:
@@ -2272,6 +2287,7 @@ class PrintScheduler:
                 return reservations.narrow(item, scope) if narrow else scope
 
             for item in items:
+                dec = dpass.item(item)  # fork: decision trace, closed when the next item starts
                 # Check scheduled time first (scheduled_time is stored in UTC from ISO string)
                 if item.scheduled_time:
                     sched = item.scheduled_time
@@ -2447,6 +2463,11 @@ class PrintScheduler:
 
                     # Check if printer is idle (busy with another print)
                     if not printer_idle:
+                        if decision_trace.wants_detail(dec):  # fork: decision trace
+                            state_code, state_detail = decision_trace.printer_state(
+                                item.printer_id, require_plate_clear
+                            )
+                            dec.reject(item.printer_id, printer_label(item.printer_id), state_code, **state_detail)
                         await hold_for_printer(
                             item,
                             item.printer_id,
@@ -2631,6 +2652,12 @@ class PrintScheduler:
                     # planner reserved then yields to the rest of its scope when that
                     # printer cannot take it soon (services/queue_reservations.py).
                     attempts = reservations.attempts(item, await _item_scope(item, narrow=False), candidates)
+                    dec.scope_from(  # fork: decision trace
+                        item=item,
+                        creator_scope=await _creator_scope(item.created_by_id),
+                        tag_routing=tag_routing,
+                        reservations=reservations,
+                    )
                     for item_scope, candidate in attempts:
                         effective_types, filament_overrides = _filament_constraints(candidate)
 
@@ -2648,6 +2675,15 @@ class PrintScheduler:
                                 )
                             )
                             skip_reasons["sliced_model_mismatch"] = skip_reasons.get("sliced_model_mismatch", 0) + 1
+                            dec.candidate(  # fork: decision trace
+                                None,
+                                None,
+                                "rejected",
+                                "sliced_model_mismatch",
+                                model=candidate.target_model,
+                                key=f"variant:{candidate.target_model}",
+                                sliced_for=candidate.sliced_for,
+                            )
                             continue
 
                         wakeable_candidates.append(candidate)
@@ -2687,6 +2723,7 @@ class PrintScheduler:
                                 unmatched_on=unmatched_on,
                                 refused_uploads={pid: self._upload_refusal_kind.get(pid) for pid in backoff_printers},
                                 sliced_nozzle=candidate.sliced_nozzle,
+                                decision=dec,  # fork: decision trace
                             )
                             # "Only if the previous print succeeded" is about the
                             # printer the job lands on: one whose last print failed
@@ -2697,6 +2734,7 @@ class PrintScheduler:
                                 and not await self._check_previous_success(db, item, printer_id=match_id)
                             ):
                                 gate_blocked.add(match_id)
+                                dec.exclude(match_id, "previous_print_failed")  # fork: decision trace
                                 continue
                             break
                         if match_id:
@@ -2728,12 +2766,15 @@ class PrintScheduler:
                         # waiting reason and suppress the notification, since
                         # an all-busy reason is treated as needing no action.
                         power_on_attempted = attempted_id is not None
+                        dec.note(power_on_attempted=attempted_id, powered_on=woken_id)  # fork: decision trace
                         if woken_id is not None:
                             # Hold this item back rather than dispatching onto a
                             # printer whose AMS has not reported yet.
                             skip_reasons["powered_on_printer"] = skip_reasons.get("powered_on_printer", 0) + 1
                             continue
 
+                    if attempts.yielded:
+                        dec.note(reservation_yielded=True)  # fork: decision trace
                     if printer_id is None and attempts.yielded:
                         # Fork: no printer took it after its own failed; say why its own did.
                         per_model_reasons = per_model_reasons[: len(candidates)]
@@ -2890,6 +2931,9 @@ class PrintScheduler:
                                     other.been_jumped = True
                             await db.commit()
 
+            # Fork: the last job's decision is closed here, while its row is as the loop left it.
+            dpass.end_items()
+
             # Log the decisions BEFORE dispatching. The dispatch below blocks for
             # as long as the slowest upload takes (minutes on a big 3MF), and a
             # skip summary that only lands after the transfers have finished is
@@ -2961,6 +3005,9 @@ class PrintScheduler:
             # Stock forecast: alert when a filament SKU reaches its reorder point or
             # is about to run out before a replenishment could arrive (#2955).
             await self._check_stock_forecast(db)
+
+            # Fork: write what this pass decided (services/decision_trace).
+            await decision_trace.end_pass(dpass)
 
             # Keep the loop on the fast interval while any upload is in flight so
             # a slot freed mid-tick refills within seconds rather than after the
@@ -3047,6 +3094,8 @@ class PrintScheduler:
         claim failure a few lines down. Optional so the direct-call tests keep
         working; when it is absent those paths simply behave as they did before.
         """
+        # Fork: this upload decides on its own, under the id of the pass that started it.
+        decision_trace.detach_pass()
         async with async_session() as item_db:
             # Claim the row for dispatch BEFORE reading the printer snapshot or
             # touching any slow I/O (#2615). The claim is an atomic CAS on
@@ -3156,6 +3205,9 @@ class PrintScheduler:
         self._upload_refusal_kind[printer.id] = kind
         backoff = _upload_backoff_seconds(refusals)
         self._upload_backoff[printer.id] = time.monotonic() + backoff
+        refused = decision_trace.decide(decision_trace.KIND_DISPATCH, item=item, printer_id=printer.id)  # fork
+        refused.note(refusals=refusals, failure=kind, retry_in_s=backoff)
+        refused.finish("requeued", "upload_refused", error_msg)
         released = False
         if item.target_model:
             # Only while it is still pending on this printer: a cancel, or a
@@ -3544,7 +3596,9 @@ class PrintScheduler:
         result = await db.execute(select(Settings).where(Settings.key == "model_dispatch_order"))
         setting = result.scalar_one_or_none()
         value = (setting.value if setting else "") or ""
-        return value if value in ("most_hours", "least_recently_used", "priority") else "fewest_hours"
+        order = value if value in ("most_hours", "least_recently_used", "priority") else "fewest_hours"
+        self._last_model_dispatch_order = order  # fork: the decision trace names it
+        return order
 
     async def _last_finished_by_printer(self, db: AsyncSession, printer_ids: list[int]) -> dict[int, datetime]:
         """When each printer last finished a print, from the Print Log; none for one that never has."""
@@ -3727,6 +3781,35 @@ class PrintScheduler:
                 return printer.id, printer.id
         return None, None
 
+    async def _trace_unconsidered(
+        self,
+        db: AsyncSession,
+        decision: decision_trace.Decision,
+        model: str,
+        considered: list[Printer],
+        target_location: str | None,
+    ) -> None:
+        """Fork (decision trace): the printers of ``model`` the matcher never weighs, with why.
+
+        Inactive, in another location, or outside the printers this job may use
+        (its creator's, its tags, its reservation). Reads only; never raises.
+        """
+        try:
+            seen = {p.id for p in considered}
+            rows = (await db.execute(select(Printer).where(func.lower(Printer.model) == model.lower()))).scalars().all()
+            for p in rows:
+                if p.id in seen:
+                    continue
+                if not p.is_active:
+                    code, detail = "inactive", {}
+                elif target_location and (p.location or "") != target_location:
+                    code, detail = "location", {"wanted": target_location, "has": p.location}
+                else:
+                    code, detail = decision.out_of_scope(p.id)
+                decision.reject(p.id, p.name, code, model=model, **detail)
+        except Exception as e:
+            logger.debug("decision trace: unconsidered printers failed: %s", e)
+
     async def _find_idle_printer_for_model(
         self,
         db: AsyncSession,
@@ -3743,8 +3826,12 @@ class PrintScheduler:
         unmatched_on: Callable[[int], Awaitable[list[str]]] | None = None,
         refused_uploads: Mapping[int, FtpFailureKind | None] | None = None,
         sliced_nozzle: float | None = None,
+        decision: decision_trace.Decision = decision_trace.NO_DECISION,
     ) -> tuple[int | None, str | None]:
         """Find an idle, connected printer matching the model with compatible filaments.
+
+        Fork: ``decision`` gets every printer of the model with its verdict and
+        why (services/decision_trace); it changes nothing about the choice.
 
         Args:
             db: Database session
@@ -3787,6 +3874,31 @@ class PrintScheduler:
         normalized_model = normalize_printer_model(model) or model
         printers = await self._printers_for_model(db, model, target_location, printer_scope)
 
+        # Fork: decision trace. Every printer of the model gets a verdict: the
+        # ones this job may not use first, then each one weighed, in order.
+        rank = {p.id: i + 1 for i, p in enumerate(printers)}
+
+        def trace(printer: Printer, code: str, verdict: str = "rejected", **detail: Any) -> None:
+            decision.candidate(
+                printer.id, printer.name, verdict, code, model=normalized_model, rank=rank.get(printer.id), **detail
+            )
+
+        def trace_choice(printer_id: int, code: str) -> None:
+            if not decision.enabled:
+                return
+            try:
+                for p in printers:
+                    if p.id == printer_id:
+                        trace(p, code, "chosen", hours=_hours_of(p))
+                    elif f"{p.id}:{normalized_model}" not in decision.candidates:
+                        trace(p, "later_in_order", "not_reached", hours=_hours_of(p))
+            except Exception as e:
+                logger.debug("decision trace: choice failed: %s", e)
+
+        if decision.enabled:
+            decision.note(model_dispatch_order=getattr(self, "_last_model_dispatch_order", None))
+            await self._trace_unconsidered(db, decision, normalized_model, printers, target_location)
+
         location_suffix = f" in {target_location}" if target_location else ""
         if not printers:
             return None, f"No active {normalized_model} printers{location_suffix} configured"
@@ -3819,9 +3931,11 @@ class PrintScheduler:
             wrong_nozzle = _wrong_nozzle_label(printer.name, printer_manager.get_status(printer.id), sliced_nozzle)
             if wrong_nozzle:
                 printers_wrong_nozzle.append(wrong_nozzle)
+                trace(printer, "wrong_nozzle", sliced_nozzle=sliced_nozzle, why=wrong_nozzle)
                 continue
             if printer.id in exclude_ids and refused_uploads and printer.id in refused_uploads:
                 printers_refused.append(_refused_upload_hold_reason(printer.name, refused_uploads[printer.id]))
+                trace(printer, "upload_refused", failure=refused_uploads[printer.id])
                 continue
             if printer.id in exclude_ids:
                 # Printer is already claimed by another job in this scheduling run.
@@ -3832,8 +3946,11 @@ class PrintScheduler:
                     missing_colors = self._get_missing_force_color_slots(printer.id, force_overrides)
                     if missing_colors:
                         printers_missing_filament.append((printer.name, missing_colors))
+                        trace(printer, "force_color_missing", missing=missing_colors, also_busy=True)
                         continue
                 printers_busy.append(f"{printer.name} (drying)" if printer.id in (drying_ids or ()) else printer.name)
+                excluded_code, excluded_detail = decision.exclusion(printer.id)
+                trace(printer, excluded_code, **excluded_detail)
                 continue
 
             is_connected = printer_manager.is_connected(printer.id)
@@ -3848,10 +3965,13 @@ class PrintScheduler:
                 shortfall = self._cached_filament_shortfall(printer.id, required_filament_types, filament_overrides)
                 if shortfall:
                     printers_missing_filament.append((printer.name, shortfall))
+                    trace(printer, "offline_missing_filament", missing=shortfall)
                 elif wakeable_ids is not None and printer.id not in wakeable_ids:
                     printers_offline_no_plug.append(printer.name)
+                    trace(printer, "offline_no_plug")
                 else:
                     printers_offline.append(printer.name)
+                    trace(printer, "offline")
                 continue
 
             if not is_idle:
@@ -3869,8 +3989,12 @@ class PrintScheduler:
                             printer.name,
                             missing_colors,
                         )
+                        trace(printer, "force_color_missing", missing=missing_colors, also_busy=True)
                         continue
                 printers_busy.append(printer.name)
+                if decision.enabled:  # fork: decision trace
+                    state_code, state_detail = decision_trace.printer_state(printer.id, require_plate_clear)
+                    trace(printer, state_code, **state_detail)
                 continue
 
             # Validate filament compatibility if required types are specified
@@ -3892,6 +4016,7 @@ class PrintScheduler:
                     else:
                         printers_missing_filament.append((printer.name, missing))
                     logger.debug("Skipping printer %s (%s) - missing filaments: %s", printer.id, printer.name, missing)
+                    trace(printer, "filament_type_missing", missing=missing)
                     continue
 
             # Force color match: ALL flagged slots must have an exact type+color match
@@ -3905,6 +4030,7 @@ class PrintScheduler:
                         printer.name,
                         missing_colors,
                     )
+                    trace(printer, "force_color_missing", missing=missing_colors)
                     continue
 
             # The matcher has the last word: a printer it cannot map would be
@@ -3919,6 +4045,7 @@ class PrintScheduler:
                         printer.name,
                         unmatched,
                     )
+                    trace(printer, "slot_unmatched", missing=unmatched)
                     continue
 
             # If preference-only overrides exist, rank by color matches (existing behaviour)
@@ -3926,10 +4053,12 @@ class PrintScheduler:
                 color_matches = self._count_override_color_matches(printer.id, pref_overrides)
                 if color_matches > 0:
                     candidates.append((printer.id, color_matches))
+                    trace(printer, "eligible", "eligible", color_matches=color_matches)
                 else:
                     override_colors = [f"{o.get('type', '?')} ({o.get('color', '?')})" for o in pref_overrides]
                     printers_missing_filament.append((printer.name, override_colors))
                     logger.debug("Skipping printer %s (%s) - no matching override colors", printer.id, printer.name)
+                    trace(printer, "no_preferred_color", wanted=override_colors)
                     continue
             else:
                 # The first eligible printer wins, which is the one with the
@@ -3943,7 +4072,9 @@ class PrintScheduler:
                         printer.id,
                         printer.name,
                     )
+                    trace(printer, "filament_short")
                     continue
+                trace_choice(printer.id, "first_eligible")
                 return printer.id, None
 
         # If we have candidates from preference override matching, pick the one with most color matches.
@@ -3953,14 +4084,18 @@ class PrintScheduler:
             if is_short is not None:
                 for candidate_id, _ in candidates:
                     if not await is_short(candidate_id):
+                        trace_choice(candidate_id, "most_color_matches")
                         return candidate_id, None
                     logger.info(
                         "Model-based assignment: passing over printer %s, not enough filament",
                         candidate_id,
                     )
+                    trace(next(p for p in printers if p.id == candidate_id), "filament_short")
+            trace_choice(candidates[0][0], "most_color_matches" if is_short is None else "all_short_first_taken")
             return candidates[0][0], None
 
         if short_fallback is not None:
+            trace_choice(short_fallback, "all_short_first_taken")
             return short_fallback, None
 
         # #3536: nothing else is in the way, so the nozzle is the whole reason. Named
@@ -4345,6 +4480,9 @@ class PrintScheduler:
                 stored_mapping = json.loads(item.ams_mapping)
             except (json.JSONDecodeError, TypeError):
                 stored_mapping = None
+        # Fork: which tray each filament gets here, and why (services/decision_trace).
+        dec = decision_trace.decide(decision_trace.KIND_AMS, item=item, printer_id=printer_id)
+        dec.note(stored_mapping=stored_mapping)
 
         # Present and resolved. Global tray IDs only mean something relative to
         # the printer they were resolved against, so "resolved" is not the same
@@ -4353,6 +4491,7 @@ class PrintScheduler:
         # is the user overriding exactly this judgement, so it short-circuits.
         if item.ams_mapping and not _mapping_is_all_unresolved(stored_mapping):
             if item.skip_filament_check:
+                dec.finish("kept", "print_anyway", "Stored mapping kept: the user chose Print Anyway")
                 return None
             conflict = await self._stored_mapping_conflict(db, printer_id, item, stored_mapping)
             if conflict is None:
@@ -4371,7 +4510,12 @@ class PrintScheduler:
                         filled,
                     )
                     await db.commit()
+                    dec.note(mapping=filled)
+                    dec.finish("filled", "stored_fits", "Stored mapping fits; its empty slots were matched again")
+                else:
+                    dec.finish("kept", "stored_fits", "Stored mapping fits this printer's trays")
                 return None
+            dec.note(stored_conflict=conflict)
             logger.warning(
                 "Queue item %s: stored ams_mapping %s does not fit printer %s (%s) — recomputing",
                 item.id,
@@ -4385,7 +4529,13 @@ class PrintScheduler:
             stored_mapping = None
             await db.commit()
 
-        computed_mapping = await self._compute_ams_mapping_for_printer(db, printer_id, item)
+        explain: dict | None = {} if decision_trace.wants_detail(dec) else None  # fork: decision trace
+        compute_extra: dict[str, Any] = {"explain": explain} if explain is not None else {}
+        computed_mapping = await self._compute_ams_mapping_for_printer(db, printer_id, item, **compute_extra)
+        decision_trace.add_slots(
+            dec, explain, lambda gtid: _slot_label_from_global_tray(gtid, printer_tray_layout(printer_id))
+        )
+        dec.note(mapping=computed_mapping)
         if computed_mapping and not _mapping_is_all_unresolved(computed_mapping):
             item.ams_mapping = json.dumps(computed_mapping)
             logger.info(
@@ -4395,6 +4545,8 @@ class PrintScheduler:
                 computed_mapping,
             )
             await db.commit()
+            unmapped = any(not isinstance(tray, int) or tray < 0 for tray in computed_mapping)
+            dec.finish("computed", "partial" if unmapped else "matched")
             return None
 
         external_only = await self._external_spool_only_mapping(db, printer_id, item)
@@ -4408,6 +4560,8 @@ class PrintScheduler:
                 external_only,
             )
             await db.commit()
+            dec.note(mapping=external_only)
+            dec.finish("external", "no_ams", "No AMS, external spool has no filament set: everything to it")
             return None
 
         if _mapping_is_all_unresolved(stored_mapping):
@@ -4421,7 +4575,13 @@ class PrintScheduler:
             item.ams_mapping = None
             await db.commit()
 
-        return await self._unmappable_without_ams_message(db, printer_id, item, computed_mapping)
+        unmappable = await self._unmappable_without_ams_message(db, printer_id, item, computed_mapping)
+        dec.finish(
+            "unmapped",
+            "unmappable" if unmappable else ("not_computed" if not explain or not explain.get("slots") else "no_match"),
+            unmappable,
+        )
+        return unmappable
 
     async def _external_spool_only_mapping(
         self, db: AsyncSession, printer_id: int, item: PrintQueueItem
@@ -4953,8 +5113,12 @@ class PrintScheduler:
         *,
         only_slots: set[int] | None = None,
         reserved_trays: set[int] | None = None,
+        explain: dict | None = None,
     ) -> list[int] | None:
         """Compute AMS mapping for a printer based on filament requirements.
+
+        Fork: ``explain`` gets what the match was made on and, under "slots",
+        each slot's tray and alternatives (services/decision_trace).
 
         Called when a queue item has no ams_mapping set — either for model-based
         items after printer assignment, or printer-specific items (e.g. from VP).
@@ -4975,6 +5139,8 @@ class PrintScheduler:
         status = printer_manager.get_status(printer_id)
         if not status:
             logger.warning("Cannot compute AMS mapping: printer %s status unavailable", printer_id)
+            if explain is not None:  # fork: decision trace
+                explain["stopped"] = "printer status unavailable"
             return None
 
         # Filament Track Switch (FTS): when installed it routes any AMS slot to
@@ -5005,6 +5171,8 @@ class PrintScheduler:
                 except (json.JSONDecodeError, KeyError, TypeError) as e:
                     logger.warning("Queue item %s: Force-color fallback mapping failed: %s", item.id, e)
             logger.debug("No filament requirements found for queue item %s", item.id)
+            if explain is not None:  # fork: decision trace
+                explain["stopped"] = "no filament requirements read from the file"
             return None
 
         self._apply_filament_overrides(item, filament_reqs)
@@ -5019,6 +5187,8 @@ class PrintScheduler:
             loaded_filaments = [f for f in loaded_filaments if f["global_tray_id"] not in reserved_trays]
         if not loaded_filaments:
             logger.debug("No filaments loaded on printer %s", printer_id)
+            if explain is not None:  # fork: decision trace
+                explain["stopped"] = "no filaments loaded on the printer"
             return None
 
         # Check if user prefers lowest remaining filament when multiple spools match
@@ -5042,9 +5212,28 @@ class PrintScheduler:
         if prefer_lowest:
             inventory_remain_overrides = await self._build_inventory_remain_overrides(db, printer_id, loaded_filaments)
 
+        if explain is not None:  # fork: decision trace
+            explain.update(
+                prefer_lowest=prefer_lowest,
+                ams_backup=getattr(status, "ams_filament_backup", None),
+                fts_installed=fts_installed or None,
+                reserved_trays=sorted(reserved_trays) if reserved_trays else None,
+                loaded=[
+                    {"tray": f.get("global_tray_id"), "type": f.get("type"), "color": f.get("color")}
+                    for f in loaded_filaments
+                ],
+            )
+            explain["slots"] = []
+        match_extra: dict[str, Any] = {"explain": explain["slots"]} if explain is not None else {}
+
         # Compute mapping: match required filaments to available slots
         return self._match_filaments_to_slots(
-            filament_reqs, loaded_filaments, prefer_lowest, inventory_remain_overrides, fts_installed
+            filament_reqs,
+            loaded_filaments,
+            prefer_lowest,
+            inventory_remain_overrides,
+            fts_installed,
+            **match_extra,
         )
 
     def _apply_filament_overrides(self, item: PrintQueueItem, filament_reqs: list[dict]) -> None:
@@ -5455,8 +5644,12 @@ class PrintScheduler:
         prefer_lowest: bool = False,
         inventory_remain_overrides: dict[int, float] | None = None,
         fts_installed: bool = False,
+        explain: list[dict] | None = None,
     ) -> list[int] | None:
         """Match required filaments to loaded filaments and build AMS mapping.
+
+        Fork: ``explain`` gets, per filament slot, the tray it took, how, and
+        the trays it could also have used (services/decision_trace).
 
         Priority: unique tray_info_idx match > exact color match > similar color match > type-only match
 
@@ -5675,6 +5868,43 @@ class PrintScheduler:
                     req_color,
                     req_tray_info_idx,
                     ", force color match" if forced else "",
+                )
+            if explain is not None:  # fork: decision trace
+                picked = match["global_tray_id"] if match else None
+                via = (
+                    None
+                    if not match
+                    else "idx"
+                    if idx_match is not None
+                    else "exact_color"
+                    if exact_match is not None
+                    else "similar_color"
+                    if similar_match is not None
+                    else "type_only"
+                )
+                explain.append(
+                    {
+                        "slot": req.get("slot_id"),
+                        "type": req_type,
+                        "color": req_color,
+                        "tii": req_tray_info_idx or None,
+                        "nozzle": req_nozzle_id,
+                        "forced": forced or None,
+                        "tray": picked,
+                        "via": via,
+                        "deltaE": similar_distance if via == "similar_color" else None,
+                        "alternatives": [
+                            {
+                                "tray": f.get("global_tray_id"),
+                                "type": f.get("type"),
+                                "color": f.get("color"),
+                                "remain": f.get("remain"),
+                            }
+                            for f in available
+                            if f.get("global_tray_id") != picked
+                        ][:8],
+                        "trays_taken_by_other_slots": sorted(used_tray_ids - {picked}) or None,
+                    }
                 )
 
         # Build mapping array
@@ -9064,6 +9294,8 @@ class PrintScheduler:
             item.printer_id,
         )
         self._short_hold_checked_at.pop(item.id, None)
+        if (trace_pass := decision_trace.current_pass()) is not None:  # fork: decision trace
+            trace_pass.current.note(short_hold_moved={"from": item.printer_id, "to": match_id})
         item.printer_id = match_id
         # Resolved against the printer it leaves (#3239): the tray mapping and
         # the nozzle positions.
@@ -9103,6 +9335,8 @@ class PrintScheduler:
         # scheduler bounces between "user said anyway" (route clears
         # manual_start) and "scheduler re-blocked" (this method re-flags it
         # on identical spool state) (#1698-followup).
+        # Fork: whether the spools can finish it, slot by slot (services/decision_trace).
+        dec = decision_trace.decide(decision_trace.KIND_DEFICIT, item=item)
         if item.skip_filament_check:
             # #1762 diagnostic: surface the short-circuit at INFO so a
             # future "Print Anyway didn't work" report (e.g. issue #1762
@@ -9112,18 +9346,24 @@ class PrintScheduler:
                 "Queue item %s honouring user's Print Anyway acknowledgement — skipping deficit check",
                 item.id,
             )
+            dec.finish("passed", "print_anyway", "Not checked: the user chose Print Anyway")
             return False
 
+        explain: dict | None = {} if decision_trace.wants_detail(dec) else None
         try:
-            deficit = await compute_deficit_for_queue_item(db, item)
+            deficit_extra: dict[str, Any] = {"explain": explain} if explain is not None else {}
+            deficit = await compute_deficit_for_queue_item(db, item, **deficit_extra)
         except Exception as e:
             # Never let a flaky deficit check wedge the queue — log and let
             # dispatch proceed. The PrintModal-side check still runs on the
             # manual paths.
             logger.warning("Filament deficit check failed for item %s: %s", item.id, e)
+            dec.finish("passed", "check_failed", f"Not checked, the check failed: {e}")
             return False
+        decision_trace.add_deficit(dec, explain)
 
         if deficit:
+            dec.finish("blocked", "filament_short", f"{len(deficit)} slot(s) short: staged for a manual start")
             item.filament_short = True
             item.manual_start = True
             await db.commit()
@@ -9147,6 +9387,11 @@ class PrintScheduler:
             return True
 
         # No deficit — clear any stale flag from a previous tick.
+        dec.finish(
+            "passed",
+            "not_checked" if explain and explain.get("stopped") else "enough",
+            (explain or {}).get("stopped"),
+        )
         if item.filament_short:
             item.filament_short = False
             await db.commit()
@@ -9419,6 +9664,8 @@ class PrintScheduler:
         notification, and block the next job that needs the previous print to
         have succeeded. Returns whether the item was marked failed.
         """
+        # Fork: every dispatch failure ends here (services/decision_trace).
+        decision_trace.decide(decision_trace.KIND_DISPATCH, item=item).finish("failed", "dispatch_failed", message)
         result = cast(
             CursorResult,
             await db.execute(
@@ -9462,11 +9709,17 @@ class PrintScheduler:
 
         if not file_path.exists():
             return False
-        refusal = await asyncio.to_thread(
-            file_refusal, file_path, _effective_plate_id(item.plate_id, file_path), printer.name, printer.model
-        )
+        # Fork: what the file says it was sliced for, against this printer (services/decision_trace).
+        dec = decision_trace.decide(decision_trace.KIND_GUARD, item=item, printer_id=printer.id)
+        explain: dict = {}
+        plate = _effective_plate_id(item.plate_id, file_path)
+        guard_extra: dict[str, Any] = {"explain": explain} if decision_trace.wants_detail(dec) else {}
+        refusal = await asyncio.to_thread(file_refusal, file_path, plate, printer.name, printer.model, **guard_extra)
+        dec.note(file=file_path.name, plate=plate, printer_model=printer.model, **explain)
         if refusal is None:
+            dec.finish("passed", "file_fits", f"{file_path.name} fits {printer.name} ({printer.model})")
             return False
+        dec.finish("refused", "model_mismatch", refusal)
         logger.error("Queue item %s: refused for printer %s — %s", item.id, printer.id, refusal)
         if not await self._fail_dispatch(db, item, refusal):
             return True
@@ -10616,6 +10869,17 @@ class PrintScheduler:
             self._preheat_pin.pop(item.printer_id, None)
             self._preheat_pin_bed.pop(item.printer_id, None)
             logger.info("Queue item %s: Print started successfully - %s", item.id, filename)
+            sent = decision_trace.decide(decision_trace.KIND_DISPATCH, item=item)  # fork: decision trace
+            sent.note(
+                file=filename,
+                plate=effective_plate_id,
+                ams_mapping=ams_mapping,
+                use_ams=effective_use_ams,
+                nozzle_mapping=item.nozzle_mapping or resolved_nozzle_mapping,
+                timelapse=effective_timelapse,
+                bed_levelling=item.bed_levelling,
+            )
+            sent.finish("sent", "print_command_sent", f"{filename} sent to printer #{item.printer_id}")
             # No dispatch-toast event here: the legacy bg-dispatch path kept
             # status='processing' from upload start until the printer acked
             # (or timed out). The frontend derives "Awaiting printer…" purely
@@ -11017,6 +11281,14 @@ class PrintScheduler:
                 e,
             )
             revert_outcome = "revert_failed"
+        if revert_outcome != "already_moved_on":  # fork: decision trace
+            decision_trace.decide(
+                decision_trace.KIND_DISPATCH, queue_item_id=queue_item_id, printer_id=printer_id
+            ).finish(
+                "requeued" if revert_outcome == "reverted" else "failed",
+                f"watchdog_{revert_outcome}",
+                "The printer never acknowledged the start command",
+            )
 
         if revert_outcome in ("command_rejected", "gave_up"):
             # The item is failed: its print user and expected print must not
