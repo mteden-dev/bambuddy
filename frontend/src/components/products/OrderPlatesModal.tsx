@@ -19,8 +19,17 @@ const TOUCH = 'pointer-coarse:min-h-[44px]!';
 const selectClass =
   'w-full sm:w-64 px-2 py-2 pointer-coarse:min-h-[44px] bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-base sm:text-sm focus:border-bambu-green focus:outline-none disabled:opacity-60';
 
+/** An order entered by hand: its product order's id, and its label as the queue shows it. */
+export interface ManualOrderRef {
+  productOrderId: number;
+  label: string;
+  /** What the dialog's title line says instead of the label ("#23 · Crate ×5"). */
+  heading?: string;
+}
+
 interface OrderPlatesModalProps {
-  order: BaseOrder;
+  /** A Base order, or an order entered by hand. */
+  order: BaseOrder | ManualOrderRef;
   /** May set a preferred printer (queue:create). */
   canAct: boolean;
   onClose: () => void;
@@ -192,9 +201,11 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
   const { showToast } = useToast();
   const { data: ui } = useUiSettings();
   const timeFormat: TimeFormat = ui?.time_format || 'system';
+  const manualId = 'productOrderId' in order ? order.productOrderId : null;
+  const baseId = 'order_id' in order ? order.order_id : null;
   const plates = useQuery({
-    queryKey: ['base-sync', 'plates', order.order_id],
-    queryFn: () => api.getBaseOrderPlates(order.order_id),
+    queryKey: manualId != null ? ['products', 'manual-orders', 'plates', manualId] : ['base-sync', 'plates', baseId],
+    queryFn: () => (manualId != null ? api.getManualOrderPlates(manualId) : api.getBaseOrderPlates(baseId as number)),
     refetchInterval: 60_000,
   });
   const prefer = useMutation({
@@ -233,7 +244,9 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
             <h3 id="order-plates-title" className="text-lg font-semibold text-white">
               {t('baseSync.plates.title')}
             </h3>
-            <p className="text-sm text-bambu-gray truncate">{order.label}</p>
+            <p className="text-sm text-bambu-gray truncate">
+              {'heading' in order && order.heading ? order.heading : order.label}
+            </p>
           </div>
           <button
             type="button"

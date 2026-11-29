@@ -160,6 +160,15 @@ curl -s -X POST "$BB/products/7/replan" -H "X-API-Key: $KEY"
 # -> {"products", "created", "kept", "replaced", "held", "failed": [id produktu, ...]}
 curl -s -X POST "$BB/products/replan" -H "X-API-Key: $KEY"
 curl -s "$BB/products/7" -H "X-API-Key: $KEY"   # stan, zamówienia z postępem i prognozą, zadania
+
+# zamówienia ręczne (nie z Base) wszystkich produktów, jak zakładka „Ręczne” na stronie Zamówienia:
+# otwarte w kolejności, w jakiej dzielą stan (najbliższy termin pierwszy), z "label" (tak podpisuje
+# je kolejka: notatka albo "#15"), postępem części, prognozą, liczbą płyt w kolejce ("plates") i
+# drukarkami, które drukują coś dla nich teraz ("printing_on"); closed: ostatnie 50 zrobionych i anulowanych
+curl -s "$BB/products/orders" -H "X-API-Key: $KEY"
+curl -s "$BB/products/orders?state=closed" -H "X-API-Key: $KEY"
+# płyty, które plan drukuje dla zamówienia ręcznego (jak /base-sync/orders/{id}/plates dla Base)
+curl -s "$BB/products/orders/15/plates" -H "X-API-Key: $KEY"
 ```
 
 Para `external_source` + `external_ref` jest unikalna: ponowione utworzenie tego samego zamówienia ze
@@ -356,7 +365,8 @@ i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuj
 - **Dla kogo drukujemy**: `GET /products/order-tags` mówi, dla których zamówień są czekające i
   drukowane zadania planera (`items`: id zadania kolejki → `{orders, for_stock}`, `printers`: id
   drukarki → to samo dla tego, co drukuje teraz), z etykietą, tytułem na najechanie (numer z Base;
-  pusty, gdy powtarzałby etykietę, np. `#15` zamówienia wpisanego ręcznie), źródłem i terminem; `for_stock`, gdy płyta nie jest dla żadnego zamówienia. Stan idzie
+  dla zamówienia wpisanego ręcznie: jego numer, gdy etykietą jest notatka, produkt z ilością, np.
+  `Pudełko 9x19 ×5`, i notatka, gdy etykieta ją ucięła), źródłem i terminem; `for_stock`, gdy płyta nie jest dla żadnego zamówienia. Stan idzie
   do zamówień najpierw, potem zadania w kolejności druku, najbliższy termin pierwszy; jedna płyta
   bywa dla kilku zamówień. Dopóki zamówienie jest w którymś z tych statusów, zmiany pozycji w Base (ilość,
   nowa pozycja, dopisane SKU) idą za nim. Zamówienie, które wyszło z tych statusów i nie jest

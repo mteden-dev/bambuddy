@@ -13,7 +13,10 @@ import { useModalBehavior } from '../../hooks/useModalBehavior';
 import { useDiscardGuard } from './useDiscardGuard';
 
 interface ProductOrderModalProps {
-  product: Product;
+  /** The product ordered; null to choose it here from ``products`` (a new order only). */
+  product: Product | null;
+  /** The products to choose from when ``product`` is null. */
+  products?: Product[];
   /** The open order to change; none for a new one. */
   order?: ProductOrder | null;
   onClose: () => void;
@@ -26,9 +29,12 @@ const inputClass =
 const TOUCH = 'any-pointer-coarse:min-h-[44px]!';
 
 /** Fork (products): order some of a product, or change an open order; either replans. */
-export function ProductOrderModal({ product, order, onClose, onPlanned }: ProductOrderModalProps) {
+export function ProductOrderModal({ product, products, order, onClose, onPlanned }: ProductOrderModalProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  // Chosen here (the Orders page): only a product with plates can be ordered.
+  const [chosenId, setChosenId] = useState<number | null>(product?.id ?? null);
+  const chosen = product ?? products?.find((p) => p.id === chosenId) ?? null;
   const [quantity, setQuantity] = useState(order?.quantity ?? 1);
   const [due, setDue] = useState(() => {
     const date = parseUTCDate(order?.due_date);
@@ -48,7 +54,8 @@ export function ProductOrderModal({ product, order, onClose, onPlanned }: Produc
           notes: notes.trim() || null,
         });
       }
-      return api.createProductOrder(product.id, { quantity, due_date: dueDate, notes: notes.trim() || null });
+      if (!chosen) throw new Error(t('products.order.chooseProduct'));
+      return api.createProductOrder(chosen.id, { quantity, due_date: dueDate, notes: notes.trim() || null });
     },
     onSuccess: (result) => {
       // A plan can replan other products and Base orders too.
@@ -62,8 +69,8 @@ export function ProductOrderModal({ product, order, onClose, onPlanned }: Produc
   const pending = mutation.isPending;
 
   // Escape asks before dropping changed fields; a sheet on a phone, so Back closes it too.
-  const [baseline] = useState(() => JSON.stringify([quantity, due, notes]));
-  const dirty = JSON.stringify([quantity, due, notes]) !== baseline;
+  const [baseline] = useState(() => JSON.stringify([quantity, due, notes, chosenId]));
+  const dirty = JSON.stringify([quantity, due, notes, chosenId]) !== baseline;
   const { requestClose, confirm } = useDiscardGuard(dirty, onClose);
   const overlayRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -84,7 +91,11 @@ export function ProductOrderModal({ product, order, onClose, onPlanned }: Produc
             <div className="flex items-center gap-2 min-w-0">
               <ShoppingCart className="w-5 h-5 text-bambu-green shrink-0" />
               <h2 id={titleId} className="text-lg font-semibold text-white truncate">
-                {order ? t('products.order.editTitle', { name: product.name }) : t('products.order.newTitle', { name: product.name })}
+                {!product
+                  ? t('manualOrders.newOrder')
+                  : order
+                    ? t('products.order.editTitle', { name: product.name })
+                    : t('products.order.newTitle', { name: product.name })}
               </h2>
             </div>
             <button
@@ -105,6 +116,24 @@ export function ProductOrderModal({ product, order, onClose, onPlanned }: Produc
               mutation.mutate();
             }}
           >
+            {!product && (
+              <label className="block">
+                <span className="block text-sm text-bambu-gray mb-1">{t('products.order.chooseProduct')}</span>
+                <select
+                  className={inputClass}
+                  value={chosenId ?? ''}
+                  onChange={(e) => setChosenId(e.target.value ? Number(e.target.value) : null)}
+                  data-autofocus
+                >
+                  <option value="">{t('baseSync.chooseProductPlaceholder')}</option>
+                  {(products ?? []).map((p) => (
+                    <option key={p.id} value={p.id} disabled={!p.plates.length}>
+                      {p.plates.length ? p.name : `${p.name} ${t('products.order.noPlates')}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block">
               <span className="block text-sm text-bambu-gray mb-1">{t('products.order.quantity')}</span>
               <NumberInput
@@ -114,7 +143,7 @@ export function ProductOrderModal({ product, order, onClose, onPlanned }: Produc
                 className={inputClass}
                 value={quantity}
                 onChange={setQuantity}
-                data-autofocus
+                {...(product ? { 'data-autofocus': true } : {})}
               />
             </label>
             <label className="block">
@@ -137,7 +166,7 @@ export function ProductOrderModal({ product, order, onClose, onPlanned }: Produc
               <Button type="button" variant="secondary" className={TOUCH} onClick={onClose} disabled={pending}>
                 {t('common.cancel')}
               </Button>
-              <Button type="submit" className={TOUCH} disabled={pending}>
+              <Button type="submit" className={TOUCH} disabled={pending || !chosen}>
                 {pending && <Loader2 className="w-4 h-4 animate-spin" />}
 
                 {order ? t('products.order.saveAndPlan') : t('products.order.addAndPlan')}

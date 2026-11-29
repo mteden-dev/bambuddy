@@ -35,6 +35,11 @@ beforeEach(() => {
             for_stock: false,
           },
           '11': { orders: [], for_stock: true },
+          // An order entered by hand: no Base order, its number and product on hover.
+          '12': {
+            orders: [tag({ product_order_id: 23, label: '#23', title: 'Crate ×5', base_order_id: null, source_kind: null, ship_by: null })],
+            for_stock: false,
+          },
         },
         printers: { '3': { orders: [tag({})], for_stock: false } },
       }),
@@ -58,6 +63,17 @@ describe('OrderLabelChip', () => {
     await user.click(screen.getByRole('button', { name: /#1244/ }));
     expect(window.location.pathname).toBe('/orders');
     expect(window.location.search).toBe('?order=52054002');
+  });
+
+  it('opens an order entered by hand on the manual orders tab, and says what it is', async () => {
+    const user = userEvent.setup();
+    render(<OrderLabelChip itemId={12} />);
+    const chip = await screen.findByRole('button', { name: '#23' });
+    expect(chip.getAttribute('title')).toBe('#23 · Crate ×5');
+    await user.click(chip);
+    await user.click(screen.getByRole('button', { name: /Crate ×5/ }));
+    expect(window.location.pathname).toBe('/orders');
+    expect(window.location.search).toBe('?manual=23');
   });
 
   it('says a plate is for stock, and labels a printer by what it prints', async () => {

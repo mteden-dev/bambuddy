@@ -1000,6 +1000,210 @@ async def _plan_response(
     )
 
 
+# --- an order's progress and its plates (the Orders page: Base and manual orders) --------------
+
+
+class PartProgress(BaseModel):
+    part_id: int
+    name: str
+    # Pieces there for the order now (stock, printed), of the ones it needs.
+    ready: int
+    needed: int
+    # Of them, put in as on hand for this order (from the shelf).
+    on_hand: int = 0
+    # Pieces it needs that are neither there nor coming from a job in the queue
+    # (its print was deleted, cancelled or stopped): sending it again plans them.
+    missing: int = 0
+
+
+class ProductProgress(BaseModel):
+    product_id: int
+    product_order_id: int
+    status: str
+    units: int
+    units_ready: int
+    estimated_ready_at: UTCDatetime = None
+    # Why an open one has no estimate: "no_printer", "held" or "nothing_queued"; None with one.
+    no_estimate_reason: str | None = None
+    parts: list[PartProgress]
+
+
+class PlatePieceOut(BaseModel):
+    part_id: int
+    name: str
+    pieces: int
+
+
+class PlateFilamentOut(BaseModel):
+    type: str
+    color: str
+    grams: float
+    # The tray it takes (global tray id); None when no spool on the printer holds it.
+    tray: int | None = None
+    # Grams left on the spool after the plate; None when not known.
+    left: float | None = None
+    # "load" (no spool holds it) or "change" (the spool runs out first) before the plate.
+    swap: str | None = None
+
+
+class PlatePrinterOut(BaseModel):
+    id: int
+    name: str
+    # Can take work now (connected, or an Auto On plug wakes it).
+    available: bool
+
+
+class OrderPlateOut(BaseModel):
+    job_id: int
+    queue_item_id: int | None
+    product_id: int
+    product_name: str
+    library_file_id: int | None = None
+    filename: str | None = None
+    plate_index: int | None = None
+    has_thumbnail: bool = False
+    pieces: list[PlatePieceOut]
+    # "planned" (waiting in the queue) or "printing".
+    status: str
+    # Prints matched parts: pinned to its printer.
+    pinned: bool = False
+    by_hand: bool = False
+    moved: bool = False
+    printer_id: int | None = None
+    printer_name: str | None = None
+    # From the queue forecast (a printing plate: its end only).
+    start: UTCDatetime = None
+    end: UTCDatetime = None
+    preferred_printer_id: int | None = None
+    # Why it is not on the preferred printer: earlier, filament, unavailable, pieces.
+    overruled: str | None = None
+    overruled_by_s: int = 0
+    swap: str | None = None
+    filament: list[PlateFilamentOut] = Field(default_factory=list)
+    # The printers it may be preferred on: enabled, of the file's model, allowed by its tags.
+    printers: list[PlatePrinterOut] = Field(default_factory=list)
+    # A preferred printer can be set: a waiting plate of the plan's, not queued or moved by hand.
+    editable: bool = False
+    # The orders it prints for (one plate may print for several).
+    orders: list[str] = Field(default_factory=list)
+    # The time the plan used (its queue job's); learned: from the plate's history, not the slicer's.
+    planned_seconds: int | None = None
+    learned: bool = False
+
+
+async def order_progress(db: AsyncSession, orders: list[ProductOrder]) -> dict[int, ProductProgress]:
+    """Product order id -> its parts there of the ones it needs, and when it is expected (open ones)."""
+    from backend.app.services.queue_forecast import build_queue_forecast
+
+    result: dict[int, ProductProgress] = {}
+    live = [po for po in orders if po.status in ("open", "done")]
+    forecast = None
+    for product_id in sorted({po.product_id for po in live}):
+        product = await svc.load_product(db, product_id)
+        if product is None:
+            continue
+        specs = svc.part_specs(product)
+        names = {p.id: p.name for p in product.parts}
+        open_rows = await svc.open_orders(db, product_id)
+        pool = await svc.stock_pool(db, product)
+        needs = svc.needs_of(open_rows)
+        allocation = planner.allocate(specs, pool, needs)
+        # The same with the pieces still coming from the queue: what is left over is missing.
+        coming = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
+        part_ids = {spec.id for spec in specs}
+        for job in await svc.queued_jobs(db, product_id):
+            planner.pool_add(coming, svc.piece_printer(job), svc.counted_pieces(job, part_ids))
+        with_queue = planner.allocate(specs, coming, needs)
+        estimates: dict = {}
+        reasons: dict = {}
+        if open_rows:
+            if forecast is None:
+                forecast = await build_queue_forecast(db)
+            estimates, reasons = await svc.order_forecast(db, product, pool, open_rows, forecast)
+        for po in (po for po in live if po.product_id == product_id):
+            done = po.status == "done"
+            parts = [
+                PartProgress(
+                    part_id=spec.id,
+                    name=names.get(spec.id, ""),
+                    ready=(
+                        po.quantity * spec.per_unit
+                        if done
+                        else min(allocation.pieces.get(po.id, {}).get(spec.id, 0), po.quantity * spec.per_unit)
+                    ),
+                    needed=po.quantity * spec.per_unit,
+                    missing=(
+                        0
+                        if done
+                        else max(0, po.quantity * spec.per_unit - with_queue.pieces.get(po.id, {}).get(spec.id, 0))
+                    ),
+                )
+                for spec in specs
+            ]
+            result[po.id] = ProductProgress(
+                product_id=product_id,
+                product_order_id=po.id,
+                status=po.status,
+                units=po.quantity,
+                units_ready=po.quantity if done else allocation.units.get(po.id, 0),
+                estimated_ready_at=None if done else _utc(estimates.get(po.id)),
+                no_estimate_reason=None if done else reasons.get(po.id),
+                parts=parts,
+            )
+    return result
+
+
+async def order_plates_out(db: AsyncSession, product_order_ids: set[int]) -> list[OrderPlateOut]:
+    """The plates the plan prints for these (open) product orders, the printing ones first, then by
+    forecast start: where and when each prints, the filament it takes, the printers it may be preferred on.
+    """
+    plates = await svc.order_plates(db, product_order_ids)
+    names = dict((await db.execute(select(Printer.id, Printer.name))).all())
+    times = await svc.planned_times(db, [entry.job for entry in plates])
+    result = []
+    for entry in plates:
+        job, plate, product = entry.job, entry.plate, entry.product
+        info = job.plan_info or {}
+        # A shared plate prints for several products: their pieces are named by product.
+        part_names = svc.piece_names(entry.products)
+        library_file = plate.library_file if plate is not None else None
+        result.append(
+            OrderPlateOut(
+                job_id=job.id,
+                queue_item_id=job.queue_item_id,
+                product_id=product.id,
+                product_name=" + ".join(p.name for p in entry.products),
+                library_file_id=library_file.id if library_file is not None else None,
+                filename=library_file.filename if library_file is not None else None,
+                plate_index=plate.plate_id if plate is not None else None,
+                has_thumbnail=bool(library_file is not None and library_file.thumbnail_path),
+                pieces=[
+                    PlatePieceOut(part_id=part_id, name=part_names.get(part_id, f"#{part_id}"), pieces=n)
+                    for part_id, n in svc.job_pieces(job, set(part_names))
+                ],
+                status=entry.status,
+                pinned=bool(job.pinned),
+                by_hand=bool(job.by_hand),
+                moved=entry.moved,
+                printer_id=entry.printer_id,
+                printer_name=names.get(entry.printer_id) if entry.printer_id is not None else None,
+                start=_utc(entry.start),
+                end=_utc(entry.end),
+                preferred_printer_id=job.preferred_printer_id,
+                overruled=info.get("overruled") if job.preferred_printer_id is not None else None,
+                overruled_by_s=int(info.get("overruled_by_s") or 0),
+                swap=info.get("swap"),
+                filament=[PlateFilamentOut(**f) for f in info.get("filament") or [] if isinstance(f, dict)],
+                printers=[PlatePrinterOut(id=c.printer_id, name=c.name, available=c.available) for c in entry.choices],
+                editable=entry.status == "planned" and not job.by_hand and not entry.moved,
+                orders=[tag.label for tag in entry.orders],
+                planned_seconds=times.get(job.id, (None, False))[0],
+                learned=times.get(job.id, (None, False))[1],
+            )
+        )
+    return result
+
+
 # --- routes --------------------------------------------------------------------------
 
 
@@ -1128,6 +1332,126 @@ async def order_tags(db: AsyncSession = Depends(get_db, scope="function"), _=Rea
         items={k: out(v) for k, v in items.items()},
         printers={k: out(v) for k, v in printers.items()},
     )
+
+
+# --- orders entered by hand (the Orders page's second tab) ----------------------------------------
+
+MANUAL_CLOSED_LIMIT = 50
+
+
+class ManualOrderOut(BaseModel):
+    id: int
+    # As the queue labels it: its notes (cut short), else "#<id>".
+    label: str
+    product_id: int
+    product_name: str
+    has_thumbnail: bool = False
+    thumbnail_version: str | None = None
+    quantity: int
+    due_date: UTCDatetime = None
+    notes: str | None
+    status: str
+    created_at: UTCDatetime = None
+    completed_at: UTCDatetime = None
+    units_ready: int = 0
+    parts: list[PartProgress] = Field(default_factory=list)
+    # From the queue forecast; None when nothing planned finishes it (no_estimate_reason says why).
+    estimated_ready_at: UTCDatetime = None
+    no_estimate_reason: str | None = None
+    # The plan's waiting and printing plates that print for it, and the printers printing one now.
+    plates: int = 0
+    printing_on: list[str] = Field(default_factory=list)
+
+
+def _entered_by_hand():
+    """Product orders that are not a Base order's (entered on the Products page or through the API)."""
+    from backend.app.services.base_sync import EXTERNAL_SOURCE
+
+    return or_(ProductOrder.external_source.is_(None), ProductOrder.external_source != EXTERNAL_SOURCE)
+
+
+@router.get("/orders", response_model=list[ManualOrderOut])
+async def list_manual_orders(
+    state: Literal["open", "closed"] = "open",
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _=ReadAccess,
+):
+    """Orders entered by hand, of every product: the ones a queue chip labels "#<id>" (or by their notes).
+
+    ``open`` (the default): every open one, in the order they share the stock
+    (soonest due first, then arrival), with what is there of it, when it is
+    expected and the plates printing for it. ``closed``: the last done and
+    cancelled ones, newest first. A Base order's product orders are on the
+    Base tab, not here.
+    """
+    query = select(ProductOrder).where(_entered_by_hand())
+    if state == "open":
+        rows = sorted((await db.execute(query.where(ProductOrder.status == "open"))).scalars(), key=svc.order_sort_key)
+    else:
+        rows = list(
+            (
+                await db.execute(
+                    query.where(ProductOrder.status != "open")
+                    .order_by(ProductOrder.completed_at.desc().nulls_last(), ProductOrder.id.desc())
+                    .limit(MANUAL_CLOSED_LIMIT)
+                )
+            ).scalars()
+        )
+    if not rows:
+        return []
+    products = {pid: await svc.load_product(db, pid) for pid in sorted({o.product_id for o in rows})}
+    labels = await svc._order_tag_lookup(db, rows)
+    progress = await order_progress(db, rows)
+    plates: dict[int, int] = {}
+    printing_on: dict[int, list[str]] = {}
+    if state == "open":
+        by_item, by_printer = await svc.order_tags(db)
+        for entry in by_item.values():
+            for tag in entry.orders:
+                plates[tag.product_order_id] = plates.get(tag.product_order_id, 0) + 1
+        printer_names = dict((await db.execute(select(Printer.id, Printer.name))).all())
+        for printer_id, entry in sorted(by_printer.items()):
+            for tag in entry.orders:
+                printing_on.setdefault(tag.product_order_id, []).append(printer_names.get(printer_id, f"#{printer_id}"))
+    result = []
+    for order in rows:
+        product = products.get(order.product_id)
+        if product is None:
+            continue
+        done = progress.get(order.id)
+        result.append(
+            ManualOrderOut(
+                id=order.id,
+                label=labels[order.id].label if order.id in labels else f"#{order.id}",
+                product_id=product.id,
+                product_name=product.name,
+                has_thumbnail=svc.has_thumbnail(product),
+                thumbnail_version=svc.thumbnail_version(product),
+                quantity=order.quantity,
+                due_date=order.due_date,
+                notes=order.notes,
+                status=order.status,
+                created_at=order.created_at,
+                completed_at=order.completed_at,
+                units_ready=done.units_ready if done is not None else 0,
+                parts=done.parts if done is not None else [],
+                estimated_ready_at=done.estimated_ready_at if done is not None else None,
+                no_estimate_reason=done.no_estimate_reason if done is not None else None,
+                plates=plates.get(order.id, 0),
+                printing_on=printing_on.get(order.id, []),
+            )
+        )
+    return result
+
+
+@router.get("/orders/{order_id}/plates", response_model=list[OrderPlateOut])
+async def manual_order_plates(order_id: int, db: AsyncSession = Depends(get_db, scope="function"), _=ReadAccess):
+    """The plates the plan prints for an order entered by hand, as ``GET /base-sync/orders/{id}/plates``
+    lists a Base order's: the printing ones first, then by forecast start."""
+    order = await _get_order(db, order_id)
+    if order.status != "open":
+        return []
+    return await order_plates_out(db, {order.id})
 
 
 # --- cancelling an order's print in the queue ---------------------------------------------

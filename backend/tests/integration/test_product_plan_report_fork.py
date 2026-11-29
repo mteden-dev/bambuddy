@@ -316,8 +316,10 @@ async def test_an_order_entered_by_hand_has_no_title_that_repeats_its_label(
     await _order(async_client, product.id, connected, notes=long_note)
     tags = (await async_client.get("/api/v1/products/order-tags")).json()["items"]
     labels = {(t["label"], t["title"]) for entry in tags.values() for t in entry["orders"]}
-    assert (f"#{order_id}", "") in labels
-    assert (long_note[:24], long_note) in labels
+    # The title says what it is (the product, how many), and the number a label of notes hides.
+    assert (f"#{order_id}", "Crate ×1") in labels
+    noted = next(t for entry in tags.values() for t in entry["orders"] if t["label"] == long_note[:24])
+    assert noted["title"] == f"#{noted['product_order_id']} · Crate ×1 · {long_note}"
 
 
 # --- 8. why an order has no estimate ----------------------------------------------------------------
