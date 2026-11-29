@@ -4813,8 +4813,10 @@ export interface BaseOrderLine {
   /** The product's picture: getProductThumbnailUrl(product_id, thumbnail_version). */
   has_thumbnail: boolean;
   thumbnail_version: string | null;
-  /** Someone has it already for this order ("I have it"): nothing is printed for it. */
-  have?: boolean;
+  /** What tells it apart in BaseOrderChoice.lines: its SKU, its name without one. */
+  key: string;
+  /** Units of it had for the order in production (lines with the same key together); a waiting order's are in draft.lines. */
+  have: number;
 }
 
 export interface BaseOrder {
@@ -4841,9 +4843,17 @@ export interface BaseOrder {
   on_hand: Record<string, number>;
   /** "allegro" for every Allegro account, "shop" for the rest. */
   source_kind: 'allegro' | 'shop';
-  /** A waiting order's saved choice (nothing in stock or the queue yet), applied when it is sent. */
-  // A waiting order's saved choice; nothing_to_print: every product held back or all its parts on hand.
-  draft: { held: Record<string, number>; on_hand: Record<string, number>; nothing_to_print: boolean } | null;
+  /**
+   * A waiting order's saved choice (nothing in stock or the queue yet), applied when it is sent.
+   * lines: line key -> units had; nothing_to_print: every product held back or all its parts on
+   * hand, and all of every line that is no product had.
+   */
+  draft: {
+    held: Record<string, number>;
+    on_hand: Record<string, number>;
+    lines: Record<string, number>;
+    nothing_to_print: boolean;
+  } | null;
   /** In production: each product's parts there of the ones needed, and when it is expected. */
   progress: BaseOrderProgress[];
   /** From accept, skip, reset and requeue (empty in the list and draft answers). */
@@ -4899,6 +4909,19 @@ export interface BaseOrderAcceptProduct {
   units: number;
   /** Pieces on hand outside the stock Bambuddy counts (they go into stock). */
   have: { part_id: number; pieces: number }[];
+}
+
+/** Fork (Base sync): units of a line no product is mapped to yet that someone has already. */
+export interface BaseOrderAcceptLine {
+  /** BaseOrderLine.key */
+  key: string;
+  have: number;
+}
+
+/** Fork (Base sync): what sending an order (or saving its draft) says per product and per line. */
+export interface BaseOrderChoice {
+  products?: BaseOrderAcceptProduct[];
+  lines?: BaseOrderAcceptLine[];
 }
 
 /** Fork (products): a finished product job waiting to be checked. */
@@ -8261,7 +8284,7 @@ export const api = {
   },
   getProductOrderTags: () => request<ProductOrderTags>('/products/order-tags'),
   /** Without products every mapped line is printed in full. */
-  acceptBaseOrder: (orderId: number, data?: { products: BaseOrderAcceptProduct[] }) =>
+  acceptBaseOrder: (orderId: number, data?: BaseOrderChoice) =>
     request<BaseOrder>(`/base-sync/orders/${orderId}/accept`, {
       method: 'POST',
       ...(data ? { body: JSON.stringify(data) } : {}),
@@ -8287,13 +8310,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
-  /** Say someone has a line of the order already ("I have it"), or take it back; a line without a SKU goes by its name. */
-  setBaseOrderLineHave: (orderId: number, data: { sku: string; name: string; have: boolean }) =>
-    request<BaseOrder>(`/base-sync/orders/${orderId}/have`, { method: 'POST', body: JSON.stringify(data) }),
   /** Undo sending or skipping: the order waits again. */
   resetBaseOrder: (orderId: number) => request<BaseOrder>(`/base-sync/orders/${orderId}/reset`, { method: 'POST' }),
   /** Save a choice on a waiting order without sending it ("I have the base"). */
-  saveBaseOrderDraft: (orderId: number, data: { products: BaseOrderAcceptProduct[] }) =>
+  saveBaseOrderDraft: (orderId: number, data: BaseOrderChoice) =>
     request<BaseOrder>(`/base-sync/orders/${orderId}/draft`, { method: 'POST', body: JSON.stringify(data) }),
   getBaseOrderCounts: () => request<BaseOrderCounts>('/base-sync/orders/counts'),
   /** The plates the plan prints for an order: where, when, the filament, and the printers to prefer. */

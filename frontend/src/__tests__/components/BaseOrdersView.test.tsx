@@ -45,6 +45,8 @@ const LINE = {
   units: 1,
   has_thumbnail: true,
   thumbnail_version: 'v1',
+  key: 'sku-box-100-b',
+  have: 0,
 };
 
 const ORDER: BaseOrder = {
@@ -72,6 +74,8 @@ const ORDER: BaseOrder = {
       units: 1,
       has_thumbnail: false,
       thumbnail_version: null,
+      key: 'sku-sticker-w',
+      have: 0,
     },
   ],
   product_orders: [],
@@ -617,34 +621,45 @@ describe('BaseOrdersView', () => {
     );
   });
 
-  it('marks a line with no product as had on the order, and an order waiting for one says so', async () => {
-    const haves: { id: number; body: unknown }[] = [];
-    const handmade = { ...ORDER.lines[1], sku: 'SKU-HANDMADE', name: 'Handmade insert' };
+  it('holds a line with no product in the parts like a product, and Apply makes the order ready', async () => {
+    const handmade = { ...ORDER.lines[1], sku: 'SKU-HANDMADE', key: 'sku-handmade', name: 'Handmade insert' };
     orders = [{ ...ORDER, state: 'accepted', lines: [handmade] }];
-    server.use(
-      http.post('/api/v1/base-sync/orders/:id/have', async ({ params, request }) => {
-        const body = await request.json();
-        haves.push({ id: Number(params.id), body });
-        return HttpResponse.json({ ...orders[0], lines: [{ ...handmade, have: true }], ready: true });
-      }),
-    );
+    acceptReply = { ...orders[0], lines: [{ ...handmade, have: 1 }], ready: true };
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
-    // In production, the line keeps the order from ready until someone has it.
-    expect(await screen.findByText('Waiting for "Have it": 1× Handmade insert')).toBeInTheDocument();
-    const toggle = screen.getByRole('button', { name: 'Have it' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await user.click(toggle);
-    await waitFor(() =>
-      expect(haves).toEqual([{ id: 5001, body: { sku: 'SKU-HANDMADE', name: 'Handmade insert', have: true } }]),
-    );
+    // In production, the line keeps the order from ready until all of it is had.
+    expect(await screen.findByText('Waiting for "I have" in Parts: 1× Handmade insert')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Parts' }));
+    const whole = await screen.findByRole('radiogroup', { name: 'Finished Handmade insert on hand' });
+    // Bambuddy prints none of it.
+    expect(screen.getByText('Handmade insert: Bambuddy prints none')).toBeInTheDocument();
+    await user.click(within(whole).getByRole('radio', { name: '1' }));
+    expect(screen.getByText('You have the finished product – nothing to print.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { lines: [{ key: 'sku-handmade', have: 1 }] } }]));
     expect(await screen.findByText('The order is ready.')).toBeInTheDocument();
   });
 
-  it('sends a waiting order whose every line is had as ready, not to print', async () => {
-    orders = [{ ...ORDER, lines: [{ ...ORDER.lines[1], have: true }] }];
+  it('a waiting order keeps a line with no product in its draft, next to the products', async () => {
+    const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
-    expect(await screen.findByRole('button', { name: 'Have it' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(await screen.findByRole('button', { name: 'Parts' }));
+    const stickers = await screen.findByRole('radiogroup', { name: 'Finished Stickers white on hand' });
+    await user.click(within(stickers).getByRole('radio', { name: '1' }));
+    await waitFor(() => expect(drafts).toEqual([{ id: 5001, body: { lines: [{ key: 'sku-sticker-w', have: 1 }] } }]));
+    expect(accepted).toEqual([]);
+  });
+
+  it('sends a waiting order whose draft has every line as ready, not to print', async () => {
+    orders = [
+      {
+        ...ORDER,
+        lines: [ORDER.lines[1]],
+        draft: { held: {}, on_hand: {}, lines: { 'sku-sticker-w': 1 }, nothing_to_print: true },
+      },
+    ];
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(await screen.findByText('Have everything – nothing to print')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mark as ready' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
   });
@@ -762,7 +777,14 @@ describe('BaseOrdersView', () => {
       await user.click(screen.getAllByRole('button', { name: 'Print' })[0]);
       await waitFor(() =>
         expect(accepted).toEqual([
-          { id: 5001, body: { products: [{ product_id: 4, units: 2, have: [{ part_id: 42, pieces: 2 }] }] } },
+          {
+            id: 5001,
+            body: {
+              products: [{ product_id: 4, units: 2, have: [{ part_id: 42, pieces: 2 }] }],
+              // Every card goes with it, a line with nothing had too (it is what is on screen).
+              lines: [{ key: 'sku-sticker-w', have: 0 }],
+            },
+          },
         ]),
       );
       expect(drafts).toEqual([]);
@@ -802,7 +824,15 @@ describe('BaseOrdersView', () => {
           state: 'accepted',
           lines: [
             LINE,
-            { ...LINE, sku: 'SKU-HOLDER', name: 'Holder', quantity: 1, product_id: 6, product_name: 'Holder 9x19' },
+            {
+              ...LINE,
+              sku: 'SKU-HOLDER',
+              key: 'sku-holder',
+              name: 'Holder',
+              quantity: 1,
+              product_id: 6,
+              product_name: 'Holder 9x19',
+            },
           ],
           progress: [IN_PRODUCTION],
         },

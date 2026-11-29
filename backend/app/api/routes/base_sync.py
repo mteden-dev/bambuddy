@@ -205,8 +205,11 @@ class OrderLineOut(BaseModel):
     # The product's picture: GET /products/{id}/thumbnail?v=<version>.
     has_thumbnail: bool = False
     thumbnail_version: str | None = None
-    # Someone has it already for this order ("I have it"): nothing is printed for it.
-    have: bool = False
+    # What tells it apart in ``accept``/``draft`` ``lines``: its SKU, its name without one.
+    key: str = ""
+    # Units of it someone has for the order in production (lines with the same key together):
+    # nothing is printed for them; a waiting order's are in ``draft.lines``.
+    have: int = 0
 
 
 class ProductOrderRef(BaseModel):
@@ -242,9 +245,11 @@ class ProductProgress(BaseModel):
 
 
 class DraftOut(BaseModel):
-    # product id -> products held back; part id -> pieces on hand (saved, not applied yet).
+    # product id -> products held back; part id -> pieces on hand; line key -> units had
+    # (saved, not applied yet).
     held: dict[int, int]
     on_hand: dict[int, int]
+    lines: dict[str, int] = Field(default_factory=dict)
     # The choice leaves nothing to print: every product held back or all its parts on hand,
     # and every line that is no product had already.
     nothing_to_print: bool = False
@@ -313,7 +318,7 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
     result = []
     for row in rows:
         lines = []
-        had = svc.have_lines(row)
+        had = svc.had_lines(row)
         for line in row.items or []:
             target = skus.get(str(line.get("sku") or "").casefold())
             if target is None:
@@ -336,7 +341,8 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                     thumbnail_version=(
                         product_service.thumbnail_version(products[product_id]) if product_id in products else None
                     ),
-                    have=svc.line_key(line) in had,
+                    key=svc.line_key(line),
+                    have=had.get(svc.line_key(line), 0),
                 )
             )
         own = refs.get(row.order_id, [])
@@ -362,9 +368,10 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                     DraftOut(
                         held=draft_held,
                         on_hand=draft_on_hand,
+                        lines=svc.draft_lines(row),
                         nothing_to_print=_nothing_to_print(row, skus, wanted, draft_held, draft_on_hand, products),
                     )
-                    if row.draft
+                    if row.draft or (row.state != "accepted" and svc.draft_lines(row))
                     else None
                 ),
                 progress=row_progress,
@@ -393,12 +400,12 @@ def _nothing_to_print(
     on_hand: dict[int, int],
     products: dict[int, Product],
 ) -> bool:
-    """A choice leaves nothing to do: each product is held back or has every part on hand, and no
-    line that is no product waits for someone to have it."""
+    """A waiting order's choice leaves nothing to do: each product is held back or has every part on
+    hand, and all of every line that is no product is had."""
     if svc.open_lines(row, skus):
         return False
     if not wanted:
-        return bool(svc.had_lines(row))
+        return bool(svc.draft_lines(row))
     for product_id, units in wanted.items():
         units -= held.get(product_id, 0)
         if units <= 0:
@@ -447,12 +454,12 @@ async def _ready_orders(db: AsyncSession, rows: list[BaseOrder]) -> set[int]:
 
 def _ready(row: BaseOrder, skus: dict[str, svc.SkuTarget], wanted: dict[int, int], live: list) -> bool:
     """An accepted order is ready: every product printed for it is done, the rest held back, and
-    someone has every line that maps to no product ("I have it").
+    all of every line that maps to no product is had.
 
-    Holding back every product (or having every line) leaves it no product order, and it is
-    ready all the same. A line no product is mapped to keeps it from ready until someone has
-    it, or its SKU is mapped (to a product, or as not printed). Ready orders are listed apart
-    from the ones in production (``state=ready``).
+    Holding back every product (or line) leaves it no product order, and it is ready all the
+    same. A line no product is mapped to keeps it from ready until all of it is had, or its SKU
+    is mapped (to a product, or as not printed). Ready orders are listed apart from the ones in
+    production (``state=ready``).
     """
     if row.state != "accepted" or svc.open_lines(row, skus):
         return False
@@ -676,9 +683,31 @@ class AcceptProduct(BaseModel):
     have: list[AcceptPart] = Field(default_factory=list, max_length=20)
 
 
+class AcceptLine(BaseModel):
+    # The line's ``key`` (lines[].key).
+    key: str = Field(max_length=500)
+    # Units of it someone has already (made by hand, a product not in Bambuddy yet).
+    have: int = Field(ge=0, le=10000)
+
+
 class AcceptIn(BaseModel):
     # Without products every mapped line is printed in full.
     products: list[AcceptProduct] | None = Field(None, max_length=100)
+    # Lines no product is mapped to yet, held like products; without them the draft's (or what was set).
+    lines: list[AcceptLine] | None = Field(None, max_length=100)
+
+
+def _choices(products: list[AcceptProduct] | None) -> list[svc.ProductChoice] | None:
+    if products is None:
+        return None
+    return [
+        svc.ProductChoice(p.product_id, p.units, {h.part_id: h.pieces for h in p.have if h.pieces > 0})
+        for p in products
+    ]
+
+
+def _line_choices(lines: list[AcceptLine] | None) -> list[svc.LineChoice] | None:
+    return None if lines is None else [svc.LineChoice(line.key, line.have) for line in lines]
 
 
 @router.post("/orders/{order_id}/accept", response_model=BaseOrderOut)
@@ -694,15 +723,14 @@ async def accept_order(
     full. Per product, ``units`` says how many to print (the rest is held back
     and stays so when Base changes the line) and ``have`` the pieces of parts
     someone has already: they go into stock as pieces of no known printer,
-    which pair with any printer's, so only the rest is printed. Saves on one
-    order run one after the other (``base_sync.order_lock``).
+    which pair with any printer's, so only the rest is printed. ``lines``
+    hold lines no product is mapped to yet the same way (``have`` units of
+    the line ``key``): nothing is printed for them, and the order is ready
+    once all of each is had. Saves on one order run one after the other
+    (``base_sync.order_lock``).
     """
-    choices = None
-    if data is not None and data.products is not None:
-        choices = [
-            svc.ProductChoice(p.product_id, p.units, {h.part_id: h.pieces for h in p.have if h.pieces > 0})
-            for p in data.products
-        ]
+    choices = _choices(data.products) if data is not None else None
+    lines = _line_choices(data.lines) if data is not None else None
     async with svc.order_lock(order_id):
         row = await _get_order(db, order_id)
         if row.state == "cancelled":
@@ -710,7 +738,7 @@ async def accept_order(
         if svc.is_packed(row):
             raise HTTPException(409, "The order is packed in Base: nothing to print for it")
         try:
-            changed = await svc.accept(db, row, choices)
+            changed = await svc.accept(db, row, choices, lines)
         except ValueError as exc:
             # Undone before the next save on the order goes ahead.
             await db.rollback()
@@ -729,24 +757,18 @@ async def save_draft(
     _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
 ):
     """Save a choice on a waiting order without sending it ("I have the base already"): nothing goes
-    into stock or the queue. Per product, ``units`` to print and ``have`` the parts on hand, as for
-    ``accept``; they replace the saved ones for those products. Sending the order applies them.
+    into stock or the queue. Per product, ``units`` to print and ``have`` the parts on hand, and per
+    line ``have`` units, as for ``accept``; they replace the saved ones for those products and
+    lines. Sending the order applies them.
     """
-    if data.products is None:
+    if data.products is None and data.lines is None:
         raise HTTPException(400, "Say what to keep: products")
     async with svc.order_lock(order_id):
         row = await _get_order(db, order_id)
         if row.state not in ("new", "skipped"):
             raise HTTPException(409, "Only a waiting order keeps a draft; change an accepted one with accept")
         try:
-            await svc.save_draft(
-                db,
-                row,
-                [
-                    svc.ProductChoice(p.product_id, p.units, {h.part_id: h.pieces for h in p.have if h.pieces > 0})
-                    for p in data.products
-                ],
-            )
+            await svc.save_draft(db, row, _choices(data.products) or [], _line_choices(data.lines))
         except ValueError as exc:
             # Undone before the next save on the order goes ahead.
             await db.rollback()
@@ -920,45 +942,6 @@ async def order_plates(order_id: int, db: AsyncSession = Depends(get_db, scope="
             )
         )
     return result
-
-
-class HaveIn(BaseModel):
-    sku: str = Field("", max_length=200)
-    # A line without a SKU is told apart by its name.
-    name: str = Field("", max_length=500)
-    have: bool
-
-
-@router.post("/orders/{order_id}/have", response_model=BaseOrderOut)
-async def set_have(
-    order_id: int,
-    data: HaveIn,
-    db: AsyncSession = Depends(get_db, scope="function"),
-    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
-):
-    """Say someone has a line of the order already ("I have it": made by hand, a product not in
-    Bambuddy yet), or take it back (``have`` false).
-
-    Nothing is printed for a line someone has, whatever its SKU maps to, and a
-    line that maps to no product no longer keeps the order from ready. A waiting
-    order keeps it until it is sent; an accepted one's product orders follow at
-    once, then replan.
-    """
-    async with svc.order_lock(order_id):
-        row = await _get_order(db, order_id)
-        if row.state == "cancelled":
-            raise HTTPException(409, "The order was cancelled in Base")
-        if svc.is_packed(row):
-            raise HTTPException(409, "The order is packed in Base: nothing to print for it")
-        try:
-            changed = await svc.set_have(db, row, svc.line_key({"sku": data.sku, "name": data.name}), data.have)
-        except ValueError as exc:
-            await db.rollback()
-            raise HTTPException(400, str(exc)) from exc
-        done = await _replan(db, changed)
-        await db.commit()
-    await _announce(done)
-    return await _order_answer(db, order_id, done)
 
 
 class SkipIn(BaseModel):
