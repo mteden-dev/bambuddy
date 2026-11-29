@@ -54,6 +54,30 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (pokazane jako zrobione, „Zacznij od nowa” to kasuje), więc żadna para plik–drukarka nie
     trafia do kolejki dwa razy; stan trzyma przeglądarka przez 6 h w ramach sesji (sessionStorage).
     Tylko frontend, backend dostaje zwykłe zadania lub alternatywy,
+  - **plik nigdy nie idzie na drukarkę innego modelu** (`services/printer_model_guard.py`, po
+    29.11.2026: plik P1S wydrukował się na H2S i uszkodził dyszę i stół, a plik H2S na P1S;
+    blokada upstream #2578 obejmowała tylko zadania „Dowolna <model>”). Kilka niezależnych
+    bramek, każda wystarcza sama: (1) tuż przed wysłaniem, zanim powstanie archiwum, zużyje się
+    plik z biblioteki, ruszy grzanie i upload, scheduler czyta sam plik 3MF (`slice_info.config`,
+    `project_settings.config` i G-code płyty, do końca, jeśli trzeba) i odmawia, gdy którakolwiek
+    deklaracja nie pasuje do modelu drukarki, gdy plik nie deklaruje żadnego modelu, nie da się
+    go odczytać albo drukarka nie ma ustawionego modelu; zadanie kończy się błędem „Nie
+    wysłano: …” z powiadomieniem; (2) zadanie przypięte do drukarki innego modelu (według
+    metadanych w bazie) czeka w kolejce z powodem „przenieś zadanie na drukarkę X albo je
+    anuluj” i nie jest wysyłane; (3) żaden zapis do bazy (`before_flush`) nie postawi
+    czekającego zadania na drukarce, do której plik nie pasuje (nowe zadanie, zmiana drukarki
+    albo pliku), a trasy kolejki (dodanie, edycja, edycja zbiorcza) odpowiadają wcześniej 400
+    (zbiorcza pomija takie zadanie); dotyczy to też planera produktów (plan się nie uda, produkt
+    zostaje jak był). Planer i tak dobiera płyty do drukarki, a nie odwrotnie (drukarka wygrywa,
+    potem jej płyty; preferowana drukarka tylko przesuwa wybór drukarki, test na 300 farmach z
+    preferencjami „na krzyż” modeli), a zadanie planera przesunięte kiedyś ręcznie na drukarkę
+    innego modelu nie jest już „przesunięte ręcznie”: plan je zastępuje płytą dla pasującej
+    drukarki, zamiast trzymać w kolejce na zawsze; (4) okno druku i edycji nie pokazuje drukarek innego modelu (nie ma już
+    „pokaż wszystkie”, a gdy żadna nie pasuje, nie pokazuje żadnej) i odznacza taką, jeśli była
+    wybrana. „Pasuje” to ten sam model albo rodzina X1/P1 (jak w upstream); nieznany model po
+    którejkolwiek stronie nigdy nie pasuje w bramce (1). Tylko w testach plik bez deklaracji
+    przechodzi (`REFUSE_UNDECLARED`, wyłączane w `tests/conftest.py`, bo atrapy plików w testach
+    upstream to kilka bajtów); test pilnuje, że w kodzie jest włączone,
   - **tagi drukarek**: drukarka dostaje tagi z tego samego katalogu co pliki (Pliki → Tagi,
     masowo przez „Taguj” na pasku zaznaczenia) w oknie edycji drukarki, opcjonalnie z
     „Tylko zadania z tymi tagami”. Zadanie „Dowolna <model>” trafia tylko na drukarkę, która ma

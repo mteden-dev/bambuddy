@@ -87,6 +87,12 @@
 
     { "pattern": "^Unknown tag: (?<tags>.+)$", "key": "unknownTag" },
 
+    { "pattern": "^The file was sliced for (?<sliced>.+) and cannot be printed on (?<printer>.+) \\((?<model>[^()]*)\\)$", "key": "slicedForOtherPrinter" },
+    { "pattern": "^Not sent: the file was sliced for (?<sliced>.+) and cannot be printed on (?<printer>.+) \\((?<model>[^()]*)\\)$", "key": "notSentSlicedForOtherPrinter" },
+    { "text": "Not sent: the file does not say which printer it was sliced for", "key": "notSentNoModelInFile" },
+    { "text": "Not sent: the file could not be read to check which printer it was sliced for", "key": "notSentFileUnreadable" },
+    { "pattern": "^Not sent: printer (?<printer>.+) has no model set$", "key": "notSentPrinterNoModel" },
+
     { "text": "Only a finished job can be checked", "key": "onlyFinishedChecked" },
     { "text": "The job's product is gone", "key": "jobProductGone" },
     { "text": "Only a finished job can be printed again", "key": "onlyFinishedReprinted" },

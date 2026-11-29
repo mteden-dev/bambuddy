@@ -1766,6 +1766,24 @@ def _moved_by_hand(job: ProductJob, placed_on: int | None) -> bool:
     return placed_on is not None and planned is not None and placed_on != planned
 
 
+async def _misfit_moves(db: AsyncSession, jobs: list[ProductJob], items: dict[int, PrintQueueItem]) -> set[int]:
+    """The ids of ``jobs`` pinned to a printer their file was not sliced for (fork, printer_model_guard)."""
+    from backend.app.services.printer_model_guard import queue_job_refusal_async
+
+    misfits = set()
+    for job in jobs:
+        item = items.get(job.queue_item_id or -1)
+        if item is None or item.printer_id is None:
+            continue
+        refusal = await queue_job_refusal_async(
+            db, printer_id=item.printer_id, archive_id=item.archive_id, library_file_id=item.library_file_id
+        )
+        if refusal:
+            logger.warning("[PRODUCTS] Job %s (queue job %s) planned again: %s", job.id, item.id, refusal)
+            misfits.add(job.id)
+    return misfits
+
+
 async def _run_planner(inputs: planner.PlanInputs) -> planner.Plan:
     """The planner, in a worker thread: it takes seconds on a small computer,
     and MQTT and the print scheduler must not stand still meanwhile. The inputs
@@ -1878,8 +1896,15 @@ async def _replan_once(
     # The user's waiting jobs: queued or moved by hand. They stay as they are
     # while the orders need them; the plan goes around them.
     placed_on = await _placed_on(db, waiting, items)
+    # Fork (services/printer_model_guard): a job moved onto a printer its file
+    # was not sliced for can never print there (the scheduler holds it), so it
+    # is not the user's to keep: the plan replaces it with a plate for a printer
+    # it fits. One queued by hand stays theirs; its hold says what to do.
+    misfits = await _misfit_moves(
+        db, [j for j in waiting if not j.by_hand and _moved_by_hand(j, placed_on.get(j.id))], items
+    )
     held = sorted(
-        (j for j in waiting if j.by_hand or _moved_by_hand(j, placed_on.get(j.id))),
+        (j for j in waiting if j.by_hand or (_moved_by_hand(j, placed_on.get(j.id)) and j.id not in misfits)),
         key=lambda j: (items[j.queue_item_id or -1].position or 0, j.id),
     )
     for job in held:

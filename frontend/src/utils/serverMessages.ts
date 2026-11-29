@@ -90,6 +90,11 @@ const SHAPES: Shape[] = [
   { re: /^Waiting on (?<sensor>.+)$/, key: 'sensor' },
   { re: /^Its owner no longer has access to this printer — move it to another printer$/, key: 'ownerLostAccess' },
   { re: /^Every file for this job has been deleted — add a file back or remove the item$/, key: 'filesDeleted' },
+  // Fork: a job pinned to a printer its file was not sliced for (services/printer_model_guard).
+  {
+    re: /^The file was sliced for (?<sliced>.+) and cannot be printed on (?<printer>.+) \((?<model>[^()]*)\) — move the job to a (?<target>.+) printer or cancel it$/,
+    key: 'slicedForOtherPrinter',
+  },
   {
     re: /^File was sliced for (?<sliced>.+), which is not compatible with (?<target>.+) — edit the item and fix its target model$/,
     key: 'slicedForOtherModel',

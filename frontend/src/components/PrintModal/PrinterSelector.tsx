@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient, useQueries } from '@tanstack/react-query';
 import {
@@ -236,10 +236,9 @@ export function PrinterSelector({
   targetLocation,
   onTargetLocationChange,
   slicedForModel,
+  dropUnfitSelection = true,
 }: PrinterSelectorWithMappingProps) {
   const { t } = useTranslation();
-  // State for showing all printers vs only matching model
-  const [showAllPrinters, setShowAllPrinters] = useState(false);
 
   // Filter printers based on showInactive flag
   const activePrinters = showInactive ? printers : printers.filter((p) => p.is_active);
@@ -287,16 +286,31 @@ export function PrinterSelector({
     return state;
   };
 
-  // Filter by sliced model (only in printer mode, when slicedForModel is set)
-  const displayPrinters = useMemo(() => {
-    if (assignmentMode !== 'printer' || !slicedForModel || showAllPrinters) {
-      return activePrinters;
-    }
-    // Filter to only show printers matching the sliced model
-    const matching = activePrinters.filter((p) => p.model === slicedForModel);
-    // If no matching printers, show all
-    return matching.length > 0 ? matching : activePrinters;
-  }, [activePrinters, assignmentMode, slicedForModel, showAllPrinters]);
+  // Fork (backend services/printer_model_guard): a file goes only to printers
+  // of a model its G-code suits, and the others are not offered at all.
+  // Upstream hid them behind "show all" and offered every printer when none
+  // matched; a P1S file reached an H2S and damaged its nozzle and bed. A
+  // printer with no model set is not offered either: nothing could vouch for it.
+  const fitsFile = (model: string | null | undefined) =>
+    assignmentMode !== 'printer' || !slicedForModel || (!!model && isGcodeCompatible(slicedForModel, model));
+  const displayPrinters = useMemo(
+    () => activePrinters.filter((p) => fitsFile(p.model)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fitsFile reads only these
+    [activePrinters, assignmentMode, slicedForModel],
+  );
+
+  // A printer chosen before the file's model was known (or the one an existing
+  // queue job is on) drops out of the selection when it does not fit.
+  const wrongIds = dropUnfitSelection
+    ? selectedPrinterIds.filter((id) => {
+        const printer = printers.find((p) => p.id === id);
+        return printer !== undefined && !fitsFile(printer.model);
+      })
+    : [];
+  useEffect(() => {
+    if (wrongIds.length > 0) onMultiSelect(selectedPrinterIds.filter((id) => !wrongIds.includes(id)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- wrongIds is derived from these
+  }, [wrongIds.join(','), selectedPrinterIds.join(',')]);
 
   // Check if there are hidden printers due to model filtering
   const hiddenPrinterCount = activePrinters.length - displayPrinters.length;
@@ -340,9 +354,14 @@ export function PrinterSelector({
 
   if (displayPrinters.length === 0) {
     return (
-      <div className="flex items-center gap-2 text-red-700 dark:text-red-400 text-sm mb-4">
+      <div
+        className="flex items-center gap-2 text-red-700 dark:text-red-400 text-sm mb-4"
+        data-testid={activePrinters.length > 0 && slicedForModel ? 'printers-of-other-models' : undefined}
+      >
         <AlertCircle className="w-4 h-4" />
-        {showInactive ? t('printModal.noPrintersAvailable') : t('printModal.printerSelector.noActivePrintersAvailable')}
+        {activePrinters.length > 0 && slicedForModel
+          ? `No printer this file fits: it was sliced for ${slicedForModel}`
+          : showInactive ? t('printModal.noPrintersAvailable') : t('printModal.printerSelector.noActivePrintersAvailable')}
       </div>
     );
   }
@@ -710,28 +729,17 @@ export function PrinterSelector({
         );
       })}
 
-      {/* Show hidden printers toggle */}
-      {assignmentMode === 'printer' && hiddenPrinterCount > 0 && !showAllPrinters && (
-        <button
-          type="button"
-          onClick={() => setShowAllPrinters(true)}
-          className="text-xs text-bambu-gray hover:text-white transition-colors mt-2 flex items-center gap-1"
+      {/* Printers of another model: not offered, only counted (fork). */}
+      {assignmentMode === 'printer' && hiddenPrinterCount > 0 && slicedForModel && (
+        <p
+          className="text-xs text-bambu-gray mt-2 flex items-center gap-1"
+          data-testid="printers-of-other-models"
         >
           <AlertTriangle className="w-3 h-3 text-yellow-600 dark:text-yellow-400" />
-          {t('printModal.printerSelector.hiddenPrinters', { count: hiddenPrinterCount })}
-          <span className="underline">{t('printModal.printerSelector.showAll')}</span>
-        </button>
-      )}
-
-      {/* Show matching only toggle */}
-      {assignmentMode === 'printer' && showAllPrinters && slicedForModel && (
-        <button
-          type="button"
-          onClick={() => setShowAllPrinters(false)}
-          className="text-xs text-bambu-gray hover:text-white transition-colors mt-2"
-        >
-          <span className="underline">{t('printModal.printerSelector.showOnlyModel', { model: slicedForModel })}</span>
-        </button>
+          {displayPrinters.length === 0
+            ? `No printer this file fits: it was sliced for ${slicedForModel}`
+            : `${hiddenPrinterCount} printer${hiddenPrinterCount > 1 ? 's' : ''} of another model not shown: the file was sliced for ${slicedForModel}`}
+        </p>
       )}
 
       {/* Warning when no printer selected (only in printer mode) */}

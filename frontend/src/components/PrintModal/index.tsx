@@ -3172,6 +3172,7 @@ export function PrintModal({
                 targetLocation={targetLocation}
                 onTargetLocationChange={setTargetLocation}
                 slicedForModel={selectorModel}
+                dropUnfitSelection={!isSeparateJobs}
               />
             )}
 
