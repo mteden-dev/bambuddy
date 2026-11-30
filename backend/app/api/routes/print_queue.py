@@ -62,6 +62,7 @@ from backend.app.schemas.print_queue import (
 from backend.app.schemas.queue_forecast import (
     QueueForecastMark,
     QueueForecastOffTimeline,
+    QueueForecastOnClear,
     QueueForecastPlacement,
     QueueForecastPlateWait,
     QueueForecastPrinter,
@@ -74,6 +75,7 @@ from backend.app.schemas.queue_forecast import (
     QueueForecastWindow,
     QueuePlanRequest,
     QueuePlanResponse,
+    QueueReservationRequest,
     QueueStaffedHours,
     QueueStaffedHoursView,
 )
@@ -94,7 +96,7 @@ from backend.app.services.printer_tags import check_tag_ids, printer_queue_filte
 from backend.app.services.queue_announcements import announce_queue_jobs_added
 from backend.app.services.queue_forecast import ForecastVariant, build_queue_forecast
 from backend.app.services.queue_item_printer import PRINTER_RESOLVED_DEFAULTS, drop_printer_resolved
-from backend.app.services.queue_plan import PlanError, apply_plan
+from backend.app.services.queue_plan import PlanError, apply_plan, hold_one
 from backend.app.services.queue_position import lock_queue_positions, max_queue_position
 from backend.app.services.queue_reservations import release as release_reservation
 from backend.app.services.staffed_hours import parse as parse_staffed_hours, read_staffed_hours, write_staffed_hours
@@ -750,6 +752,28 @@ async def _active_printer_model(db: AsyncSession, model: str) -> str | None:
 
 
 # What _enrich_response reads, loaded up front for a list of items.
+def model_job_matches(models: set[str]):
+    """SQL: an "Any <model>" job (no printer) for one of ``models`` (lowercase), by
+    its target model or, for a job with printer alternatives (#671), by any of
+    them. A job whose first file is for a P1S and has an H2S alternative is
+    one the H2S takes too, so it belongs on the H2S's list as well (fork)."""
+    return and_(
+        PrintQueueItem.printer_id.is_(None),
+        or_(
+            func.lower(PrintQueueItem.target_model).in_(models),
+            PrintQueueItem.variants.any(func.lower(PrintQueueVariant.target_model).in_(models)),
+        ),
+    )
+
+
+def model_job_models(item: PrintQueueItem) -> set[str]:
+    """The printer models (lowercase) an "Any" job may run on: its target model and its alternatives'."""
+    models = {v.target_model.lower() for v in item.variants if v.target_model}
+    if item.target_model:
+        models.add(item.target_model.lower())
+    return models
+
+
 _QUEUE_ITEM_LOADS = (
     selectinload(PrintQueueItem.archive),
     selectinload(PrintQueueItem.printer),
@@ -811,14 +835,12 @@ async def list_queue(
                 effective_model = printer_row
 
             if effective_model:
-                # Include both printer-specific items AND model-based (unassigned) items
+                # Include both printer-specific items AND model-based (unassigned) items,
+                # those with an alternative for this model too (fork).
                 query = query.where(
                     or_(
                         PrintQueueItem.printer_id == printer_id,
-                        and_(
-                            PrintQueueItem.printer_id.is_(None),
-                            func.lower(PrintQueueItem.target_model) == effective_model.lower(),
-                        ),
+                        model_job_matches({effective_model.lower()}),
                     )
                 )
             else:
@@ -933,6 +955,15 @@ async def queue_forecast(
             QueueForecastPlateWait(printer_id=w.printer_id, start=w.start, end=w.end, reason=w.reason)
             for w in forecast.plate_waits
             if printer_scope.allows(w.printer_id)
+        ],
+        on_clear=[
+            QueueForecastOnClear(
+                printer_id=c.printer_id,
+                item_id=c.item_id,
+                variant=_forecast_variant(c.variant) if c.variant is not None else None,
+            )
+            for c in forecast.on_clear
+            if visible(c.item_id) and printer_scope.allows(c.printer_id)
         ],
         staffed=_forecast_staffed(forecast.turnaround) if forecast.turnaround is not None else None,
     )
@@ -2975,6 +3006,39 @@ def _notify_dispatch_cancelled(item_ids: list[int]) -> None:
 
     for item_id in item_ids:
         _scheduler.notify_dispatch_cancelled(item_id)
+
+
+@router.put("/{item_id}/reservation")
+async def hold_queue_item(
+    item_id: int,
+    data: QueueReservationRequest,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(
+            Permission.QUEUE_UPDATE_ALL,
+            Permission.QUEUE_UPDATE_OWN,
+        )
+    ),
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """Hold an "Any" job for one printer, as the timeline's plan does for a moved job (fork).
+
+    No other printer takes it then, not even one whose plate is cleared first,
+    until it starts or the hold is released. The queue order stays as it is.
+    See services/queue_plan.hold_one.
+    """
+    user, can_modify_all = auth_result
+    item = await db.get(PrintQueueItem, item_id)
+    if not item or not printer_scope.allows(item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    if not can_modify_all and item.created_by_id != (user.id if user else None):
+        raise HTTPException(403, "You can only update your own queue items")
+    try:
+        await hold_one(db, item_id, data.printer_id, visible_printer=printer_scope.allows)
+    except PlanError as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    logger.info("Queue item %s held for printer %s", item_id, data.printer_id)
+    return {"held": True, "printer_id": data.printer_id}
 
 
 @router.delete("/{item_id}/reservation")

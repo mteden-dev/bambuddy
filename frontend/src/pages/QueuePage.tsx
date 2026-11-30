@@ -66,6 +66,7 @@ import {
   PlayCircle,
   Workflow,
   ThumbsUp,
+  AlertTriangle,
 } from 'lucide-react';
 import { api, ApiError } from '../api/client';
 import { PipelineRunsView } from './PipelineRunsPage';
@@ -96,6 +97,8 @@ import { ThumbnailHoverPreview } from '../components/ThumbnailHoverPreview';
 import { QueueItemTagChips } from '../components/QueueItemTagChips';
 import { OrderLabelChip } from '../components/OrderLabelChip';
 import { withColorSquares } from '../utils/colorSquares';
+import { onClearPrintersOf } from '../utils/queueOnClear';
+import { useSharedQueueForecast } from '../hooks/useSharedQueueForecast';
 import { OrderJobCancelModal } from '../components/products/OrderJobCancelModal';
 import { useJobOrders } from '../hooks/useJobOrders';
 import { buildLoadedFilaments, type LoadedFilament } from '../hooks/useFilamentMapping';
@@ -615,6 +618,21 @@ function SortableQueueItem({
   t: (key: string, options?: Record<string, unknown>) => string;
 }) {
   const { hasAnyPermission } = useAuth();
+  // Fork: printers whose plate, cleared now, starts this "Any" job. It is on
+  // no printer's list here, so the row says it before it prints by surprise.
+  const anyPending = item.status === 'pending' && item.printer_id == null;
+  const sharedForecast = useSharedQueueForecast(anyPending);
+  const { data: allPrinters } = useQuery({
+    queryKey: ['printers'],
+    queryFn: () => api.getPrinters(),
+    enabled: anyPending,
+    staleTime: 60_000,
+  });
+  const onClearNames = anyPending
+    ? onClearPrintersOf(sharedForecast, item.id).map(
+      (id) => allPrinters?.find((p) => p.id === id)?.name ?? `#${id}`,
+    )
+    : [];
   // Their waiting jobs are started by someone who manages the queue (#1620)
   const awaitingReview = !hasAnyPermission('queue:update_all', 'queue:start_unreviewed');
   const hasPhysicalAmsMapping =
@@ -881,6 +899,16 @@ function SortableQueueItem({
             <OrderLabelChip itemId={item.id} />
             {/* Fork: printer tags the job asks for */}
             <QueueItemTagChips item={item} />
+            {onClearNames.length > 0 && (
+              <span
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 border border-dashed border-amber-400/70 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                title={t('queue.nextCard.rowOnClearHelp', { printer: onClearNames.join(', ') })}
+                data-testid="queue-row-on-clear"
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden />
+                {t('queue.nextCard.rowOnClear', { printer: onClearNames.join(', ') })}
+              </span>
+            )}
             {item.print_time_seconds && (
               <span className="flex items-center gap-1 sm:gap-1.5">
                 <Timer className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
@@ -2166,6 +2194,19 @@ export function QueuePage() {
     onError: (error: Error) => showToast(`${t('queue.timeline.drop.failed')}: ${error.message}`, 'error'),
   });
 
+  // Fork: an "Any" job held for one printer from the timeline's details (one
+  // with alternatives cannot be pinned): no other printer takes it.
+  const timelineHoldMutation = useMutation({
+    mutationFn: ({ item, printerId }: { item: PrintQueueItem; printerId: number }) =>
+      api.holdQueueItem(item.id, printerId),
+    onSuccess: (_data, { printerId }) => {
+      queryClient.invalidateQueries({ queryKey: ['queue'] });
+      const name = printers?.find((p) => p.id === printerId)?.name ?? `#${printerId}`;
+      showToast(t('queue.timeline.details.heldToast', { printer: name }));
+    },
+    onError: (error: Error) => showToast(`${t('queue.timeline.drop.failed')}: ${error.message}`, 'error'),
+  });
+
   // A job pinned from the timeline's details: to a printer, or back to any
   // printer of a model.
   const timelineMoveMutation = useMutation({
@@ -3115,6 +3156,7 @@ export function QueuePage() {
             hasPermission('queue:reorder') && hasPermission('queue:update_all') && !settings?.queue_shortest_first
           }
           onReleaseReservation={(item) => timelineReleaseMutation.mutate(item)}
+          onHoldItem={(item, printerId) => timelineHoldMutation.mutate({ item, printerId })}
           canEditStaffedHours={hasPermission('settings:update')}
           onReplanQueue={hasPermission('queue:create') ? () => setReplanConfirm(true) : undefined}
           replanning={replanQueueMutation.isPending}

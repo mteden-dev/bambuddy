@@ -286,3 +286,72 @@ async def test_the_printer_cards_list_shows_a_job_whose_planner_hold_gives_way_o
     assert await shown({farm.b: 300}) == {farm.a, farm.b}
     # B is done in ten minutes: the job waits for it.
     assert await shown({farm.b: 10}) == {farm.b}
+
+
+async def test_one_job_is_held_for_a_printer_without_a_plan(async_client: AsyncClient, db_session, farm):
+    connected = {farm.a, farm.b}
+    positions_before = {
+        item.id: item.position for item in (await db_session.execute(select(PrintQueueItem))).scalars().all()
+    }
+
+    online, status = _live(connected)
+    with online, status:
+        response = await async_client.put(f"/api/v1/queue/{farm.j1}/reservation", json={"printer_id": farm.b})
+
+    assert response.status_code == 200, response.text
+    after = await _forecast(async_client, connected)
+    assert after["reservations"][str(farm.j1)]["printer_id"] == farm.b
+    assert after["reservations"][str(farm.j1)]["source"] == "user"
+    assert after["reservations"][str(farm.j1)]["soft"] is False
+    assert farm.j1 in _lanes(after)[farm.b]
+    # The queue order is left as it was.
+    db_session.expire_all()
+    rows = (await db_session.execute(select(PrintQueueItem))).scalars().all()
+    assert {item.id: item.position for item in rows} == positions_before
+
+
+async def test_a_job_is_not_held_for_a_printer_of_another_model(async_client: AsyncClient, farm):
+    online, status = _live({farm.a, farm.b, farm.x1c})
+    with online, status:
+        response = await async_client.put(f"/api/v1/queue/{farm.j1}/reservation", json={"printer_id": farm.x1c})
+
+    assert response.status_code == 400
+    assert "model" in response.json()["detail"]
+
+
+async def test_the_forecast_says_what_a_plate_cleared_now_starts(async_client: AsyncClient, db_session, farm):
+    # A stands with a finished plate, B prints for two more hours. Cleared now,
+    # A takes the first job; once that job is held for B, the next one.
+    from backend.app.services.printer_manager import printer_manager
+
+    db_session.add(Settings(key="require_plate_clear", value="true"))
+    await db_session.commit()
+    connected = {farm.a, farm.b}
+
+    async def forecast():
+        online, _ = _live(connected)
+        status = patch.object(
+            printer_manager,
+            "get_status",
+            side_effect=lambda pid: (
+                SimpleNamespace(state="RUNNING", remaining_time=120, progress=50)
+                if pid == farm.b
+                else SimpleNamespace(state="FINISH", remaining_time=0, progress=100)
+            ),
+        )
+        awaiting = patch.object(printer_manager, "is_awaiting_plate_clear", side_effect=lambda pid: pid == farm.a)
+        with online, status, awaiting:
+            response = await async_client.get("/api/v1/queue/forecast")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    body = await forecast()
+    assert body["on_clear"] == [{"printer_id": farm.a, "item_id": farm.j1, "variant": None}]
+
+    online, status = _live(connected)
+    with online, status:
+        held = await async_client.put(f"/api/v1/queue/{farm.j1}/reservation", json={"printer_id": farm.b})
+    assert held.status_code == 200, held.text
+
+    body = await forecast()
+    assert body["on_clear"] == [{"printer_id": farm.a, "item_id": farm.j2, "variant": None}]

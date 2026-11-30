@@ -331,6 +331,42 @@ def place_jobs(
     return placements, unplaced
 
 
+@dataclass(frozen=True)
+class OnClear:
+    """The job a printer standing with a finished plate starts once the plate is cleared now."""
+
+    printer_id: int
+    item_id: int
+    # For a job with alternatives: the one this printer's model takes.
+    variant: ForecastVariant | None = None
+
+
+def take_on_clear(
+    jobs: list[ForecastJob],
+    printers: list[ForecastPrinter],
+    printer_id: int,
+    now: datetime,
+    ready_after: Callable[[datetime], datetime] | None = None,
+) -> OnClear | None:
+    """What ``printer_id`` starts if its plate is cleared now, or None when nothing would.
+
+    The forecast guesses when each plate gets cleared and lays the lanes out by
+    that guess, so an "Any" job can sit on another printer's lane while this
+    printer, its plate cleared first, would take it: the scheduler gives a freed
+    printer the first job in dispatch order that may run on it. Replaying the
+    forecast with this printer free at once answers what it takes then, with
+    the same rules (holds, printer order, scheduled times). A job waiting for
+    Start never starts by itself, so it is left out, as the scheduler skips it.
+    """
+    freed = [replace(p, free_at=now) if p.id == printer_id else p for p in printers]
+    automatic = [job for job in jobs if job.manual_start_from is None]
+    placements, _ = place_jobs(automatic, freed, now, ready_after)
+    first = next((p for p in placements if p.printer_id == printer_id), None)
+    if first is None or first.start > now:
+        return None
+    return OnClear(printer_id, first.item_id, first.variant)
+
+
 @dataclass
 class OffTimeline:
     """A pending job the forecast does not place, and why."""
@@ -383,6 +419,9 @@ class QueueForecast:
     variants: dict[int, tuple[ForecastVariant, ...]] = field(default_factory=dict)
     # Printers standing with a finished plate, now and after each forecast print.
     plate_waits: list[PlateWait] = field(default_factory=list)
+    # For each printer standing with a finished plate now: the job it starts once
+    # the plate is cleared now, which may be one the lanes have on another printer.
+    on_clear: list[OnClear] = field(default_factory=list)
     # When someone is there to clear plates, and whether the scheduler waits for it.
     turnaround: PlateTurnaround | None = None
     # For the product planner only, never sent to the timeline: the placements
@@ -742,6 +781,15 @@ async def build_queue_forecast(db: AsyncSession, now: datetime | None = None) ->
     reservations = {
         item_id: replace(r, placed=(item_id, r.printer_id) in on_printer) for item_id, r in inputs.reservations.items()
     }
+    available = {p.id for p in inputs.printers if p.available and p.is_active}
+    on_clear = [
+        taken
+        for state in inputs.printer_states
+        if state.awaiting_plate_clear
+        and state.printer_id in available
+        and (taken := take_on_clear(inputs.schedulable, inputs.printers, state.printer_id, inputs.now, ready_after))
+        is not None
+    ]
     return QueueForecast(
         generated_at=inputs.now,
         placements=placements,
@@ -753,6 +801,7 @@ async def build_queue_forecast(db: AsyncSession, now: datetime | None = None) ->
         reserve_refusals=reserve_refusals,
         variants={item_id: job.variants for item_id, job in inputs.jobs.items() if job.variants},
         plate_waits=plate_waits,
+        on_clear=on_clear,
         turnaround=inputs.turnaround,
         planning_placements=place_jobs(inputs.planning_jobs(HELD_SWAP_S), inputs.printers, inputs.now, ready_after)[0],
     )

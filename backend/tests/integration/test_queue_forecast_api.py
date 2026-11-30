@@ -344,3 +344,51 @@ async def test_jobs_held_for_filament_are_planned_but_stay_off_the_timeline(
     body = response.json()
     assert "planning_placements" not in body
     assert [p["item_id"] for p in body["placements"]] == [queued]
+
+
+async def test_a_job_with_an_alternative_is_on_the_list_of_a_printer_of_that_model(
+    async_client: AsyncClient, db_session, printer_factory
+):
+    # The printer card's "Next in queue" reads the printer's list: a job whose
+    # first file is for a P1S and has an H2S alternative is one the H2S takes
+    # too (the timeline puts it there), so it is on the H2S's list as well,
+    # single and bulk alike (fork).
+    from backend.app.models.library import LibraryFile
+    from backend.app.models.print_queue import PrintQueueVariant
+
+    p1s = await printer_factory(name="004", model="P1S")
+    h2s = await printer_factory(name="BigBoy", model="H2S")
+    x1c = await printer_factory(name="X1C", model="X1C")
+    p1s_id, h2s_id, x1c_id = p1s.id, h2s.id, x1c.id
+    files = [
+        LibraryFile(filename=f"box_{m}.3mf", file_path=f"l/box_{m}.3mf", file_type="3mf", file_size=1)
+        for m in ("p1s", "h2s")
+    ]
+    db_session.add_all(files)
+    await db_session.flush()
+    cross = PrintQueueItem(status="pending", position=1, target_model="P1S", print_time_seconds=3600)
+    pinned = PrintQueueItem(status="pending", position=2, printer_id=h2s_id, print_time_seconds=3600)
+    db_session.add_all([cross, pinned])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            PrintQueueVariant(queue_item_id=cross.id, library_file_id=files[0].id, target_model="P1S", position=0),
+            PrintQueueVariant(queue_item_id=cross.id, library_file_id=files[1].id, target_model="H2S", position=1),
+        ]
+    )
+    await db_session.commit()
+    cross_id, pinned_id = cross.id, pinned.id
+
+    async def ids(printer_id: int) -> list[int]:
+        response = await async_client.get(f"/api/v1/queue/?printer_id={printer_id}&status=pending")
+        assert response.status_code == 200, response.text
+        return [item["id"] for item in response.json()]
+
+    assert await ids(h2s_id) == [cross_id, pinned_id]
+    assert await ids(p1s_id) == [cross_id]
+    assert await ids(x1c_id) == []
+
+    bulk = await async_client.get(f"/api/v1/bulk/printer-queues?ids={p1s_id},{h2s_id},{x1c_id}&status=pending")
+    assert bulk.status_code == 200, bulk.text
+    by_printer = {int(k): [item["id"] for item in v] for k, v in bulk.json().items()}
+    assert by_printer == {p1s_id: [cross_id], h2s_id: [cross_id, pinned_id], x1c_id: []}

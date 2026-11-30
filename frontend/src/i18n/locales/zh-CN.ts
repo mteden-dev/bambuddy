@@ -1545,6 +1545,15 @@ export default {
     },
     addedBy: '由 {{name}} 添加',
     nextInQueue: '队列中的下一个',
+    nextCard: {
+      timelineOn: '时间线：{{printer}}，{{time}}',
+      timelineHere: '时间线：此处，{{time}}',
+      offTimeline: '不在时间线上',
+      onClearHere: '现在清理打印板，它就在这里打印。',
+      clearedNext: '打印板已清理 — 开始：{{name}}',
+      rowOnClear: '清理后：{{printer}}',
+      rowOnClearHelp: '现在清理 {{printer}} 的打印板，此任务就会在那里打印，即使时间线把它放在别处。',
+    },
     clearPlateSuccess: '打印板已清理 — 准备进行下一个打印',
     plateNumber: '板 {{index}}',
     // Batch / quantity
@@ -1794,6 +1803,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: '若现在清理：{{name}}',
+      },
       listView: '列表',
       timelineView: '时间线',
       unassigned: '未分配',
@@ -1828,6 +1840,7 @@ export default {
       printerColumnHeader: '打印机',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: '若现在清理打印板',
         pinned: '已分配到此打印机',
         projected: '任意打印机 — 预计在此',
         printing: '打印中',
@@ -1873,6 +1886,14 @@ export default {
         pinnedElsewhere: '已固定到 {{printer}}——请在任务详情中更改',
       },
       details: {
+        onClear: '现在清理 {{printer}} 的打印板，它就会在那里打印。',
+        onClearElsewhere: '时间线把它放在 {{printer}}：预计那块打印板会先被清理。',
+        onClearHow: '空出的打印机会取队列中第一个可以在它上面运行的任务。',
+        keepOn: '保留在 {{printer}}',
+        holdTo: '为打印机预留',
+        holdButton: '预留',
+        holdHelp: '其他打印机都不会取它，包括先清理打印板的那台。队列顺序不变。',
+        heldToast: '已为 {{printer}} 预留',
         title: '任务详情',
         pinned: '已固定到 {{printer}}',
         expected: '预计在 {{printer}}',

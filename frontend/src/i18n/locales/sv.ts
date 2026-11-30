@@ -1555,6 +1555,15 @@ export default {
     },
     addedBy: 'Tillagd av {{name}}',
     nextInQueue: 'Nästa i kön',
+    nextCard: {
+      timelineOn: 'tidslinje: {{printer}}, {{time}}',
+      timelineHere: 'tidslinje: här, {{time}}',
+      offTimeline: 'inte på tidslinjen',
+      onClearHere: 'Töm plattan nu så skrivs den ut här.',
+      clearedNext: 'Plattan tömd — startar nu: {{name}}',
+      rowOnClear: 'När plattan tömts: {{printer}}',
+      rowOnClearHelp: 'Tömmer du plattan på {{printer}} nu skrivs jobbet ut där, även om tidslinjen har det någon annanstans.',
+    },
     clearPlateSuccess: 'Platta rensad — redo för nästa utskrift',
     plateNumber: 'Platta {{index}}',
     // Batch / quantity
@@ -1810,6 +1819,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Om tömd nu: {{name}}',
+      },
       listView: 'Lista',
       timelineView: 'Tidslinje',
       unassigned: 'Otilldelad',
@@ -1845,6 +1857,7 @@ export default {
       printerColumnHeader: 'Skrivare',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Om plattan töms nu',
         pinned: 'Tilldelad den här skrivaren',
         projected: 'Valfri skrivare — förväntas här',
         printing: 'Skriver ut',
@@ -1890,6 +1903,14 @@ export default {
         pinnedElsewhere: 'Fäst vid {{printer}} — ändra det i jobbets detaljer',
       },
       details: {
+        onClear: 'Tömmer du plattan på {{printer}} nu skrivs det ut där.',
+        onClearElsewhere: 'Tidslinjen har det på {{printer}}: den väntar sig att den plattan töms först.',
+        onClearHow: 'En ledig skrivare tar det första jobbet i kön som får köras på den.',
+        keepOn: 'Behåll på {{printer}}',
+        holdTo: 'Reservera för en skrivare',
+        holdButton: 'Reservera',
+        holdHelp: 'Ingen annan skrivare tar det, inte ens den vars platta töms först. Köns ordning ändras inte.',
+        heldToast: 'Reserverad för {{printer}}',
         title: 'Jobbdetaljer',
         pinned: 'Fäst vid {{printer}}',
         expected: 'Väntas på {{printer}}',

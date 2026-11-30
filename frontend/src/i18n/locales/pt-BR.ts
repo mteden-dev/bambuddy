@@ -1545,6 +1545,15 @@ export default {
     },
     addedBy: 'Adicionado por {{name}}',
     nextInQueue: 'Próximo na fila',
+    nextCard: {
+      timelineOn: 'linha do tempo: {{printer}}, {{time}}',
+      timelineHere: 'linha do tempo: aqui, {{time}}',
+      offTimeline: 'fora da linha do tempo',
+      onClearHere: 'Limpe a placa agora e ele imprime aqui.',
+      clearedNext: 'Placa limpa — inicia: {{name}}',
+      rowOnClear: 'Ao limpar a placa: {{printer}}',
+      rowOnClearHelp: 'Limpe a placa de {{printer}} agora e este trabalho imprime lá, mesmo que a linha do tempo o mostre em outra impressora.',
+    },
     clearPlateSuccess: 'Placa limpa — pronta para a próxima impressão',
     plateNumber: 'Placa {{index}}',
     // Batch / quantity
@@ -1794,6 +1803,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Se limpar agora: {{name}}',
+      },
       listView: 'Lista',
       timelineView: 'Linha do tempo',
       unassigned: 'Não atribuído',
@@ -1828,6 +1840,7 @@ export default {
       printerColumnHeader: 'Impressora',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Se a placa for limpa agora',
         pinned: 'Atribuído a esta impressora',
         projected: 'Qualquer impressora — prevista aqui',
         printing: 'Imprimindo',
@@ -1873,6 +1886,14 @@ export default {
         pinnedElsewhere: 'Fixado em {{printer}} — altere nos detalhes do trabalho',
       },
       details: {
+        onClear: 'Limpe a placa de {{printer}} agora e ele imprime lá.',
+        onClearElsewhere: 'A linha do tempo o mostra em {{printer}}: ela espera que aquela placa seja limpa primeiro.',
+        onClearHow: 'Uma impressora liberada pega o primeiro trabalho da fila que pode rodar nela.',
+        keepOn: 'Manter em {{printer}}',
+        holdTo: 'Reservar para uma impressora',
+        holdButton: 'Reservar',
+        holdHelp: 'Nenhuma outra impressora o pega, nem mesmo aquela cuja placa for limpa primeiro. A ordem da fila não muda.',
+        heldToast: 'Reservado para {{printer}}',
         title: 'Detalhes do trabalho',
         pinned: 'Fixado em {{printer}}',
         expected: 'Previsto em {{printer}}',

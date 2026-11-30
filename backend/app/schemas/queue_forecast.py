@@ -70,6 +70,19 @@ class QueueForecastPlateWait(BaseModel):
     reason: str = "clear"
 
 
+class QueueForecastOnClear(BaseModel):
+    """The job a printer standing with a finished plate starts once the plate is cleared now.
+
+    The lanes go by when each plate is expected to be cleared, so this may be a
+    job they have on another printer, or later on this one.
+    """
+
+    printer_id: int
+    item_id: int
+    # For a job with alternatives: the one this printer's model takes.
+    variant: QueueForecastVariant | None = None
+
+
 class QueueForecastWindow(BaseModel):
     start: datetime
     end: datetime
@@ -153,6 +166,8 @@ class QueueForecastResponse(BaseModel):
     variants: dict[str, list[QueueForecastVariant]] = {}
     # Printers standing with a finished plate: now, and after each forecast print.
     plate_waits: list[QueueForecastPlateWait] = []
+    # Per printer standing with a finished plate now: what it starts once cleared now.
+    on_clear: list[QueueForecastOnClear] = []
     staffed: QueueForecastStaffed | None = None
 
 
@@ -252,6 +267,12 @@ class QueuePlanRequest(BaseModel):
     lanes: list[QueuePlanLane]
     # "Any" jobs to hold for the printer whose lane they are on.
     reserve: list[int] = []
+
+
+class QueueReservationRequest(BaseModel):
+    """PUT /queue/{id}/reservation: hold an "Any" job for this printer (the user's, firm)."""
+
+    printer_id: int
 
 
 class QueuePlanResponse(BaseModel):

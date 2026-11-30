@@ -1545,6 +1545,15 @@ export default {
     },
     addedBy: 'Ajouté par {{name}}',
     nextInQueue: 'Prochain en file',
+    nextCard: {
+      timelineOn: 'frise : {{printer}}, {{time}}',
+      timelineHere: 'frise : ici, {{time}}',
+      offTimeline: 'hors de la frise',
+      onClearHere: 'Videz le plateau maintenant et il s’imprime ici.',
+      clearedNext: 'Plateau vidé — démarre : {{name}}',
+      rowOnClear: 'Au vidage du plateau : {{printer}}',
+      rowOnClearHelp: 'Videz le plateau de {{printer}} maintenant et ce travail s’y imprime, même si la frise le place ailleurs.',
+    },
     clearPlateSuccess: 'Plateau vidé — prêt pour l\'impression suivante',
     plateNumber: 'Plateau {{index}}',
     // Batch / quantity
@@ -1794,6 +1803,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Si vidé maintenant : {{name}}',
+      },
       listView: 'Liste',
       timelineView: 'Chronologie',
       unassigned: 'Non attribué',
@@ -1828,6 +1840,7 @@ export default {
       printerColumnHeader: 'Imprimante',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Si le plateau est vidé maintenant',
         pinned: 'Attribué à cette imprimante',
         projected: 'N\'importe quelle imprimante — prévu ici',
         printing: 'Impression',
@@ -1873,6 +1886,14 @@ export default {
         pinnedElsewhere: 'Épinglée à {{printer}} — modifiez-le dans les détails de la tâche',
       },
       details: {
+        onClear: 'Videz le plateau de {{printer}} maintenant et il s’y imprime.',
+        onClearElsewhere: 'La frise le place sur {{printer}} : elle prévoit que ce plateau soit vidé en premier.',
+        onClearHow: 'Une imprimante libérée prend le premier travail de la file qui peut y passer.',
+        keepOn: 'Garder sur {{printer}}',
+        holdTo: 'Réserver pour une imprimante',
+        holdButton: 'Réserver',
+        holdHelp: 'Aucune autre imprimante ne le prend, pas même celle dont le plateau est vidé en premier. L’ordre de la file ne change pas.',
+        heldToast: 'Réservé pour {{printer}}',
         title: 'Détails de la tâche',
         pinned: 'Épinglée à {{printer}}',
         expected: 'Prévue sur {{printer}}',

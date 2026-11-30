@@ -186,9 +186,11 @@ import { PrinterHASensorRow } from '../components/PrinterHASensorRow';
 import { AMSHistoryModal } from '../components/AMSHistoryModal';
 import { AmsBackupModal } from '../components/AmsBackupModal';
 import { HeaterHistoryModal } from '../components/HeaterHistoryModal';
-import type { HeaterSensorKind, PrintQueueItem } from '../api/client';
+import type { HeaterSensorKind, PrintQueueItem, QueueForecast } from '../api/client';
 import { queueHold } from '../utils/queueHold';
 import { queueItemDisplayName } from '../utils/queueItemName';
+import { nextQueueItemFor } from '../utils/queueOnClear';
+import { SHARED_FORECAST_KEY } from '../hooks/useSharedQueueForecast';
 import { SlotSpoolActions, SlotSpoolAdjustModal, SlotSpoolAsks, SlotSpoolBadge, SlotSpoolNote, type SlotSpoolAsk } from '../components/slotSpool/SlotSpoolSlotUi';
 import { useKeepSameRoll, useSlotSpoolPrompts } from '../hooks/useSlotSpools';
 import { SLOT_SPOOL_ORIGIN, canLoadSlotRoll, slotHasRoll, slotSpoolOutlineClass, slotSpoolRingClass, slotSpoolState, spoolGramsLeft } from '../utils/slotSpools';
@@ -3034,14 +3036,22 @@ function PrinterCard({
       // Fork: a next job waiting for Start does not start now the plate is
       // clear. Say so before anyone walks away expecting it to.
       const queued = queryClient.getQueryData<PrintQueueItem[]>(['queue', printer.id, 'pending', printer.model]);
-      // The job PrinterQueueWidget shows as next: the first one this printer's filaments fit.
+      // The job PrinterQueueWidget shows as next: the one the forecast says this
+      // printer starts once cleared, else the first one its filaments fit.
       const next = queued
-        ? filterCompatibleQueueItems(queued, loadedFilamentTypes, loadedFilaments, loadedVariants)
-          .find((item) => item.status === 'pending')
+        ? nextQueueItemFor(
+          filterCompatibleQueueItems(queued, loadedFilamentTypes, loadedFilaments, loadedVariants)
+            .filter((item) => item.status === 'pending'),
+          queryClient.getQueryData<QueueForecast>(SHARED_FORECAST_KEY),
+          printer.id,
+        )
         : undefined;
       const hold = next ? queueHold(next, t) : null;
       if (next && hold) {
         showToast(t('queue.hold.afterClear', { name: queueItemDisplayName(next), reason: hold.text }), 'warning');
+      } else if (next) {
+        // Fork: say what starts now, so nothing prints that nobody expected.
+        showToast(t('queue.nextCard.clearedNext', { name: queueItemDisplayName(next) }));
       } else {
         showToast(t('queue.clearPlateSuccess'));
       }
@@ -3050,6 +3060,7 @@ function PrinterCard({
       );
       queryClient.invalidateQueries({ queryKey: ['printerStatus', printer.id] });
       queryClient.invalidateQueries({ queryKey: ['queue', printer.id] });
+      queryClient.invalidateQueries({ queryKey: SHARED_FORECAST_KEY });
     },
     onError: (error: Error) => showToast(error.message || t('printers.toast.failedToSendCommand'), 'error'),
   });

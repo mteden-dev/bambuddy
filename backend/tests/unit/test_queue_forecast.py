@@ -14,6 +14,7 @@ from backend.app.services.queue_forecast import (
     Refusal,
     place_jobs,
     placement_refusal,
+    take_on_clear,
 )
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
@@ -333,3 +334,73 @@ class TestPlanningJobs:
         assert _where(placements) == {12: (1, 0), 11: (1, 1)}
         placements, _ = place_jobs(inputs.planning_jobs(0), printers, NOW)
         assert _where(placements) == {11: (1, 0), 12: (1, 1)}
+
+
+def _h2s(printer_id: int, **over) -> ForecastPrinter:
+    return ForecastPrinter(id=printer_id, model="H2S", **over)
+
+
+def _cross(job_id: int, **over) -> ForecastJob:
+    """An "Any" job with a P1S file first and an H2S file second (#671)."""
+    variants = (ForecastVariant(1, "P1S", duration_s=3 * HOUR), ForecastVariant(2, "H2S", duration_s=3 * HOUR))
+    return ForecastJob(id=job_id, variant_models=("P1S", "H2S"), variants=variants, duration_s=3 * HOUR, **over)
+
+
+def test_a_plate_cleared_now_takes_the_any_job_the_lanes_put_on_another_printer():
+    # The case from the farm: 004 (P1S) stands with a plate that has waited
+    # long, so the forecast expects it cleared late; BigBoy (H2S) is expected
+    # cleared sooner and gets the "Any" job on the lanes. Cleared now, 004
+    # takes that job first, before the job pinned to it, as check_queue does.
+    printers = [_p1s(5, free_at=NOW + timedelta(hours=6)), _h2s(6, free_at=NOW + timedelta(hours=2))]
+    jobs = [_cross(396), ForecastJob(id=399, printer_id=5, duration_s=3 * HOUR)]
+
+    placements, _ = place_jobs(jobs, printers, NOW)
+    assert _where(placements) == {396: (6, 2), 399: (5, 6)}
+
+    taken = take_on_clear(jobs, printers, 5, NOW)
+    assert taken is not None
+    assert (taken.printer_id, taken.item_id) == (5, 396)
+    assert taken.variant is not None and taken.variant.model == "P1S"
+
+
+def test_a_plate_cleared_now_takes_its_pinned_job_when_it_comes_first():
+    printers = [_p1s(5, free_at=NOW + timedelta(hours=6)), _h2s(6, free_at=NOW + timedelta(hours=2))]
+    jobs = [ForecastJob(id=399, printer_id=5, duration_s=HOUR), _cross(396)]
+
+    taken = take_on_clear(jobs, printers, 5, NOW)
+
+    assert taken is not None and taken.item_id == 399 and taken.variant is None
+
+
+def test_a_job_held_for_another_printer_is_not_taken_when_the_plate_is_cleared():
+    printers = [_p1s(5, free_at=NOW + timedelta(hours=6)), _h2s(6, free_at=NOW + timedelta(hours=2))]
+    jobs = [_cross(396, reserved_printer_id=6), ForecastJob(id=399, printer_id=5, duration_s=HOUR)]
+
+    taken = take_on_clear(jobs, printers, 5, NOW)
+
+    assert taken is not None and taken.item_id == 399
+
+
+def test_a_job_waiting_for_start_is_not_what_a_cleared_plate_takes():
+    # check_queue skips a manual-start job: the next one takes the printer.
+    printers = [_p1s(5, free_at=NOW + timedelta(hours=6))]
+    jobs = [_any(10, manual_start_from=NOW), _any(11)]
+
+    taken = take_on_clear(jobs, printers, 5, NOW)
+
+    assert taken is not None and taken.item_id == 11
+
+
+def test_nothing_is_taken_on_clear_when_only_later_jobs_fit():
+    printers = [_p1s(5, free_at=NOW + timedelta(hours=6))]
+
+    assert take_on_clear([_any(10, scheduled_time=NOW + timedelta(hours=1))], printers, 5, NOW) is None
+    assert take_on_clear([], printers, 5, NOW) is None
+
+
+def test_a_free_printer_earlier_in_the_order_takes_the_first_job_and_the_cleared_one_the_next():
+    printers = [_p1s(1), _p1s(5, free_at=NOW + timedelta(hours=6))]
+
+    taken = take_on_clear([_any(10), _any(11)], printers, 5, NOW)
+
+    assert taken is not None and taken.item_id == 11

@@ -1467,6 +1467,15 @@ export default {
     },
     addedBy: '{{name}}님이 추가함',
     nextInQueue: '다음 대기',
+    nextCard: {
+      timelineOn: '타임라인: {{printer}}, {{time}}',
+      timelineHere: '타임라인: 여기, {{time}}',
+      offTimeline: '타임라인에 없음',
+      onClearHere: '지금 플레이트를 비우면 여기서 출력됩니다.',
+      clearedNext: '플레이트 비움 — 다음 시작: {{name}}',
+      rowOnClear: '비운 후: {{printer}}',
+      rowOnClearHelp: '지금 {{printer}}의 플레이트를 비우면 타임라인에서 다른 곳에 있어도 이 작업이 그곳에서 출력됩니다.',
+    },
     clearPlateSuccess: '플레이트 비워짐 — 다음 인쇄 준비 완료',
     plateNumber: '플레이트 {{index}}',
     quantity: '수량',
@@ -1702,6 +1711,9 @@ export default {
       confirmMessage: '{{printer}}에서 건너뛴 {{count}}개 작업을 대기 상태로 복원하고 이전 인쇄 차단을 해제합니다. 계속하기 전에 프린터가 준비되었는지 확인하세요.',
     },
     timeline: {
+      onClear: {
+        bar: '지금 비우면: {{name}}',
+      },
       listView: '목록',
       timelineView: '타임라인',
       unassigned: '미할당',
@@ -1736,6 +1748,7 @@ export default {
       printerColumnHeader: '프린터',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: '지금 플레이트를 비우면',
         pinned: '이 프린터에 할당됨',
         projected: '아무 프린터 — 여기서 실행 예정',
         printing: '인쇄 중',
@@ -1781,6 +1794,14 @@ export default {
         pinnedElsewhere: '{{printer}}에 고정됨 — 작업 세부 정보에서 바꾸세요',
       },
       details: {
+        onClear: '지금 {{printer}}의 플레이트를 비우면 그곳에서 출력됩니다.',
+        onClearElsewhere: '타임라인에서는 {{printer}}에 있습니다: 그 플레이트가 먼저 비워질 것으로 예상합니다.',
+        onClearHow: '비워진 프린터는 대기열 순서에서 실행 가능한 첫 작업을 가져갑니다.',
+        keepOn: '{{printer}}에 유지',
+        holdTo: '프린터용으로 예약',
+        holdButton: '예약',
+        holdHelp: '다른 프린터는 가져가지 않습니다. 플레이트를 먼저 비운 프린터도 마찬가지입니다. 대기열 순서는 그대로입니다.',
+        heldToast: '{{printer}}용으로 예약됨',
         title: '작업 세부 정보',
         pinned: '{{printer}}에 고정',
         expected: '{{printer}}에서 예상',

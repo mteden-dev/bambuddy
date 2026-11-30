@@ -3241,6 +3241,9 @@ export interface QueueForecast {
   variants?: Record<string, QueueForecastVariant[]>;
   /** Printers standing with a finished plate until someone clears it: now, and after each forecast print. */
   plate_waits?: QueueForecastPlateWait[];
+  /** Per printer standing with a finished plate now: the job it starts once the plate is cleared now.
+   *  The lanes go by when plates are expected to be cleared, so this may be a job they have elsewhere. */
+  on_clear?: QueueForecastOnClear[];
   /** When someone is there to clear plates; null on servers without staffed hours. */
   staffed?: {
     /** The weekly hours are used. */
@@ -3277,6 +3280,14 @@ export interface QueueForecast {
  * then), and for a plate waiting now, waiting (as usual) or away (far longer
  * than usual: nobody seems to be there).
  */
+/** What a printer standing with a finished plate starts once someone clears it now (fork). */
+export interface QueueForecastOnClear {
+  printer_id: number;
+  item_id: number;
+  /** For a job with alternatives: the one this printer's model takes. */
+  variant?: QueueForecastVariant | null;
+}
+
 export interface QueueForecastPlateWait {
   printer_id: number;
   start: string;
@@ -7749,6 +7760,12 @@ export const api = {
     request<QueuePlanResult>('/queue/plan', { method: 'POST', body: JSON.stringify(plan) }),
   releaseQueueReservation: (id: number) =>
     request<{ released: boolean }>(`/queue/${id}/reservation`, { method: 'DELETE' }),
+  // Hold an "Any" job for one printer (fork): no other printer takes it, the queue order stays.
+  holdQueueItem: (id: number, printerId: number) =>
+    request<{ held: boolean; printer_id: number }>(`/queue/${id}/reservation`, {
+      method: 'PUT',
+      body: JSON.stringify({ printer_id: printerId }),
+    }),
   getStaffedHours: () => request<QueueStaffedHoursView>('/queue/staffed-hours'),
   updateStaffedHours: (hours: QueueStaffedHours) =>
     request<QueueStaffedHoursView>('/queue/staffed-hours', { method: 'PUT', body: JSON.stringify(hours) }),

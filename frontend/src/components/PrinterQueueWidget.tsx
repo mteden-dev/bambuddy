@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Clock, Calendar, ChevronRight, Hand } from 'lucide-react';
+import { AlertTriangle, Clock, Calendar, ChevronRight, Hand, Shuffle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
@@ -9,6 +9,9 @@ import { queueItemDisplayName } from '../utils/queueItemName';
 import { queueHold } from '../utils/queueHold';
 import { QueueStartButton } from './QueueStartButton';
 import { withColorSquares } from '../utils/colorSquares';
+import { queueJobModels } from '../utils/queueJobDisplay';
+import { nextQueueItemFor, onClearFor, timelinePlacementOf } from '../utils/queueOnClear';
+import { useSharedQueueForecast } from '../hooks/useSharedQueueForecast';
 
 interface PrinterQueueWidgetProps {
   printerId: number;
@@ -20,7 +23,7 @@ interface PrinterQueueWidgetProps {
 }
 
 export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentTypes, loadedFilaments, loadedVariants, variant = 'card' }: PrinterQueueWidgetProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { data: queue } = useQuery({
     queryKey: ['queue', printerId, 'pending', printerModel],
     // The printer's model is resolved on the server, as GET /queue/ does when
@@ -28,6 +31,10 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
     queryFn: () => api.getPrinterQueue(printerId, 'pending'),
     refetchInterval: 30000,
   });
+  // Fork: where the timeline has the next job, and what this printer starts
+  // once its plate is cleared now (one request shared by every card).
+  const forecast = useSharedQueueForecast((queue?.length ?? 0) > 0);
+  const { data: printers } = useQuery({ queryKey: ['printers'], queryFn: () => api.getPrinters(), staleTime: 60_000 });
 
   // Filter queue to items this printer can actually print (filament type + color check)
   const compatibleQueue = queue ? filterCompatibleQueueItems(queue, loadedFilamentTypes, loadedFilaments, loadedVariants) : undefined;
@@ -37,7 +44,28 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
     return null;
   }
 
-  const nextItem = compatibleQueue?.[0];
+  // Fork: the job this printer starts once its plate is cleared now, as the
+  // forecast says, so the card, the timeline and the job's details agree.
+  const nextItem = nextQueueItemFor(compatibleQueue, forecast, printerId);
+  const startsOnClear = nextItem != null && onClearFor(forecast, printerId)?.item_id === nextItem.id;
+  // An "Any" job is no job of this printer's: say so, and where the timeline has it.
+  const anyModel = nextItem != null && nextItem.printer_id == null;
+  const placement = anyModel && nextItem ? timelinePlacementOf(forecast, nextItem.id) : null;
+  const elsewhere = placement != null && placement.printerId !== printerId;
+  const printerName = (id: number) => printers?.find((p) => p.id === id)?.name ?? `#${id}`;
+  const clock = (date: Date) => date.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' });
+  const where = anyModel && nextItem
+    ? [
+        `${t('queue.filter.any')} ${queueJobModels(nextItem).join(' / ')}`,
+        forecast
+          ? placement
+            ? elsewhere
+              ? t('queue.nextCard.timelineOn', { printer: printerName(placement.printerId), time: clock(placement.start) })
+              : t('queue.nextCard.timelineHere', { time: clock(placement.start) })
+            : t('queue.nextCard.offTimeline')
+          : null,
+      ].filter(Boolean).join(' · ')
+    : null;
   // Fork: a next job waiting for Start (the spool is short, a filament is not
   // loaded, or it was staged) never starts by itself, plate cleared or not:
   // say why, and offer Start here.
@@ -63,7 +91,11 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
 
   return (
     <div className={containerClassName} data-testid="printer-queue-widget" data-hold={hold ? (hold.problem ? 'problem' : 'staged') : undefined}>
-      <Link to="/queue" className="flex items-center justify-between gap-3 hover:opacity-90 transition-opacity">
+      {/* Fork: opens this job's details on the timeline, where it is cancelled, held or moved. */}
+      <Link
+        to={nextItem ? `/queue?item=${nextItem.id}` : '/queue'}
+        className="flex items-center justify-between gap-3 hover:opacity-90 transition-opacity"
+      >
         <div className="flex items-center gap-3 min-w-0 flex-1">
           {hold?.problem ? (
             <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0" />
@@ -77,6 +109,21 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
             <p className="text-sm text-white truncate">
               {nextItem ? queueItemDisplayName(nextItem) : ''}
             </p>
+            {where && (
+              <p
+                className={`text-xs mt-0.5 flex items-start gap-1 min-w-0 ${elsewhere ? 'text-amber-700 dark:text-amber-300' : 'text-blue-700 dark:text-blue-400'}`}
+                data-testid="printer-queue-widget-where"
+              >
+                <Shuffle className="w-3 h-3 shrink-0 mt-px" aria-hidden />
+                {/* Wraps on a narrow card: where the timeline has it is the point. */}
+                <span className="break-words min-w-0">{where}</span>
+              </p>
+            )}
+            {startsOnClear && elsewhere && !hold && (
+              <p className="text-xs mt-0.5 text-amber-700 dark:text-amber-300" data-testid="printer-queue-widget-on-clear">
+                {t('queue.nextCard.onClearHere')}
+              </p>
+            )}
             {hold && (
               <p className={`text-xs mt-0.5 ${hold.problem ? 'text-red-600 dark:text-red-300' : 'text-purple-700 dark:text-purple-300'}`}>
                 {withColorSquares(hold.text)}
@@ -86,7 +133,8 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           {!hold && (
-            <span className="text-xs text-bambu-gray flex items-center gap-1">
+            // Fork: on a phone the line saying where the timeline has the job needs the room.
+            <span className={`text-xs text-bambu-gray items-center gap-1 ${where && !nextItem?.scheduled_time ? 'hidden sm:flex' : 'flex'}`}>
               <Clock className="w-3 h-3" />
               {nextItem?.scheduled_time ? formatRelativeTime(nextItem.scheduled_time, 'system', t) : t('time.waiting')}
             </span>
