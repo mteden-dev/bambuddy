@@ -142,6 +142,7 @@ _EXCLUSION_CODES = (
     ("not idle", "not_idle"),
     ("drying", "drying"),
     ("holding its place", "library_row_in_use"),
+    ("held back by the staggered start", "staggered_start"),  # services/start_stagger
 )
 
 # skip_reasons keys check_queue counts that mean the job will go out soon on

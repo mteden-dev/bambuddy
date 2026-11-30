@@ -88,6 +88,8 @@ const SHAPES: Shape[] = [
   { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: nozzleSides } },
   { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: nozzleSides } },
   { re: /^Waiting on (?<sensor>.+)$/, key: 'sensor' },
+  // Fork: the whole queue's staggered start (services/start_stagger).
+  { re: /^Staggered start: starts in (?<minutes>\d+) min \((?<group>\d+) per (?<interval>\d+) min\)$/, key: 'staggered' },
   { re: /^Its owner no longer has access to this printer — move it to another printer$/, key: 'ownerLostAccess' },
   { re: /^Every file for this job has been deleted — add a file back or remove the item$/, key: 'filesDeleted' },
   // Fork: a job pinned to a printer its file was not sliced for (services/printer_model_guard).

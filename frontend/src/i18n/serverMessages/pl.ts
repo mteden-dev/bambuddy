@@ -145,6 +145,14 @@ export default {
     refusedOther: '{{printer}} nie przyjmuje plików — Bambuddy sam spróbuje ponownie',
     noFilamentNoAms: 'Żaden filament załadowany w tej drukarce nie pasuje do pliku. Potrzebny: {{want}}; drukarka ma {{have}} i nie ma AMS. Załaduj potrzebny filament na szpulę zewnętrzną albo wyślij zadanie na drukarkę, która go ma.',
     unassigned: 'bez przypisania',
+    // Fork: start rozłożony w czasie dla całej kolejki (services/start_stagger).
+    staggered: 'Start rozłożony w czasie: ruszy za {{minutes}} min ({{group}} na {{interval}} min)',
+  },
+
+  // Fork: Ustawienia → Kolejka, scheduler pilnuje rozłożonego startu (services/start_stagger).
+  queueStagger: {
+    toggle: 'Rozkładaj każdy start z kolejki',
+    toggleHelp: 'Scheduler uruchamia najwyżej tyle drukarek w każdym takim odstępie, niezależnie od tego, co je uruchamia: wyczyszczona płyta, planer produktów, zadanie „Dowolna drukarka”. Reszta czeka na swoją kolej i rusza sama. Wyłączone: rozkładana jest tylko partia wysłana z okna druku z zaznaczonym rozłożeniem.',
   },
 
   // Fork: ślad decyzji kolejki w szczegółach zadania („Dlaczego?”, services/decision_trace).
@@ -226,6 +234,7 @@ export default {
       not_idle: 'nie jest wolna',
       drying: 'suszy',
       library_row_in_use: 'jej plik używa inne zadanie',
+      staggered_start: 'czeka na swoją kolej startu (start rozłożony w czasie)',
       busy: 'zajęta',
       excluded: 'niedostępna w tym przebiegu',
       interlock: 'wstrzymana przez czujnik',
@@ -340,6 +349,7 @@ export default {
       soonerBy: 'ta skończy {{min}} min wcześniej',
       preferred: 'preferowana: {{printer}}',
       wanted: 'potrzebny {{wanted}}',
+      recentStarts: 'startów w ostatnich {{min}} min: {{count}}',
     },
   },
 };

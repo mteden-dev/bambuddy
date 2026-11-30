@@ -1647,6 +1647,8 @@ export interface AppSettings {
   // Staggered batch start defaults
   stagger_group_size: number;
   stagger_interval_minutes: number;
+  // Fork: the scheduler keeps to them for every queued start (services/start_stagger)
+  queue_stagger_enabled?: boolean;
   // Finance budget reset window
   billing_enabled: boolean;
   printer_kill_switch_enabled: boolean;

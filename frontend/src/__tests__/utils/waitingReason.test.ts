@@ -25,6 +25,8 @@ describe('isBusyOnlyWaitingReason', () => {
     'Busy: X1C-01 (drying)',
     'Busy: X1C-01, X1C-02',
     'Busy: X1C-01 | Busy: X1C-02',
+    // Fork: held back by the whole queue's staggered start (services/start_stagger).
+    'Staggered start: starts in 4 min (2 per 5 min)',
   ])('reads %s as waiting its turn', reason => {
     expect(isBusyOnlyWaitingReason(reason)).toBe(true);
   });

@@ -40,6 +40,7 @@ from backend.app.services import (
     file_colors,  # fork: every job asks for its file's colours
     kprofile_drift,
     print_dispatch_context,
+    start_stagger,  # fork: the whole queue's staggered start
     stock_forecast,
 )
 from backend.app.services.bambu_ftp import (
@@ -469,7 +470,12 @@ def _asks_nothing_new(waiting_reason: str) -> bool:
     so this one has nothing to add.
     """
     parts = [p.strip() for p in waiting_reason.split(" | ")]
-    return all(p.startswith("Busy:") or p.endswith(_REFUSED_UPLOAD_TAIL) for p in parts)
+    return all(
+        p.startswith("Busy:")
+        or p.endswith(_REFUSED_UPLOAD_TAIL)
+        or start_stagger.is_stagger_reason(p)  # fork: waits its turn to start
+        for p in parts
+    )
 
 
 # How long a printer whose upload was put back stays out of dispatch (#3210).
@@ -2281,6 +2287,8 @@ class PrintScheduler:
             tag_routing = await _load_tag_routing(db, items)
             # Fork: a job reserved on the queue timeline waits for that printer.
             reservations = await _load_reservations(db, items, wakeable_printer_ids)
+            # Fork: at most N starts in M minutes over the whole queue (services/start_stagger).
+            stagger = await start_stagger.load_safe(db, self._inflight.keys())
 
             async def _item_scope(item: PrintQueueItem, narrow: bool = True) -> PrinterScope:
                 scope = (await _creator_scope(item.created_by_id)).intersect(tag_routing.scope(item))
@@ -2565,6 +2573,18 @@ class PrintScheduler:
                         )
                         continue
 
+                    # Fork: past the staggered start's limit the job keeps its
+                    # printer and waits its turn (services/start_stagger).
+                    if stagger is not None and not stagger.has_room(len(dispatch_ids)):
+                        starts_at = stagger.hold(len(dispatch_ids))
+                        start_stagger.trace_hold(
+                            dec, item.printer_id, printer_label(item.printer_id), stagger, starts_at
+                        )
+                        skip_reasons["staggered_start"] = skip_reasons.get("staggered_start", 0) + 1
+                        mark_busy(item.printer_id, start_stagger.BUSY_REASON)
+                        await hold_item(item, stagger.reason(starts_at), notify=False)
+                        continue
+
                     # Print takes priority: stop a cycle Bambuddy armed, now
                     # that this item is definitely going out.
                     #
@@ -2787,6 +2807,14 @@ class PrintScheduler:
                         tag_reason := await self._tag_wait_reason(db, item, candidates, tag_routing)
                     ):
                         per_model_reasons = [(item.target_model, tag_reason)]
+                    # Fork: past the staggered start's limit the job is not
+                    # given the printer this pass (services/start_stagger).
+                    if printer_id and stagger is not None and not stagger.has_room(len(dispatch_ids)):
+                        starts_at = stagger.hold(len(dispatch_ids))
+                        start_stagger.trace_hold(dec, printer_id, None, stagger, starts_at)
+                        skip_reasons["staggered_start"] = skip_reasons.get("staggered_start", 0) + 1
+                        per_model_reasons = [(item.target_model, stagger.reason(starts_at))]
+                        printer_id, chosen = None, None
                     waiting_reason = None if printer_id else _collapse_waiting_reasons(per_model_reasons)
 
                     # Fold the winning variant's file and settings onto the item
@@ -4181,7 +4209,8 @@ class PrintScheduler:
         is required, so we skip the notification.
         """
         parts = [p.strip() for p in waiting_reason.split(" | ")]
-        return all(p.startswith("Busy:") for p in parts)
+        # Fork: a job waiting its turn to start (services/start_stagger) needs nobody either.
+        return all(p.startswith("Busy:") or start_stagger.is_stagger_reason(p) for p in parts)
 
     def _get_missing_force_color_slots(
         self, printer_id: int, force_overrides: list[dict], raw_data: dict | None = None

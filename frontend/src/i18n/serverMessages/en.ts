@@ -149,6 +149,14 @@ export default {
     refusedOther: '{{printer}} is not accepting files — Bambuddy will retry automatically',
     noFilamentNoAms: 'No filament loaded on this printer matches the file. It needs {{want}}; the printer has {{have}} and no AMS. Load the required filament on the external spool holder, or send this job to a printer that has it.',
     unassigned: 'unassigned',
+    // Fork: the whole queue's staggered start (services/start_stagger).
+    staggered: 'Staggered start: starts in {{minutes}} min ({{group}} per {{interval}} min)',
+  },
+
+  // Fork: Settings → Queue, the scheduler keeps to the staggered start (services/start_stagger).
+  queueStagger: {
+    toggle: 'Stagger every queued start',
+    toggleHelp: 'The scheduler starts at most this many printers in any such interval, whatever started them: a cleared plate, the product planner, an "Any printer" job. The rest wait their turn and start on their own. Off: only a batch sent from the print dialog with stagger ticked is spaced out.',
   },
 
   // Fork: the queue's decision trace in the job details ("Why?", services/decision_trace).
@@ -230,6 +238,7 @@ export default {
       not_idle: 'not idle',
       drying: 'drying',
       library_row_in_use: 'its file is in use by another job',
+      staggered_start: 'waits its turn to start (staggered start)',
       busy: 'busy',
       excluded: 'not available this pass',
       interlock: 'held by a sensor',
@@ -344,6 +353,7 @@ export default {
       soonerBy: 'this one done {{min}} min sooner',
       preferred: 'preferred: {{printer}}',
       wanted: 'wants {{wanted}}',
+      recentStarts: 'starts in the last {{min}} min: {{count}}',
     },
   },
 };
