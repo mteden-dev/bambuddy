@@ -39,14 +39,19 @@ export function queueHold(
 /**
  * Fork: the filament a job that will start by itself still needs loaded, in
  * the user's language, or null. The scheduler adds it to the reason of the job
- * next in line on a printer that is printing or waiting for its plate
- * ("Busy: 003 | Needs PETG #408002"), so the spool goes in before its turn.
+ * next in line on a printer that is printing or waiting for its plate: a spool
+ * not loaded ("Busy: 003 | Needs PETG #408002") or one too light for the plate
+ * ("… | Short of filament: PETG #408002 (112 g needed, 83 g left)"), so the
+ * spool goes in before its turn.
  */
 export function filamentToLoad(
   item: Pick<PrintQueueItem, 'status' | 'manual_start' | 'waiting_reason'>,
   t: T,
 ): string | null {
   if (item.status !== 'pending' || item.manual_start || !item.waiting_reason) return null;
-  const clause = item.waiting_reason.split(' | ').find((part) => part.trim().startsWith('Needs '));
-  return clause ? translateWaitingReason(clause.trim(), t) : null;
+  const clause = item.waiting_reason
+    .split(' | ')
+    .map((part) => part.trim())
+    .find((part) => part.startsWith('Needs ') || part.startsWith('Short of filament: '));
+  return clause ? translateWaitingReason(clause, t) : null;
 }
