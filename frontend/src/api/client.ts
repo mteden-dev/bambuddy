@@ -3140,6 +3140,36 @@ export interface PrintBatchDispatchRequest {
   limit?: number;
 }
 
+/** One printer, tray or slot a decision weighed (fork; GET /decisions). */
+export interface DecisionCandidate {
+  /** A printer id; null for a filament slot. */
+  id: number | null;
+  name: string;
+  verdict: string;
+  code: string;
+  model?: string;
+  detail?: Record<string, unknown>;
+}
+
+/** One decision of the queue, its checks or the product planner (fork; services/decision_trace). */
+export interface QueueDecision {
+  id: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  repeat_count: number;
+  pass_id: string | null;
+  source: string;
+  kind: string;
+  queue_item_id: number | null;
+  printer_id: number | null;
+  outcome: string;
+  code: string | null;
+  summary: string | null;
+  candidates: DecisionCandidate[];
+  facts: Record<string, unknown>;
+  code_version: string | null;
+}
+
 /** GET /queue/forecast (fork): the scheduler's expected choices, replayed ahead
  *  of time. "Any <model>" jobs get the printer they are expected to run on. */
 /** The printer alternative (#671) a placed job prints on its printer. */
@@ -7710,6 +7740,11 @@ export const api = {
   getPrinterQueue: (printerId: number, status: string) => printerQueueBatch(status)(printerId),
   // Where and when each pending job is expected to run, for the timeline (fork).
   getQueueForecast: () => request<QueueForecast>('/queue/forecast'),
+  // Why the queue did what it did with one job, newest last (fork; services/decision_trace).
+  getQueueDecisions: (itemId: number, limit = 60) =>
+    request<{ code_version: string; decisions: QueueDecision[] }>(
+      `/decisions?queue_item_id=${itemId}&limit=${limit}`,
+    ),
   applyQueuePlan: (plan: QueuePlan) =>
     request<QueuePlanResult>('/queue/plan', { method: 'POST', body: JSON.stringify(plan) }),
   releaseQueueReservation: (id: number) =>
