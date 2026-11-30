@@ -3282,6 +3282,7 @@ class PrintScheduler:
                                         logger.warning("Failed to power on extra plug '%s': %s", extra_plug.name, e)
                                 printer_connected = True
                                 printer_idle = self._is_printer_idle(item.printer_id, require_plate_clear)
+                                dec.note(powered_on=item.printer_id)  # fork: decision trace
                             else:
                                 logger.warning("Could not power on printer %s via smart plug", item.printer_id)
                                 if self._pass_power_failed is not None:
@@ -4890,7 +4891,13 @@ class PrintScheduler:
         At most one printer per pass. Each wake blocks the queue loop for the
         boot wait, and a queue of ten class-targeted jobs must not switch on
         ten printers inside one check.
+
+        Fork: each offline printer it weighed goes into the decision trace with
+        why it was or was not switched on; a wake with no offline printer to
+        weigh writes nothing.
         """
+        wake = decision_trace.decide_for_current(decision_trace.KIND_POWER_WAKE)
+        offline_seen = False
         for candidate in candidates:
             if not candidate.target_model:
                 continue
@@ -4898,9 +4905,11 @@ class PrintScheduler:
             printers = await self._printers_for_model(db, candidate.target_model, target_location, printer_scope)
             # Fewest print hours first, as the matcher picks (#3480).
             for printer in printers:
-                if printer.id in exclude_ids or printer.id not in wakeable_ids:
+                if printer.id in exclude_ids or printer_manager.is_connected(printer.id):
                     continue
-                if printer_manager.is_connected(printer.id):
+                offline_seen = True
+                if printer.id not in wakeable_ids:
+                    wake.reject(printer.id, getattr(printer, "name", None), "offline_no_plug")
                     continue
                 if printer.id in self._plate_changer_empty:
                     # Waking it buys nothing: its plate changer has no plate left (#3575).
@@ -4911,6 +4920,7 @@ class PrintScheduler:
                     )
                     continue
                 if self._wake_recently_failed(printer.id):
+                    wake.reject(printer.id, getattr(printer, "name", None), "wake_failed_recently")
                     # Its plug did not bring it back a moment ago. Move on to a
                     # sibling instead of spending this pass — and every pass —
                     # on the same printer.
@@ -4926,6 +4936,7 @@ class PrintScheduler:
                         printer.id,
                         candidate.target_model,
                     )
+                    wake.reject(printer.id, getattr(printer, "name", None), "plate_not_cleared")
                     continue
 
                 # #3536: the matcher rejects a printer whose nozzle cannot print
@@ -4946,6 +4957,7 @@ class PrintScheduler:
                         candidate.target_model,
                         label,
                     )
+                    wake.reject(printer.id, getattr(printer, "name", None), "wrong_nozzle", why=label)
                     continue
 
                 shortfall = self._cached_filament_shortfall(printer.id, required_types, filament_overrides)
@@ -4956,6 +4968,9 @@ class PrintScheduler:
                         candidate.target_model,
                         ", ".join(shortfall),
                     )
+                    wake.reject(
+                        printer.id, getattr(printer, "name", None), "offline_missing_filament", missing=shortfall
+                    )
                     continue
 
                 plugs = await self._get_smart_plugs(db, printer.id)
@@ -4963,6 +4978,7 @@ class PrintScheduler:
                 if not auto_on_plugs:
                     # wakeable_ids said otherwise — the plug changed under us
                     # mid-pass. Nothing to do but move on.
+                    wake.reject(printer.id, getattr(printer, "name", None), "offline_no_plug")
                     continue
 
                 logger.info(
@@ -4978,6 +4994,8 @@ class PrintScheduler:
                         self._wake_failure_cooloff,
                     )
                     self._wake_failures[printer.id] = time.monotonic() + self._wake_failure_cooloff
+                    wake.reject(printer.id, getattr(printer, "name", None), "power_on_failed")
+                    wake.finish("failed", "power_on_failed", printer_id=printer.id)
                     return None, printer.id
 
                 for extra_plug in [p for p in auto_on_plugs if p.id != primary_plug.id]:
@@ -4994,7 +5012,13 @@ class PrintScheduler:
                         logger.info("Also powered on plug '%s' for printer %s", extra_plug.name, printer.id)
                     except Exception as e:
                         logger.warning("Failed to power on extra plug '%s': %s", extra_plug.name, e)
+                wake.choose(
+                    printer.id, getattr(printer, "name", None), "switched_on", plug=getattr(primary_plug, "name", None)
+                )
+                wake.finish("woke", "no_printer_free", printer_id=printer.id)
                 return printer.id, printer.id
+        if offline_seen:
+            wake.finish("nothing", "no_printer_to_wake")
         return None, None
 
     async def _trace_unconsidered(
@@ -8936,6 +8960,8 @@ class PrintScheduler:
                 continue
             model = printer_manager.get_model(pid)
             firmware = state.firmware_version
+            # Fork: why this printer's AMS dryers did or did not start (services/decision_trace).
+            dry_skip = decision_trace.drying_skip(pid, state)
 
             # "Mid-print" has to mean the printer is actually printing (#2801).
             # It used to be inferred from the dispatch set, which also holds
@@ -8951,6 +8977,7 @@ class PrintScheduler:
             # narrow set: running, held post-dispatch, or mid-upload.
             if (is_printing or pid in dispatching_printers) and not mid_print:
                 logger.debug("Auto-drying: printer %d skipped — printing or about to", pid)
+                dry_skip("printing")
                 continue
 
             if not mid_print:
@@ -8960,6 +8987,7 @@ class PrintScheduler:
                         logger.info("Auto-drying: printer %d — stopping, no scheduled prints for this printer", pid)
                         await self._stop_drying(pid)
                     logger.debug("Auto-drying: printer %d skipped — no scheduled prints", pid)
+                    dry_skip("no_queued_job")
                     continue
                 # When block mode is on, don't START new drying on printers with
                 # a job that could start now: the cycle would hold it. One
@@ -8968,9 +8996,11 @@ class PrintScheduler:
                 # through so humidity auto-stop logic still runs.
                 if block_for_drying and pid in printers_with_ready_items and not self._drying_in_progress.get(pid):
                     logger.debug("Auto-drying: printer %d skipped — has a job ready to start (block mode)", pid)
+                    dry_skip("job_ready_block_mode")
                     continue
             if not printer_manager.is_connected(pid):
                 logger.debug("Auto-drying: printer %d skipped — not connected", pid)
+                dry_skip("offline")
                 continue
             # Plate-clear is deliberately ignored here (#2801). It answers
             # "is the bed ready for the next job", which says nothing about
@@ -8981,12 +9011,14 @@ class PrintScheduler:
             # hand, and that hold should not cost them their drying.
             if not mid_print and not self._is_printer_idle(pid, ignore_plate_clear=True):
                 logger.debug("Auto-drying: printer %d skipped — not idle", pid)
+                dry_skip("not_idle")
                 continue
 
             # Check drying capability. For mid-print path, supports_drying_while_printing
             # was already verified when computing mid_print above.
             if not mid_print and not supports_drying(model, firmware):
                 logger.debug("Auto-drying: printer %d skipped — model %s does not support drying", pid, model)
+                dry_skip("model_cannot_dry")
                 continue
 
             # Check each AMS unit from raw_data
@@ -9035,6 +9067,7 @@ class PrintScheduler:
                 humidity = int(round(humidity_pct)) if humidity_pct is not None else None
                 unit_key = (pid, ams_id)
                 unit_state = self._auto_dry_units.get(unit_key)
+                dry = decision_trace.drying_unit(pid, ams_id, humidity, humidity_threshold, mid_print)  # fork
 
                 # Already drying — let it run to its configured duration (#1892).
                 #
@@ -9069,6 +9102,8 @@ class PrintScheduler:
                         dry_time,
                         humidity,
                     )
+                    dry.note(minutes_left=dry_time)
+                    dry.finish("running", "already_drying")
                     continue
 
                 # Nothing is drying. Close out a cycle we armed ourselves and
@@ -9186,6 +9221,7 @@ class PrintScheduler:
                         humidity,
                         humidity_threshold,
                     )
+                    dry.finish("skipped", "humidity_ok" if humidity is not None else "no_humidity_reading")
                     continue
 
                 # Sustained-humidity streak (#2518): updated on every pass that
@@ -9233,6 +9269,7 @@ class PrintScheduler:
                             ams_id,
                             humidity_threshold,
                         )
+                        dry.finish("skipped", "suspended")
                         continue
 
                     never_heated = _never_heated(unit_state)
@@ -9252,6 +9289,7 @@ class PrintScheduler:
                         await self._notify_auto_drying_suspended(
                             db, printer, ams_id, humidity, humidity_threshold, never_heated, never_heated=True
                         )
+                        dry.finish("stopped", "never_heated", f"{never_heated} cycles in a row did not heat")
                         continue
 
                     if int(unit_state.get("unproductive", 0)) >= AUTO_DRY_MAX_UNPRODUCTIVE_CYCLES:
@@ -9270,6 +9308,7 @@ class PrintScheduler:
                         await self._notify_auto_drying_suspended(
                             db, printer, ams_id, humidity, humidity_threshold, int(unit_state.get("unproductive", 0))
                         )
+                        dry.finish("stopped", "unproductive", f"{unit_state.get('unproductive')} cycles in a row")
                         continue
 
                     ended_at = unit_state.get("ended_at")
@@ -9281,6 +9320,7 @@ class PrintScheduler:
                             ams_id,
                             AUTO_DRY_REARM_COOLDOWN_SECONDS,
                         )
+                        dry.finish("skipped", "cooldown")
                         continue
 
                 # Check cannot-dry reasons (power constraints etc.). Sits
@@ -9294,6 +9334,8 @@ class PrintScheduler:
                         ams_id,
                         sf_reasons,
                     )
+                    dry.note(firmware_reasons=sf_reasons)
+                    dry.finish("skipped", "cannot_dry")
                     continue
 
                 # Sustained-humidity wait (#2518): ambient-triggered starts
@@ -9320,6 +9362,8 @@ class PrintScheduler:
                             _waited,
                             sustained_minutes,
                         )
+                        dry.note(waited_min=round(_waited / 60), required_min=sustained_minutes)
+                        dry.finish("skipped", "sustained_wait")
                         continue
 
                 # The shared drying plan (#3892), the same the drying popover
@@ -9333,6 +9377,7 @@ class PrintScheduler:
                     logger.debug(
                         "Auto-drying: printer %d AMS %d skipped — no drying-eligible filaments in trays", pid, ams_id
                     )
+                    dry.finish("skipped", "no_eligible_filament")
                     continue
 
                 # The inlet-safe temperature, not Studio's recommendation: above
@@ -9359,6 +9404,11 @@ class PrintScheduler:
                 )
                 success = printer_manager.send_drying_command(
                     pid, ams_id, temp, duration_hours, mode=1, filament=filament_type
+                )
+                dry.note(temp=temp, hours=duration_hours, filament=filament_type)
+                dry.finish(
+                    "started" if success else "failed",
+                    "humidity_above_threshold" if success else "drying_command_failed",
                 )
                 if success:
                     self._drying_in_progress[pid] = time.monotonic()
@@ -10120,6 +10170,9 @@ class PrintScheduler:
             # printer. Skip until the release sweep drops the entry (i.e.
             # until the printer leaves the candidate set).
             if entry is not None and entry.expired:
+                decision_trace.decide(decision_trace.KIND_KEEP_WARM, printer_id=pid).finish(  # fork
+                    "stopped", "max_time_reached"
+                )
                 continue
             # These two guards sit ahead of the max-duration check below, so an
             # engaged hold only ages out while its printer is still reachable
@@ -10140,6 +10193,9 @@ class PrintScheduler:
             next_item = next((it for it in items if it.printer_id == pid), None)
             if next_item is None:
                 continue
+            # Fork: whether the bed is held warm for the next job, and why not (services/decision_trace).
+            warm = decision_trace.decide(decision_trace.KIND_KEEP_WARM, item=next_item, printer_id=pid)
+            warm.note(hold_temp=hold_temp, max_minutes=max_hold_seconds // 60)
             # Hold temperature: the configured keep-warm temp, raised to the
             # item's own bed temp when the metadata reports a higher one. A
             # missing bed_temperature (Orca gcode.3mf exports parse without
@@ -10148,6 +10204,7 @@ class PrintScheduler:
             item_bed = await _queued_plate_bed_temperature(next_item, archive)
             bed_target = max(item_bed, hold_temp)
             if bed_target <= 0:
+                warm.finish("skipped", "no_bed_target")
                 continue
             explicit = getattr(next_item, "preheat_chamber_target_override", None)
             if explicit is not None:
@@ -10161,6 +10218,7 @@ class PrintScheduler:
                     and self._derive_chamber_target(printer_obj, filament_targets, next_item) > 0
                 )
             if not chamber_needed:
+                warm.finish("skipped", "no_chamber_need", None if explicit is None else "chamber override 0")
                 continue
 
             # Seed the timer on first engagement; keep it on subsequent ticks
@@ -10197,8 +10255,11 @@ class PrintScheduler:
                         entry.held_target,
                     )
                 entry.expired = True
+                warm.finish("stopped", "max_time_reached")
                 continue
 
+            warm.note(bed_target=bed_target, held_s=round(elapsed))
+            warm.finish("held", "next_job_needs_chamber_heat")
             # Idempotence: skip publish when firmware already has our target.
             cur_bed_target = float((state.temperatures or {}).get("bed_target", 0) or 0)
             if int(cur_bed_target) == bed_target:
@@ -10478,11 +10539,16 @@ class PrintScheduler:
         normal upload + start path runs immediately after this method returns.
         """
         override = (getattr(item, "preheat_override", None) or "inherit").lower()
+        # Fork: whether and how this print was preheated (services/decision_trace).
+        heat = decision_trace.decide(decision_trace.KIND_PREHEAT, item=item, printer_id=printer.id)
+        heat.note(override=override)
         if override == "off":
+            heat.finish("skipped", "override_off")
             return True
         if override == "inherit":
             enabled = await self._get_bool_setting(db, "preheat_enabled", default=False)
             if not enabled:
+                heat.finish("skipped", "preheat_disabled")
                 return True
         # override == "on" forces the stage on regardless of the global setting.
 
@@ -10522,7 +10588,11 @@ class PrintScheduler:
         # both mean "preheat the bed for this print" -- the second is
         # documented as doing precisely that. Only the automatic path, the
         # global toggle plus the filament map, short-circuits here.
+        heat.note(
+            chamber_target=chamber_target, chamber_source=chamber_source, soak_s=soak_seconds, max_wait_s=max_wait
+        )
         if chamber_target <= 0 and chamber_source == "filament-map" and override != "on":
+            heat.finish("skipped", "no_chamber_need")
             logger.info(
                 "Queue item %s: preheat skipped -- the loaded filaments derive no chamber "
                 "target, so there is nothing to soak for (override=%s model=%s)",
@@ -10547,8 +10617,10 @@ class PrintScheduler:
                     "Queue item %s: preheat skipped — archive has no bed_temperature metadata and no chamber target",
                     item.id,
                 )
+                heat.finish("skipped", "no_bed_temperature")
                 return True
             bed_target = await self._get_int_setting(db, "queue_keep_warm_bed_temp", default=90)
+            heat.note(bed_from_keep_warm_setting=True)
             logger.info(
                 "Queue item %s: archive has no bed_temperature metadata — heating the bed to "
                 "%d°C to drive the chamber to %d°C",
@@ -10560,12 +10632,16 @@ class PrintScheduler:
         client = printer_manager.get_client(printer.id)
         if client is None:
             logger.warning("Queue item %s: preheat skipped — printer client unavailable", item.id)
+            heat.finish("skipped", "no_client")
             return True
 
         model = printer.model or ""
         has_heater = supports_chamber_heater(model)
         has_sensor = supports_chamber_temp(model)
         do_chamber = chamber_target > 0 and (has_heater or has_sensor)
+        heat.note(
+            bed_target=bed_target, chamber_heater=has_heater, chamber_sensor=has_sensor, waits_for_chamber=do_chamber
+        )
 
         # Fast path: if the chamber has been continuously above target for at
         # least soak_seconds and the bed is already at temperature, skip the
@@ -10617,6 +10693,7 @@ class PrintScheduler:
                                 pin.add("chamber")
                             except Exception as exc:
                                 logger.warning("Queue item %s: fast-path chamber M141 failed: %s", item.id, exc)
+                        heat.finish("skipped", "already_warm")
                         return True
 
         # What the card, the queue row and the Cam Wall show (#3839).
@@ -10672,6 +10749,7 @@ class PrintScheduler:
                 self._preheat_pin_bed[printer.id] = bed_target
             except Exception as exc:
                 logger.warning("Queue item %s: preheat bed M140 failed: %s", item.id, exc)
+                heat.finish("failed", "bed_command_failed", str(exc))
                 return True
 
             # Airduct mode (#1468 follow-up). Models with the cooling/heating flap
@@ -10759,6 +10837,7 @@ class PrintScheduler:
                         bed_now,
                         chamber_now,
                     )
+                    heat.note(reached="target", bed_reached=bed_now, chamber_reached=chamber_now)
                     break
 
                 if asyncio.get_event_loop().time() >= deadline:
@@ -10789,6 +10868,7 @@ class PrintScheduler:
                             "chamber_target": stage_info["chamber_target"],
                         }
                     )
+                    heat.note(reached="max_wait", bed_reached=bed_now, chamber_reached=chamber_now)
                     break
 
                 if not await self._preheat_sleep(item.id, POLL_INTERVAL):
@@ -10796,6 +10876,7 @@ class PrintScheduler:
                         "Queue item %s: preheat aborted — item cancelled or deleted while waiting for temperature",
                         item.id,
                     )
+                    heat.finish("stopped", "cancelled")
                     return False
                 if item.id in self._skip_preheat:
                     logger.info("Queue item %s: preheat ended by Start now (bed=%.1f)", item.id, bed_now)
@@ -10820,11 +10901,13 @@ class PrintScheduler:
                         soak_seconds,
                         soak_seconds - remaining,
                     )
+                    heat.note(soaked_s=remaining)
                     if not await self._preheat_sleep(item.id, remaining):
                         logger.info(
                             "Queue item %s: preheat aborted — item cancelled or deleted during soak",
                             item.id,
                         )
+                        heat.finish("stopped", "cancelled")
                         return False
                 else:
                     logger.info(
@@ -10835,6 +10918,7 @@ class PrintScheduler:
                     )
 
             logger.info("Queue item %s: preheat complete — proceeding to upload", item.id)
+            heat.finish("done", "max_wait" if heat.facts.get("reached") == "max_wait" else "target_reached")
             return True
         finally:
             self._preheating.discard(item.id)
@@ -11199,10 +11283,14 @@ class PrintScheduler:
         """
         if not item.auto_off_after:
             return
+        # Fork: the job asked for its printer to be switched off (services/decision_trace).
+        off = decision_trace.decide(decision_trace.KIND_POWER_OFF, item=item)
         try:
             await smart_plug_manager.schedule_off_after_queue_job(item.printer_id, db)
+            off.finish("scheduled", "auto_off_after_job")
         except Exception as e:
             logger.warning("Auto-off: Failed to schedule power-off for printer %s: %s", item.printer_id, e)
+            off.finish("failed", "schedule_failed", str(e))
 
     async def _get_job_name(self, db: AsyncSession, item: PrintQueueItem) -> str:
         """Get a human-readable name for a queue item."""

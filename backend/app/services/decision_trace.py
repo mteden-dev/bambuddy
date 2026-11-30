@@ -69,7 +69,25 @@ KIND_GUARD = "guard.model"
 KIND_DISPATCH = "dispatch.result"
 KIND_PLANNER = "planner.plan"
 KIND_PLANNER_JOB = "planner.job"
-KINDS = (KIND_QUEUE, KIND_AMS, KIND_DEFICIT, KIND_GUARD, KIND_DISPATCH, KIND_PLANNER, KIND_PLANNER_JOB)
+KIND_PREHEAT = "heat.preheat"
+KIND_KEEP_WARM = "heat.keep_warm"
+KIND_DRYING = "drying.auto"
+KIND_POWER_WAKE = "power.wake"
+KIND_POWER_OFF = "power.off"
+KINDS = (
+    KIND_QUEUE,
+    KIND_AMS,
+    KIND_DEFICIT,
+    KIND_GUARD,
+    KIND_DISPATCH,
+    KIND_PLANNER,
+    KIND_PLANNER_JOB,
+    KIND_PREHEAT,
+    KIND_KEEP_WARM,
+    KIND_DRYING,
+    KIND_POWER_WAKE,
+    KIND_POWER_OFF,
+)
 
 SOURCE_QUEUE = "queue"
 SOURCE_DISPATCH = "dispatch"
@@ -665,6 +683,42 @@ def decide(kind: str, *, item: Any = None, printer_id: int | None = None, **subj
         return NO_DECISION
 
 
+def decide_for_current(kind: str, **subject: Any) -> Decision:
+    """A decision about the job the open queue pass is looking at now (a wake for it, say)."""
+    decision_pass = _current_pass.get()
+    if decision_pass is not None and decision_pass._current is not None:
+        subject.setdefault("queue_item_id", decision_pass._current.queue_item_id)
+        subject.setdefault("item_created_at", decision_pass._current.item_created_at)
+    return decide(kind, **subject)
+
+
+def _drying_capable(state: Any) -> bool:
+    """Whether a printer has an AMS that dries (AMS 2 Pro, AMS HT), from its last status."""
+    try:
+        units = (getattr(state, "raw_data", None) or {}).get("ams", []) or []
+        return any(str(u.get("module_type") or "") in ("n3f", "n3s") for u in units if isinstance(u, dict))
+    except Exception:
+        return False
+
+
+def drying_skip(printer_id: int, state: Any) -> Callable[[str], None]:
+    """Auto-drying passing a whole printer over: recorded only for a printer that has a dryer."""
+    capable = _drying_capable(state)
+
+    def skip(code: str) -> None:
+        if capable:
+            decide(KIND_DRYING, printer_id=printer_id, dedup_key="printer").finish("skipped", code)
+
+    return skip
+
+
+def drying_unit(printer_id: int, ams_id: int, humidity: int | None, threshold: int, mid_print: bool) -> Decision:
+    """Auto-drying weighing one AMS unit: its humidity against the threshold."""
+    decision = decide(KIND_DRYING, printer_id=printer_id, dedup_key=f"ams:{ams_id}")
+    decision.note(ams=ams_id, humidity=humidity, threshold=threshold, mid_print=mid_print or None)
+    return decision
+
+
 def scope_refusal(
     printer_id: int,
     *,
@@ -862,6 +916,22 @@ def _plate_detail(plate: Any) -> dict[str, Any]:
     return detail
 
 
+def _staffed_facts(inputs: Any) -> dict[str, Any]:
+    """What the plan assumed about people (staffed hours): when someone is next there to
+    load a spool, and when a print ending now would be taken off its plate."""
+    facts: dict[str, Any] = {}
+    try:
+        staffed_at = getattr(inputs, "staffed_at", None)
+        if callable(staffed_at):
+            facts["next_staffed"] = _when(staffed_at(inputs.now))
+        ready_after = getattr(inputs, "ready_after", None)
+        if callable(ready_after):
+            facts["cleared_if_done_now"] = _when(ready_after(inputs.now))
+    except Exception as e:
+        logger.debug("decision trace: staffed facts failed: %s", e)
+    return facts
+
+
 def planner_plan(
     family: Iterable[int],
     result: Any,
@@ -917,6 +987,7 @@ def planner_plan(
             ],
             plate_cost_min=round(inputs.plate_cost_s / 60),
             prefer=f"max({round(inputs.prefer_min_s / 60)} min, {inputs.prefer_pct:g}%)",
+            **_staffed_facts(inputs),
         )
         plates = len(decision.candidates)
         decision.finish(
