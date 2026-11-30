@@ -131,6 +131,10 @@ class ForecastJob:
     # own is further off than ``yield_margin_s``.
     reservation_soft: bool = False
     yield_margin_s: float = 0.0
+    # The printer standing with a finished plate that takes this "Any" job once
+    # the waiting plates are cleared (``assign_on_clear``): the printer card shows
+    # it as that printer's next job, so the forecast keeps it on that lane.
+    on_clear_printer_id: int | None = None
 
 
 @dataclass
@@ -248,7 +252,9 @@ def place_jobs(
     timeline's plan reserved only its printer. One the product planner
     reserved (``reservation_soft``) may also go on any printer it fits, but
     only while its own is free more than ``yield_margin_s`` later than that
-    one. ``ready_after`` says when a
+    one. An "Any" job a printer standing with a finished plate takes once
+    cleared (``on_clear_printer_id``) waits for that printer, as the printer
+    card shows it. ``ready_after`` says when a
     printer whose print ends at a given time can start the next one (someone
     has to clear the plate: services/staffed_hours.py); without it, at once.
 
@@ -267,6 +273,8 @@ def place_jobs(
         reserved = job.reserved_printer_id if job.reserved_printer_id in rank else None
         if job.printer_id is not None:
             ids = {job.printer_id} if job.printer_id in rank else set()
+        elif job.on_clear_printer_id in rank:
+            ids = {job.on_clear_printer_id}
         elif reserved is not None and not job.reservation_soft:
             ids = {reserved}
         else:
@@ -333,12 +341,75 @@ def place_jobs(
 
 @dataclass(frozen=True)
 class OnClear:
-    """The job a printer standing with a finished plate starts once the plate is cleared now."""
+    """The job a printer standing with a finished plate starts once the plate is cleared now.
+
+    ``item_id`` is what it starts when the waiting plates are cleared together
+    (``assign_on_clear``): the printer card's next job, first on its lane.
+    ``first_item_id`` is what it starts instead when its plate is cleared
+    before the others (``take_on_clear``), where that differs: a job the lanes
+    have on another printer standing with a plate.
+    """
 
     printer_id: int
-    item_id: int
+    item_id: int | None
     # For a job with alternatives: the one this printer's model takes.
     variant: ForecastVariant | None = None
+    first_item_id: int | None = None
+    first_variant: ForecastVariant | None = None
+
+
+def assign_on_clear(
+    jobs: list[ForecastJob],
+    printers: list[ForecastPrinter],
+    waiting: set[int],
+    now: datetime,
+) -> dict[int, OnClear]:
+    """What each printer in ``waiting`` (standing with a finished plate) starts once
+    the waiting plates are cleared now, all together.
+
+    One scheduler pass with those printers free at once, and the printers free
+    already: ``check_queue`` walks the jobs in dispatch order and gives each the
+    first free printer it may run on, trying a job's alternatives in their order
+    (a P1S file before an H2S one) and a model's printers in the pick order. A
+    pinned job takes only its printer; a firm hold only the printer it is held
+    for, a soft one that printer first. A job waiting for Start or for its
+    scheduled time is passed over. Returns printer id -> its job, for the
+    printers in ``waiting`` that get one.
+    """
+    free = [
+        p for p in printers if p.is_active and p.available and (p.id in waiting or (_aware(p.free_at) or now) <= now)
+    ]
+    free_ids = {p.id for p in free}
+    taken: dict[int, OnClear] = {}
+    for job in jobs:
+        if not free_ids:
+            break
+        start = earliest_start(job)
+        if job.manual_start_from is not None or (start is not None and start > now):
+            continue
+        if job.printer_id is not None:
+            if job.printer_id in free_ids:
+                free_ids.discard(job.printer_id)
+                if job.printer_id in waiting:
+                    taken[job.printer_id] = OnClear(job.printer_id, job.id)
+            continue
+        candidates: list[ForecastPrinter] = []
+        if job.reserved_printer_id is not None:
+            candidates += [p for p in free if p.id == job.reserved_printer_id]
+        if job.reserved_printer_id is None or job.reservation_soft:
+            models = [v.model for v in job.variants] or list(job.variant_models) or [job.target_model]
+            for model in models:
+                candidates += [p for p in free if _model_key(p.model) == _model_key(model)]
+        printer = next(
+            (p for p in candidates if p.id in free_ids and placement_refusal(job, p, exact_model=True) is None),
+            None,
+        )
+        if printer is None:
+            continue
+        free_ids.discard(printer.id)
+        if printer.id in waiting:
+            taken[printer.id] = OnClear(printer.id, job.id, variant_for(job, printer.model))
+    return taken
 
 
 def take_on_clear(
@@ -348,13 +419,12 @@ def take_on_clear(
     now: datetime,
     ready_after: Callable[[datetime], datetime] | None = None,
 ) -> OnClear | None:
-    """What ``printer_id`` starts if its plate is cleared now, or None when nothing would.
+    """What ``printer_id`` starts if its plate alone is cleared now, or None when nothing would.
 
-    The forecast guesses when each plate gets cleared and lays the lanes out by
-    that guess, so an "Any" job can sit on another printer's lane while this
-    printer, its plate cleared first, would take it: the scheduler gives a freed
-    printer the first job in dispatch order that may run on it. Replaying the
-    forecast with this printer free at once answers what it takes then, with
+    The scheduler gives a freed printer the first job in dispatch order that
+    may run on it, so a printer whose plate is cleared before the others
+    standing with one may take a job the lanes have on one of those. Replaying
+    the forecast with this printer free at once answers what it takes then, with
     the same rules (holds, printer order, scheduled times). A job waiting for
     Start never starts by itself, so it is left out, as the scheduler skips it.
     """
@@ -451,6 +521,9 @@ class ForecastInputs:
     # Jobs in ``off_timeline`` as "waiting" for filament someone has to load or
     # change (is_filament_hold_reason), in dispatch order.
     held: list[ForecastJob] = field(default_factory=list)
+    # Per printer standing with a finished plate: what it starts once cleared
+    # (``commit_on_clear``); the jobs it starts together are kept on its lane.
+    on_clear: list[OnClear] = field(default_factory=list)
 
     @property
     def ready_after(self) -> Callable[[datetime], datetime] | None:
@@ -729,6 +802,14 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
         else:
             schedulable.append(job)
 
+    on_clear = commit_on_clear(
+        schedulable,
+        forecast_printers,
+        {state.printer_id for state in printer_states if state.awaiting_plate_clear},
+        now,
+        turnaround.as_function(),
+    )
+
     return ForecastInputs(
         now=now,
         sjf_enabled=sjf_enabled,
@@ -742,7 +823,61 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
         turnaround=turnaround,
         plate_waits=plate_waits,
         held=held,
+        on_clear=on_clear,
     )
+
+
+def commit_on_clear(
+    jobs: list[ForecastJob],
+    printers: list[ForecastPrinter],
+    waiting: set[int],
+    now: datetime,
+    ready_after: Callable[[datetime], datetime] | None = None,
+) -> list[OnClear]:
+    """What each printer standing with a finished plate starts once cleared, and
+    keep the "Any" job it starts with the others on its lane.
+
+    The lanes go by when each plate is expected to be cleared, which put an
+    "Any" job on another printer's lane than the one whose card showed it next.
+    Here the job a waiting printer starts once the waiting plates are cleared
+    together (``assign_on_clear``) waits for that printer in the forecast
+    (``ForecastJob.on_clear_printer_id``), so its card, its lane and the product
+    planner agree, and moving that job on the timeline moves what the printer
+    takes. What a printer starts when its plate alone is cleared first
+    (``take_on_clear``) is kept where it differs: that printer's card says so.
+    The forecast's own jobs are changed; nothing is stored.
+    """
+    usable = {p.id for p in printers if p.is_active and p.available}
+    waiting = waiting & usable
+    if not waiting:
+        return []
+    together = assign_on_clear(jobs, printers, waiting, now)
+    alone = {pid: take_on_clear(jobs, printers, pid, now, ready_after) for pid in waiting}
+    by_id = {job.id: job for job in jobs}
+    result = []
+    for printer in printers:
+        if printer.id not in waiting:
+            continue
+        both = together.get(printer.id)
+        first = alone.get(printer.id)
+        if first is not None and both is not None and first.item_id == both.item_id:
+            first = None
+        if both is None and first is None:
+            continue
+        result.append(
+            OnClear(
+                printer.id,
+                both.item_id if both is not None else None,
+                both.variant if both is not None else None,
+                first_item_id=first.item_id if first is not None else None,
+                first_variant=first.variant if first is not None else None,
+            )
+        )
+    for entry in result:
+        job = by_id.get(entry.item_id) if entry.item_id is not None else None
+        if job is not None and job.printer_id is None:
+            job.on_clear_printer_id = entry.printer_id
+    return result
 
 
 async def build_queue_forecast(db: AsyncSession, now: datetime | None = None) -> QueueForecast:
@@ -781,15 +916,6 @@ async def build_queue_forecast(db: AsyncSession, now: datetime | None = None) ->
     reservations = {
         item_id: replace(r, placed=(item_id, r.printer_id) in on_printer) for item_id, r in inputs.reservations.items()
     }
-    available = {p.id for p in inputs.printers if p.available and p.is_active}
-    on_clear = [
-        taken
-        for state in inputs.printer_states
-        if state.awaiting_plate_clear
-        and state.printer_id in available
-        and (taken := take_on_clear(inputs.schedulable, inputs.printers, state.printer_id, inputs.now, ready_after))
-        is not None
-    ]
     return QueueForecast(
         generated_at=inputs.now,
         placements=placements,
@@ -801,7 +927,7 @@ async def build_queue_forecast(db: AsyncSession, now: datetime | None = None) ->
         reserve_refusals=reserve_refusals,
         variants={item_id: job.variants for item_id, job in inputs.jobs.items() if job.variants},
         plate_waits=plate_waits,
-        on_clear=on_clear,
+        on_clear=inputs.on_clear,
         turnaround=inputs.turnaround,
         planning_placements=place_jobs(inputs.planning_jobs(HELD_SWAP_S), inputs.printers, inputs.now, ready_after)[0],
     )

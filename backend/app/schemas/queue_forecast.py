@@ -71,16 +71,21 @@ class QueueForecastPlateWait(BaseModel):
 
 
 class QueueForecastOnClear(BaseModel):
-    """The job a printer standing with a finished plate starts once the plate is cleared now.
+    """What a printer standing with a finished plate starts once it is cleared.
 
-    The lanes go by when each plate is expected to be cleared, so this may be a
-    job they have on another printer, or later on this one.
+    ``item_id``: once the waiting plates are cleared together; the forecast keeps
+    that job first on this printer's lane (null: nothing, or a job the caller
+    may not see). ``first_item_id``: what it starts instead when its plate is
+    cleared before the others, where that differs (a job the lanes have on
+    another printer standing with a plate).
     """
 
     printer_id: int
-    item_id: int
+    item_id: int | None = None
     # For a job with alternatives: the one this printer's model takes.
     variant: QueueForecastVariant | None = None
+    first_item_id: int | None = None
+    first_variant: QueueForecastVariant | None = None
 
 
 class QueueForecastWindow(BaseModel):

@@ -11,6 +11,7 @@ import { QueueStartButton } from './QueueStartButton';
 import { withColorSquares } from '../utils/colorSquares';
 import { queueJobModels } from '../utils/queueJobDisplay';
 import { nextQueueItemFor, onClearFor, timelinePlacementOf } from '../utils/queueOnClear';
+import { barName } from '../utils/queueJobDisplay';
 import { useSharedQueueForecast } from '../hooks/useSharedQueueForecast';
 
 interface PrinterQueueWidgetProps {
@@ -46,15 +47,28 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
     return null;
   }
 
-  // Fork: the job this printer starts once its plate is cleared now, as the
-  // forecast says, so the card, the timeline and the job's details agree.
+  // Fork: the job the forecast keeps first on this printer's lane (what it
+  // starts once the waiting plates are cleared), so the card, the timeline and
+  // the job's details agree.
   const nextItem = nextQueueItemFor(compatibleQueue, forecast, printerId);
   // A job with alternatives whose first choice is another model (#3815): this
   // printer takes it only if that model's printers are all busy.
   const alternative = nextItem ? queueAlternativeFor(nextItem, printerModel) : undefined;
   const firstChoice = nextItem?.variants?.[0]?.target_model;
   const isAlternative = alternative != null && alternative.position !== nextItem?.variants?.[0]?.position;
-  const startsOnClear = nextItem != null && onClearFor(forecast, printerId)?.item_id === nextItem.id;
+  // Cleared before the printer the timeline keeps it for, this one takes
+  // another printer's job instead: say which, and for which printer it is kept.
+  const entry = onClearFor(forecast, printerId);
+  const firstId = entry?.first_item_id ?? null;
+  const firstItem = firstId != null ? queue?.find((item) => item.id === firstId) : undefined;
+  const firstName = firstId != null
+    ? barName(entry?.first_variant?.name ?? (firstItem ? queueItemDisplayName(firstItem) : `#${firstId}`))
+    : null;
+  const keptFor = firstId != null
+    ? forecast?.on_clear?.find((c) => c.item_id === firstId)?.printer_id
+      ?? timelinePlacementOf(forecast, firstId)?.printerId
+      ?? null
+    : null;
   // An "Any" job is no job of this printer's: say so, and where the timeline has it.
   const anyModel = nextItem != null && nextItem.printer_id == null;
   const placement = anyModel && nextItem ? timelinePlacementOf(forecast, nextItem.id) : null;
@@ -136,9 +150,15 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
                 <span className="break-words min-w-0">{where}</span>
               </p>
             )}
-            {startsOnClear && elsewhere && !hold && (
-              <p className="text-xs mt-0.5 text-amber-700 dark:text-amber-300" data-testid="printer-queue-widget-on-clear">
-                {t('queue.nextCard.onClearHere')}
+            {firstName && keptFor != null && (
+              <p
+                className="text-xs mt-0.5 flex items-start gap-1 text-amber-700 dark:text-amber-300"
+                data-testid="printer-queue-widget-first"
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0 mt-px" aria-hidden />
+                <span className="break-words min-w-0">
+                  {t('queue.nextCard.firstTakes', { printer: printerName(keptFor), name: firstName })}
+                </span>
               </p>
             )}
             {hold && (

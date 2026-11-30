@@ -111,6 +111,8 @@
     { "pattern": "^Job (?<job>\\d+) cannot be held for printer (?<printer>\\d+): (?<code>\\S+)(?: \\((?<detail>.*)\\))?$", "key": "jobCannotBeHeld", "lookup": "queue.timeline.refusal" },
     { "pattern": "^Job (?<job>\\d+) is on more than one lane$", "key": "jobOnTwoLanes" },
     { "pattern": "^Job (?<job>\\d+) is pinned to another printer$", "key": "jobPinnedElsewhere" },
+    { "pattern": "^Job (?<job>\\d+) is pinned to a printer$", "key": "jobPinned" },
+    { "pattern": "^Job (?<job>\\d+) is not waiting in the queue$", "key": "jobNotWaiting" },
 
     { "text": "expected HH:MM", "key": "expectedTime" },
     { "text": "expected YYYY-MM-DDTHH:MM", "key": "expectedDateTime" },

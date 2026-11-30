@@ -99,6 +99,8 @@ export default {
     jobCannotBeHeld: 'Zadania {{job}} nie można zatrzymać dla drukarki {{printer}}: {{reason}}',
     jobOnTwoLanes: 'Zadanie {{job}} stoi na osi więcej niż jednej drukarki',
     jobPinnedElsewhere: 'Zadanie {{job}} jest przypięte do innej drukarki',
+    jobPinned: 'Zadanie {{job}} jest przypięte do drukarki',
+    jobNotWaiting: 'Zadanie {{job}} już nie czeka w kolejce',
     expectedTime: 'Oczekiwano godziny GG:MM',
     expectedDateTime: 'Oczekiwano daty RRRR-MM-DDTGG:MM',
     notADate: 'To nie jest data',

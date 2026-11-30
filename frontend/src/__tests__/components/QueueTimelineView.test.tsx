@@ -139,10 +139,10 @@ function bar(name: string): HTMLElement {
 }
 
 describe('QueueTimelineView: what a plate cleared now starts (fork)', () => {
-  // P1S-03 stands with a finished plate the forecast expects cleared late, so
-  // the lanes put "Later cup" on P1S-02. Cleared now, P1S-03 would take it:
-  // the lane shows that from now, and the job's details say it, with a way
-  // to keep the job where the timeline has it.
+  // P1S-03 stands with a finished plate. Cleared now, before the others, it
+  // would take "Later cup", which the lanes have on P1S-02: its lane shows
+  // that from now, and the job's details say it, with a way to keep the job
+  // where the timeline has it.
   const screenWidth = window.innerWidth;
   const waitingPlate = (over: Partial<QueueForecast> = {}) => {
     const base = forecast();
@@ -151,7 +151,7 @@ describe('QueueTimelineView: what a plate cleared now starts (fork)', () => {
         p.printer_id === 4 ? { ...p, free_at: iso(5), awaiting_plate_clear: true } : p,
       ),
       plate_waits: [{ printer_id: 4, start: iso(-5), end: iso(5), reason: 'waiting' }],
-      on_clear: [{ printer_id: 4, item_id: 4, variant: null }],
+      on_clear: [{ printer_id: 4, item_id: null, variant: null, first_item_id: 4, first_variant: null }],
       ...over,
     });
   };
