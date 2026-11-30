@@ -42,3 +42,8 @@ export function queueJobModels(item: PrintQueueItem): string[] {
   }
   return item.target_model ? [item.target_model] : [];
 }
+
+/** A job's name on a bar or card line: the slicer's file extension is room the rest needs. */
+export function barName(name: string): string {
+  return name.replace(/(\.gcode)?\.3mf$|\.gcode$/i, '');
+}

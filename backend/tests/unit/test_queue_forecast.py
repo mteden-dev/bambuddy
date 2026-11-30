@@ -12,6 +12,8 @@ from backend.app.services.queue_forecast import (
     ForecastVariant,
     OffTimeline,
     Refusal,
+    assign_on_clear,
+    commit_on_clear,
     place_jobs,
     placement_refusal,
     take_on_clear,
@@ -404,3 +406,62 @@ def test_a_free_printer_earlier_in_the_order_takes_the_first_job_and_the_cleared
     taken = take_on_clear([_any(10), _any(11)], printers, 5, NOW)
 
     assert taken is not None and taken.item_id == 11
+
+
+def test_two_waiting_plates_cleared_together_give_an_any_job_to_its_first_alternative():
+    # 004 (P1S) and BigBoy (H2S) both stand with a plate. Cleared together,
+    # check_queue gives the "Any" job its P1S file first, so 004 takes it and
+    # BigBoy its own pinned job, whatever the printer order says.
+    printers = [_h2s(6, free_at=NOW + timedelta(hours=2)), _p1s(5, free_at=NOW + timedelta(hours=6))]
+    jobs = [
+        _cross(396),
+        ForecastJob(id=399, printer_id=5, duration_s=3 * HOUR),
+        ForecastJob(id=401, printer_id=6, duration_s=5 * HOUR),
+    ]
+
+    taken = assign_on_clear(jobs, printers, {5, 6}, NOW)
+
+    assert {pid: c.item_id for pid, c in taken.items()} == {5: 396, 6: 401}
+    assert taken[5].variant is not None and taken[5].variant.model == "P1S"
+
+
+def test_the_job_a_waiting_printer_shows_next_stays_first_on_its_lane():
+    # Without it, the lanes put the job on BigBoy, whose plate is expected to
+    # be cleared sooner, while 004's card showed it next. With it, 004's lane
+    # starts with it, and BigBoy's card says what it takes if cleared first.
+    printers = [_h2s(6, free_at=NOW + timedelta(hours=2)), _p1s(5, free_at=NOW + timedelta(hours=6))]
+    jobs = [
+        _cross(396),
+        ForecastJob(id=399, printer_id=5, duration_s=3 * HOUR),
+        ForecastJob(id=401, printer_id=6, duration_s=5 * HOUR),
+    ]
+    assert _where(place_jobs(jobs, printers, NOW)[0])[396] == (6, 2)
+
+    on_clear = commit_on_clear(jobs, printers, {5, 6}, NOW)
+
+    by_printer = {c.printer_id: c for c in on_clear}
+    assert (by_printer[5].item_id, by_printer[5].first_item_id) == (396, None)
+    assert (by_printer[6].item_id, by_printer[6].first_item_id) == (401, 396)
+    assert by_printer[6].first_variant is not None and by_printer[6].first_variant.model == "H2S"
+    lanes = _where(place_jobs(jobs, printers, NOW)[0])
+    assert lanes == {396: (5, 6), 399: (5, 9), 401: (6, 2)}
+
+
+def test_a_job_moved_behind_another_on_the_waiting_printer_goes_elsewhere():
+    # Its pinned job first in the queue order, 004 takes that once cleared, and
+    # the "Any" job is no longer kept on 004: another printer may take it.
+    printers = [_h2s(6, free_at=NOW + timedelta(hours=2)), _p1s(5, free_at=NOW + timedelta(hours=6))]
+    jobs = [ForecastJob(id=399, printer_id=5, duration_s=3 * HOUR), _cross(396)]
+
+    on_clear = commit_on_clear(jobs, printers, {5, 6}, NOW)
+
+    assert {c.printer_id: c.item_id for c in on_clear} == {5: 399, 6: 396}
+    assert _where(place_jobs(jobs, printers, NOW)[0]) == {399: (5, 6), 396: (6, 2)}
+
+
+def test_nothing_is_committed_without_a_waiting_plate():
+    printers = [_p1s(5, free_at=NOW + timedelta(hours=6))]
+    jobs = [_any(10)]
+
+    assert commit_on_clear(jobs, printers, set(), NOW) == []
+    assert jobs[0].on_clear_printer_id is None

@@ -102,6 +102,8 @@ export default {
     jobCannotBeHeld: 'Job {{job}} cannot be held for printer {{printer}}: {{reason}}',
     jobOnTwoLanes: 'Job {{job}} is on more than one lane',
     jobPinnedElsewhere: 'Job {{job}} is pinned to another printer',
+    jobPinned: 'Job {{job}} is pinned to a printer',
+    jobNotWaiting: 'Job {{job}} is not waiting in the queue',
     expectedTime: 'expected HH:MM',
     expectedDateTime: 'expected YYYY-MM-DDTHH:MM',
     notADate: 'not a date',

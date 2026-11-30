@@ -957,15 +957,24 @@ async def queue_forecast(
             if printer_scope.allows(w.printer_id)
         ],
         on_clear=[
-            QueueForecastOnClear(
-                printer_id=c.printer_id,
-                item_id=c.item_id,
-                variant=_forecast_variant(c.variant) if c.variant is not None else None,
-            )
-            for c in forecast.on_clear
-            if visible(c.item_id) and printer_scope.allows(c.printer_id)
+            entry
+            for entry in (_forecast_on_clear(c, visible) for c in forecast.on_clear)
+            if printer_scope.allows(entry.printer_id) and (entry.item_id is not None or entry.first_item_id is not None)
         ],
         staffed=_forecast_staffed(forecast.turnaround) if forecast.turnaround is not None else None,
+    )
+
+
+def _forecast_on_clear(entry, visible) -> QueueForecastOnClear:
+    """A printer's on-clear jobs, each left out when the caller may not see it."""
+    shown = entry.item_id is not None and visible(entry.item_id)
+    first = entry.first_item_id is not None and visible(entry.first_item_id)
+    return QueueForecastOnClear(
+        printer_id=entry.printer_id,
+        item_id=entry.item_id if shown else None,
+        variant=_forecast_variant(entry.variant) if shown and entry.variant is not None else None,
+        first_item_id=entry.first_item_id if first else None,
+        first_variant=_forecast_variant(entry.first_variant) if first and entry.first_variant is not None else None,
     )
 
 

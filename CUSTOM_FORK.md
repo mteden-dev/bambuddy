@@ -199,19 +199,26 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     dolnym panelem, który zamyka też systemowe Wstecz, przez to samo pytanie. Na telefonie oś
     przewija się w poziomie. Bez zmian w bazie poza jednym wierszem
     ustawień (`queue_staffed_hours`) i tabelą `custom_plate_clears`,
-  - **co ruszy po opróżnieniu płyty**: pasy osi czasu idą za przewidywanym czasem opróżnienia
-    każdej płyty, więc zadanie „Dowolna” może stać na pasie innej drukarki, choć drukarka, której
-    płytę opróżnisz pierwszą, weźmie je od razu (scheduler daje zwolnionej drukarce pierwsze
-    pasujące zadanie w kolejności). Prognoza podaje to w `on_clear` (`take_on_clear` w
-    `services/queue_forecast.py`: prognoza powtórzona z tą drukarką wolną teraz, bez zadań z
-    ręcznym startem) dla każdej drukarki czekającej na opróżnienie płyty, i każde miejsce mówi to
-    samo: na osi bursztynowy przerywany kafelek z ⚠ na pasie tej drukarki od teraz (gdy pas nie
-    pokazuje tego zadania jako następnego; w legendzie „Po opróżnieniu płyty teraz”), w
-    szczegółach zadania ramka „Opróżnisz płytę na 004 teraz – wydrukuje się na niej” z „Zostaw na
-    <drukarka z osi>”, w liście kolejki znacznik „Po opróżnieniu płyty: 004”, a „Następny w
-    kolejce” na karcie drukarki pokazuje właśnie to zadanie, przy zadaniu „Dowolna” model i gdzie
-    jest na osi („oś czasu: 006 BigBoy, 13:31”) oraz link do jego szczegółów (`/queue?item=<id>`);
-    toast po „Płyta wyczyszczona” mówi, co startuje. Zadanie z wersjami nie da się przypiąć, więc
+  - **co ruszy po opróżnieniu płyty**: dla każdej drukarki czekającej na opróżnienie płyty
+    prognoza liczy, co weźmie, gdy płyty zostaną opróżnione **razem** (`assign_on_clear` w
+    `services/queue_forecast.py`: jeden przebieg schedulera z tymi drukarkami wolnymi naraz, zadania
+    w kolejności, wersje zadania po kolei, czyli plik P1S przed H2S, drukarki modelu w kolejności
+    wyboru; bez zadań z ręcznym startem i zaplanowanych na później). To zadanie „Dowolna” prognoza
+    trzyma na pasie tej drukarki (`ForecastJob.on_clear_printer_id`, tylko w prognozie, nic nie
+    zapisuje), więc karta drukarki, jej pas na osi i planer produktów mówią to samo, a przeciągnięcie
+    na osi innego zadania przed nie (tryb planu) sprawia, że drukarka weźmie tamto, a „Dowolna”
+    pójdzie gdzie indziej (przy „Zastosuj” przypisanie liczy się od nowa w nowej kolejności; zadanie
+    przesunięte na inny pas jest rezerwowane jak dotąd). Start na pasie idzie za przewidywanym
+    czasem opróżnienia płyty tej drukarki. Osobno prognoza liczy, co drukarka weźmie, gdy jej płytę
+    opróżnisz **pierwszą** (`take_on_clear`), i gdy to coś innego (zadanie z pasa innej drukarki
+    czekającej na płytę), mówi to: karta „Jeśli opróżnisz ją przed 004, weźmie …”, na osi
+    bursztynowy przerywany kafelek z ⚠ na pasie tej drukarki od teraz (legenda „Po opróżnieniu
+    płyty teraz”), w szczegółach zadania ramka „Opróżnisz płytę na 006 BigBoy pierwszą – wydrukuje
+    się na niej” z „Zostaw na <drukarka z osi>”, w liście kolejki znacznik „Po opróżnieniu płyty:
+    004, 006 BigBoy”. API: `on_clear` w `GET /queue/forecast` (`item_id` razem, `first_item_id`
+    pierwsza). „Następny w kolejce” pokazuje zadanie z pasa, przy zadaniu „Dowolna” model i gdzie
+    jest na osi („oś czasu: tutaj, 18:32”) oraz link do jego szczegółów (`/queue?item=<id>`); toast
+    po „Płyta wyczyszczona” mówi, co startuje. Zadanie z wersjami nie da się przypiąć, więc
     szczegóły mają „Zarezerwuj dla drukarki” (`PUT /queue/{id}/reservation`, twarda rezerwacja
     użytkownika bez ruszania kolejności). Lista drukarki (`GET /queue/?printer_id=`,
     `/bulk/printer-queues`) obejmuje też zadania „Dowolna”, które mają wersję dla jej modelu

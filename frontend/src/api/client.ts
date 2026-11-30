@@ -3280,12 +3280,16 @@ export interface QueueForecast {
  * then), and for a plate waiting now, waiting (as usual) or away (far longer
  * than usual: nobody seems to be there).
  */
-/** What a printer standing with a finished plate starts once someone clears it now (fork). */
+/** What a printer standing with a finished plate starts once someone clears it (fork). */
 export interface QueueForecastOnClear {
   printer_id: number;
-  item_id: number;
+  /** Once the waiting plates are cleared together: the card's next job, first on the printer's lane. */
+  item_id: number | null;
   /** For a job with alternatives: the one this printer's model takes. */
   variant?: QueueForecastVariant | null;
+  /** What it starts instead when its plate is cleared before the others, where that differs. */
+  first_item_id?: number | null;
+  first_variant?: QueueForecastVariant | null;
 }
 
 export interface QueueForecastPlateWait {

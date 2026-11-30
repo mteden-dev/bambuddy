@@ -48,6 +48,7 @@ PRINT_QUEUE_FORK_FUNCTIONS = {
     "put_staffed_hours",
     "apply_queue_plan",
     "release_queue_reservation",
+    "hold_queue_item",
 }
 EXCEPTIONS = {"HTTPException", "PlanError", "SlotSpoolError", "ValueError", "BaseApiError", "ThumbnailError"}
 SAMPLE = "7"  # stands in for every {value} of an f-string

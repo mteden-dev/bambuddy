@@ -189,7 +189,7 @@ import { HeaterHistoryModal } from '../components/HeaterHistoryModal';
 import type { HeaterSensorKind, PrintQueueItem, QueueForecast } from '../api/client';
 import { queueHold } from '../utils/queueHold';
 import { queueItemDisplayName } from '../utils/queueItemName';
-import { nextQueueItemFor } from '../utils/queueOnClear';
+import { nextQueueItemFor, takesIfClearedNow } from '../utils/queueOnClear';
 import { SHARED_FORECAST_KEY } from '../hooks/useSharedQueueForecast';
 import { SlotSpoolActions, SlotSpoolAdjustModal, SlotSpoolAsks, SlotSpoolBadge, SlotSpoolNote, type SlotSpoolAsk } from '../components/slotSpool/SlotSpoolSlotUi';
 import { useKeepSameRoll, useSlotSpoolPrompts } from '../hooks/useSlotSpools';
@@ -3036,16 +3036,17 @@ function PrinterCard({
       // Fork: a next job waiting for Start does not start now the plate is
       // clear. Say so before anyone walks away expecting it to.
       const queued = queryClient.getQueryData<PrintQueueItem[]>(['queue', printer.id, 'pending', printer.model]);
-      // The job PrinterQueueWidget shows as next: the one the forecast says this
-      // printer starts once cleared, else the first one its filaments fit.
-      const next = queued
-        ? nextQueueItemFor(
-          filterCompatibleQueueItems(queued, loadedFilamentTypes, loadedFilaments, loadedVariants)
-            .filter((item) => item.status === 'pending'),
-          queryClient.getQueryData<QueueForecast>(SHARED_FORECAST_KEY),
-          printer.id,
-        )
+      // What starts now this plate is cleared: the job the forecast says this
+      // printer takes when its plate alone is cleared, else the one its card
+      // shows next (the first one its filaments fit).
+      const forecast = queryClient.getQueryData<QueueForecast>(SHARED_FORECAST_KEY);
+      const fitting = queued
+        ? filterCompatibleQueueItems(queued, loadedFilamentTypes, loadedFilaments, loadedVariants)
+          .filter((item) => item.status === 'pending')
         : undefined;
+      const takes = takesIfClearedNow(forecast, printer.id);
+      const next = (takes && queued?.find((item) => item.id === takes.itemId && item.status === 'pending'))
+        || nextQueueItemFor(fitting, forecast, printer.id);
       const hold = next ? queueHold(next, t) : null;
       if (next && hold) {
         showToast(t('queue.hold.afterClear', { name: queueItemDisplayName(next), reason: hold.text }), 'warning');

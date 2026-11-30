@@ -59,7 +59,7 @@ import type {
   QueuePlan,
   QueuePlanResult,
 } from '../api/client';
-import { queueJobModels, queueJobName, queueJobPrintTime, queueJobThumbnailUrl } from '../utils/queueJobDisplay';
+import { barName, queueJobModels, queueJobName, queueJobPrintTime, queueJobThumbnailUrl } from '../utils/queueJobDisplay';
 import { Button } from './Button';
 import { QueueJobDetails, type QueuePinTarget } from './QueueJobDetails';
 import {
@@ -154,10 +154,6 @@ const THUMB_MAX_PX = 80;
 const THUMB_SHARE_CQW = 24;
 const THUMB_LARGE_MAX_PX = 112;
 
-/** A job's name on its bar: the slicer's file extension is room the bar needs for the rest. */
-function barName(name: string): string {
-  return name.replace(/(\.gcode)?\.3mf$|\.gcode$/i, '');
-}
 // Why a finished plate waits until then (GET /queue/forecast plate_waits).
 type PlateWaitReason = NonNullable<QueueForecastPlateWait['reason']>;
 interface PlateWaitSpan {
@@ -1230,21 +1226,25 @@ export function QueueTimelineView({
   }, [events, queuedByPrinter]);
   const allEvents = useMemo(() => Array.from(eventsByPrinter.values()).flat(), [eventsByPrinter]);
 
-  // Fork: what a printer standing with a finished plate starts once the plate
-  // is cleared now, where the lane does not show it next: the lanes go by when
-  // each plate is expected to be cleared, so the job may be on another lane.
-  // Drawn as a dashed bar from now; not while a plan is laid out by hand.
+  // Fork: what a printer standing with a finished plate starts if its plate is
+  // cleared now, before the others, where its lane does not show it next. The
+  // job it starts once the plates are cleared together is first on its lane
+  // already (the forecast keeps it there, as its card shows it); this is the
+  // job it would take from another printer's lane. Drawn as a dashed bar from
+  // now; not while a plan is laid out by hand.
   const onClearByPrinter = useMemo(() => {
     const map = new Map<number, { item: PrintQueueItem; variant: QueueForecastVariant | null }>();
     if (draft) return map;
     for (const entry of forecast?.on_clear ?? []) {
-      const item = itemsById.get(entry.item_id);
+      const id = entry.first_item_id ?? entry.item_id;
+      const variant = entry.first_item_id != null ? entry.first_variant ?? null : entry.variant ?? null;
+      const item = id != null ? itemsById.get(id) : undefined;
       if (!item || item.status !== 'pending') continue;
       const lane = [...(queuedByPrinter.get(entry.printer_id) ?? [])].sort(
         (a, b) => a.estimatedStart.getTime() - b.estimatedStart.getTime(),
       );
       if (lane[0]?.item.id === item.id) continue;
-      map.set(entry.printer_id, { item, variant: entry.variant ?? null });
+      map.set(entry.printer_id, { item, variant });
     }
     return map;
   }, [draft, forecast, itemsById, queuedByPrinter]);

@@ -346,7 +346,9 @@ async def test_the_forecast_says_what_a_plate_cleared_now_starts(async_client: A
         return response.json()
 
     body = await forecast()
-    assert body["on_clear"] == [{"printer_id": farm.a, "item_id": farm.j1, "variant": None}]
+    assert body["on_clear"] == [
+        {"printer_id": farm.a, "item_id": farm.j1, "variant": None, "first_item_id": None, "first_variant": None}
+    ]
 
     online, status = _live(connected)
     with online, status:
@@ -354,4 +356,60 @@ async def test_the_forecast_says_what_a_plate_cleared_now_starts(async_client: A
     assert held.status_code == 200, held.text
 
     body = await forecast()
-    assert body["on_clear"] == [{"printer_id": farm.a, "item_id": farm.j2, "variant": None}]
+    assert body["on_clear"] == [
+        {"printer_id": farm.a, "item_id": farm.j2, "variant": None, "first_item_id": None, "first_variant": None}
+    ]
+
+
+async def test_a_job_dragged_before_what_a_waiting_printer_takes_goes_first_there(
+    async_client: AsyncClient, db_session, farm
+):
+    # A stands with a finished plate and shows j1 next: the timeline has j1
+    # first on A's lane. A job pinned to A, dragged before it on the plan, is
+    # what A takes once cleared; j1 is not held for A, so it may go elsewhere.
+    from backend.app.services.printer_manager import printer_manager
+
+    db_session.add(Settings(key="require_plate_clear", value="true"))
+    pinned = await _item(db_session, farm.archive, 4, printer_id=farm.a)
+    connected = {farm.a, farm.b}
+
+    def live():
+        online, _ = _live(connected)
+        status = patch.object(
+            printer_manager,
+            "get_status",
+            side_effect=lambda pid: (
+                SimpleNamespace(state="RUNNING", remaining_time=120, progress=50)
+                if pid == farm.b
+                else SimpleNamespace(state="FINISH", remaining_time=0, progress=100)
+            ),
+        )
+        awaiting = patch.object(printer_manager, "is_awaiting_plate_clear", side_effect=lambda pid: pid == farm.a)
+        return online, status, awaiting
+
+    async def forecast():
+        online, status, awaiting = live()
+        with online, status, awaiting:
+            response = await async_client.get("/api/v1/queue/forecast")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    before = await forecast()
+    assert _lanes(before)[farm.a][0] == farm.j1
+    assert before["on_clear"][0]["item_id"] == farm.j1
+
+    lanes = _lanes(before)
+    lanes[farm.a] = [pinned] + [i for i in lanes[farm.a] if i != pinned]
+    online, status, awaiting = live()
+    with online, status, awaiting:
+        applied = await async_client.post(
+            "/api/v1/queue/plan",
+            json={"lanes": [{"printer_id": farm.a, "item_ids": lanes[farm.a]}], "reserve": []},
+        )
+    assert applied.status_code == 200, applied.text
+    assert farm.j1 not in applied.json()["reserved"]
+
+    after = await forecast()
+    assert _lanes(after)[farm.a][0] == pinned
+    assert after["on_clear"][0]["item_id"] == pinned
+    assert str(farm.j1) not in after["reservations"]

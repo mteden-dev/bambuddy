@@ -92,6 +92,8 @@ def planned_order(
 def _hold(job: ForecastJob, printer_id: int) -> None:
     job.reserved_printer_id = printer_id
     job.reservation_soft = False
+    # Held where the plan puts it, not where a cleared plate would take it.
+    job.on_clear_printer_id = None
 
 
 async def apply_plan(

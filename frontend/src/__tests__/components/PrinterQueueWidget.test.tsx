@@ -130,11 +130,12 @@ describe('PrinterQueueWidget', () => {
   });
 });
 
-describe('PrinterQueueWidget: an "Any" job the timeline has elsewhere (fork)', () => {
-  // The farm's case: printer 5 (004) stands with a finished plate. Its list
-  // has an "Any P1S" job with an H2S alternative first, then its own pinned
-  // job. The timeline has the "Any" job on printer 6 (BigBoy), but cleared
-  // now, 004 takes it: the card says so and where the timeline has it.
+describe('PrinterQueueWidget: what a printer standing with a plate starts (fork)', () => {
+  // The farm's case: 004 (printer 5, P1S) and BigBoy (6, H2S) stand with a
+  // finished plate. An "Any P1S" job with an H2S alternative comes first in
+  // the queue. Cleared together, 004 takes it (its P1S file goes first) and
+  // the timeline keeps it first on 004's lane; BigBoy takes its own job, but
+  // cleared before 004, it would take the "Any" job instead.
   const anyJob = {
     id: 396,
     printer_id: null,
@@ -151,23 +152,34 @@ describe('PrinterQueueWidget: an "Any" job the timeline has elsewhere (fork)', (
     scheduled_time: null,
   };
   const pinned = { ...mockQueueItems[0], id: 399, printer_id: 5, position: 23, archive_name: 'Pinned lid' };
-  const start = '2026-11-30T12:29:00Z';
-  const forecast = (onClear: number | null) => ({
+  const bigBoys = { ...mockQueueItems[0], id: 401, printer_id: 6, position: 25, archive_name: 'Big tray' };
+  const start = '2026-11-30T16:54:00Z';
+  const forecast = {
     generated_at: '2026-11-30T10:13:00Z',
     placements: [
-      { item_id: 396, printer_id: 6, start, end: '2026-11-30T15:50:00Z', projected: true },
-      { item_id: 399, printer_id: 5, start: '2026-11-30T16:54:00Z', end: '2026-11-30T20:00:00Z', projected: false },
+      { item_id: 396, printer_id: 5, start, end: '2026-11-30T20:00:00Z', projected: true },
+      { item_id: 399, printer_id: 5, start: '2026-11-30T20:00:00Z', end: '2026-11-30T23:00:00Z', projected: false },
+      { item_id: 401, printer_id: 6, start: '2026-11-30T12:29:00Z', end: '2026-11-30T17:00:00Z', projected: false },
     ],
     off_timeline: [],
     printers: [],
     refusals: {},
-    on_clear: onClear == null ? [] : [{ printer_id: 5, item_id: onClear, variant: null }],
-  });
+    on_clear: [
+      { printer_id: 5, item_id: 396, variant: null, first_item_id: null, first_variant: null },
+      {
+        printer_id: 6,
+        item_id: 401,
+        variant: null,
+        first_item_id: 396,
+        first_variant: { library_file_id: 928, target_model: 'H2S', name: 'H2S.Box bottom.gcode.3mf', plate_id: null, has_thumbnail: false, print_time_seconds: 12000 },
+      },
+    ],
+  };
 
-  function serve(items: unknown[], onClear: number | null) {
+  function serve(items: unknown[]) {
     server.use(
       http.get('/api/v1/queue/', () => HttpResponse.json(items)),
-      http.get('/api/v1/queue/forecast', () => HttpResponse.json(forecast(onClear))),
+      http.get('/api/v1/queue/forecast', () => HttpResponse.json(forecast)),
       http.get('/api/v1/printers/', () =>
         HttpResponse.json([
           { id: 5, name: '004', model: 'P1S' },
@@ -178,28 +190,32 @@ describe('PrinterQueueWidget: an "Any" job the timeline has elsewhere (fork)', (
   }
   const clock = (iso: string) => new Date(iso).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit' });
 
-  it('names the model and the printer the timeline has it on, and says it prints here once cleared', async () => {
-    serve([anyJob, pinned], 396);
+  it('shows the "Any" job the timeline keeps first on its lane, with its models', async () => {
+    serve([anyJob, pinned]);
     render(<PrinterQueueWidget printerId={5} />);
 
     expect(await screen.findByText('Box bottom.gcode.3mf')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getByTestId('printer-queue-widget-where')).toHaveTextContent(
-        `Any P1S / H2S · timeline: 006 BigBoy at ${clock(start)}`,
+        `Any P1S / H2S · timeline: here at ${clock(start)}`,
       ),
     );
-    expect(screen.getByTestId('printer-queue-widget-on-clear')).toHaveTextContent('Clear the plate now and it prints here.');
+    expect(screen.queryByTestId('printer-queue-widget-first')).not.toBeInTheDocument();
     expect(screen.getByRole('link')).toHaveAttribute('href', '/queue?item=396');
   });
 
-  it('shows the job the forecast says a cleared plate starts, not the first in its list', async () => {
-    serve([anyJob, pinned], 399);
-    render(<PrinterQueueWidget printerId={5} />);
+  it("shows its own job, and what it takes from the other printer if cleared first", async () => {
+    serve([anyJob, bigBoys]);
+    render(<PrinterQueueWidget printerId={6} />);
 
-    expect(await screen.findByText('Pinned lid')).toBeInTheDocument();
+    expect(await screen.findByText('Big tray')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('printer-queue-widget-first')).toHaveTextContent(
+        'Cleared before 004, it takes H2S.Box bottom.',
+      ),
+    );
     expect(screen.queryByTestId('printer-queue-widget-where')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('printer-queue-widget-on-clear')).not.toBeInTheDocument();
-    expect(screen.getByRole('link')).toHaveAttribute('href', '/queue?item=399');
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/queue?item=401');
   });
 });
 
