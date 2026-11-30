@@ -63,7 +63,11 @@ from backend.app.models.products import (
     ProductStockAdjustment,
 )
 from backend.app.models.settings import Settings
-from backend.app.services import product_filament, product_planner as planner
+from backend.app.services import (
+    decision_trace,  # fork: why the planner chose what it did
+    product_filament,
+    product_planner as planner,
+)
 from backend.app.services.queue_reservations import YIELD_SETTING_KEY, model_key
 
 logger = logging.getLogger(__name__)
@@ -1441,6 +1445,13 @@ class PlanOutcome:
     skipped_plates: list[tuple[int, str]] = field(default_factory=list)
 
 
+def _plate_label(plates_by_id: dict[int, ProductPlate], plate_id: int) -> str:
+    """A plate as the log and the decision trace name it: its id and file."""
+    plate = plates_by_id.get(plate_id)
+    filename = plate.library_file.filename if plate is not None and plate.library_file is not None else ""
+    return f"{plate_id}:{filename}" if filename else str(plate_id)
+
+
 def _log_plan(
     family: tuple[int, ...],
     result: planner.Plan,
@@ -2053,27 +2064,26 @@ async def _replan_once(
         settings,
     )
     plate_cost = await read_plate_cost_minutes(db)
-    result = await _run_planner(
-        planner.PlanInputs(
-            now=now,
-            parts=specs,
-            options=options,
-            printers=printers,
-            orders=needs_of(orders),
-            stock=pool,
-            arriving=arriving,
-            plate_cost_s=plate_cost * 60,
-            ready_after=ready_after,
-            filament_use=filament.use,
-            filament_left=filament.left,
-            filament_margin_pct=filament.margin_pct,
-            swap_s=settings.swap_minutes * 60,
-            staffed_at=inputs.turnaround.next_staffed,
-            preferences=preferences,
-            prefer_min_s=settings.prefer_minutes * 60,
-            prefer_pct=float(settings.prefer_pct),
-        )
+    plan_inputs = planner.PlanInputs(
+        now=now,
+        parts=specs,
+        options=options,
+        printers=printers,
+        orders=needs_of(orders),
+        stock=pool,
+        arriving=arriving,
+        plate_cost_s=plate_cost * 60,
+        ready_after=ready_after,
+        filament_use=filament.use,
+        filament_left=filament.left,
+        filament_margin_pct=filament.margin_pct,
+        swap_s=settings.swap_minutes * 60,
+        staffed_at=inputs.turnaround.next_staffed,
+        preferences=preferences,
+        prefer_min_s=settings.prefer_minutes * 60,
+        prefer_pct=float(settings.prefer_pct),
     )
+    result = await _run_planner(plan_inputs)
     # The scheduler may have started a waiting job while the plan was made:
     # the plan counted it as waiting (to replace, or held as coming).
     still = {j.queue_item_id for j in await waiting_jobs(db, jobs)}
@@ -2102,6 +2112,9 @@ async def _replan_once(
     rank = {p.id: i for i, p in enumerate(inputs.printers)}
     planned = sorted(result.plates, key=lambda p: (p.start, rank.get(p.printer_id, 0)))
     _log_plan(family, result, planned, plates_by_id, skipped)
+    decision_trace.planner_plan(
+        family, result, planned, lambda pid: _plate_label(plates_by_id, pid), skipped, plan_inputs
+    )
     outcome = PlanOutcome(plan=result, skipped_plates=skipped, held=len(held))
     if not planned:
         outcome.replaced = await _remove_waiting_jobs(db, waiting + unneeded)
@@ -2182,6 +2195,9 @@ async def _replan_once(
                 item.print_time_seconds = planned_plate.option.duration_s
             if not pinned:
                 await reserve(db, item, planned_plate.printer_id, source=SOURCE_PLAN)
+            decision_trace.planner_job(
+                item, planned_plate, "kept", _plate_label(plates_by_id, plate.id), plate.product_id
+            )
             waiting.remove(job)
             outcome.kept += 1
             continue
@@ -2246,6 +2262,9 @@ async def _replan_once(
         db.add(new_job)
         created.append(new_job)
         outcome.item_ids.append(item.id)
+        decision_trace.planner_job(
+            item, planned_plate, "planned", _plate_label(plates_by_id, plate.id), plate.product_id
+        )
     await db.flush()
     await link_job_products(db, created)
     await db.flush()
@@ -2421,6 +2440,8 @@ async def replan_pass(
     asked = set(order) if product_ids is None else set(product_ids)
     if not asked:
         return PassOutcome()
+    # Fork: one id for this pass's plans and jobs in the decision trace.
+    trace_run = decision_trace.begin_planner_run()
     # Asked-for products with nothing to plan still get their replan (it
     # closes ready orders, takes leftover jobs out); last, they wait for nothing.
     order += sorted(asked - set(order))
@@ -2452,9 +2473,10 @@ async def replan_pass(
             try:
                 outcome = await plan_it()
                 await db.commit()
-            except Exception:
+            except Exception as e:
                 await db.rollback()
                 logger.exception("[PRODUCTS] Could not replan product(s) %s", list(unit))
+                decision_trace.planner_failed(unit, e)
                 result.failed.extend(unit)
                 continue
         elif mine:
@@ -2463,8 +2485,9 @@ async def replan_pass(
             try:
                 async with db.begin_nested():
                     outcome = await plan_it()
-            except Exception:
+            except Exception as e:
                 logger.exception("[PRODUCTS] Could not replan product(s) %s behind a more urgent one", list(unit))
+                decision_trace.planner_failed(unit, e)
                 result.failed.extend(unit)
                 continue
         for product_id in unit:
@@ -2475,6 +2498,7 @@ async def replan_pass(
             result.displaced,
             sorted(p for unit in in_pass for p in unit if p in asked),
         )
+    decision_trace.end_planner_run(trace_run)
     return result
 
 

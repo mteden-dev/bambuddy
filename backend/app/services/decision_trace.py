@@ -67,10 +67,13 @@ KIND_AMS = "ams.mapping"
 KIND_DEFICIT = "filament.deficit"
 KIND_GUARD = "guard.model"
 KIND_DISPATCH = "dispatch.result"
-KINDS = (KIND_QUEUE, KIND_AMS, KIND_DEFICIT, KIND_GUARD, KIND_DISPATCH)
+KIND_PLANNER = "planner.plan"
+KIND_PLANNER_JOB = "planner.job"
+KINDS = (KIND_QUEUE, KIND_AMS, KIND_DEFICIT, KIND_GUARD, KIND_DISPATCH, KIND_PLANNER, KIND_PLANNER_JOB)
 
 SOURCE_QUEUE = "queue"
 SOURCE_DISPATCH = "dispatch"
+SOURCE_PLANNER = "planner"
 SOURCE_OTHER = "other"
 
 RETENTION_DAYS = 30
@@ -102,6 +105,9 @@ VOLATILE = frozenset(
         "rank",
         "state",
         "printing",
+        "start",
+        "end",
+        "ready",
     }
 )
 
@@ -195,6 +201,9 @@ class Decision:
     scope_reason: Callable[[int], tuple[str, dict[str, Any]]] | None = field(default=None, repr=False)
     # Printers this job alone may not take this pass, with why (its failed last print).
     exclusions: dict[int, tuple[str, dict[str, Any]]] = field(default_factory=dict, repr=False)
+    # What else, beside kind, job and printer, makes two decisions about the same
+    # thing (a planner run is about its products).
+    dedup_key: str | None = None
     _pass: DecisionPass | None = field(default=None, repr=False)
     _queued: bool = field(default=False, repr=False)
 
@@ -270,9 +279,10 @@ class Decision:
             if tag_routing is not None and (wanted := tag_routing.wanted(item)):
                 facts["tags_wanted"] = tag_routing.label(wanted)
             if reservations is not None and (reserved_for := reservations.stored_printer(item)) is not None:
-                facts["reserved_for"] = reserved_for
-                facts["reservation_source"] = reservations.source(item)
-                facts["reservation_soft"] = reservations.is_soft(item)
+                scope = creator_scope
+                if tag_routing is not None and scope is not None:
+                    scope = scope.intersect(tag_routing.scope(item))
+                facts["reservation"] = reservation_facts(item, reservations, reserved_for, scope)
             self.note(**facts)
         except Exception as e:
             logger.debug("decision trace: scope facts failed: %s", e)
@@ -756,6 +766,218 @@ def add_deficit(decision: Decision, explain: dict | None) -> None:
         logger.debug("decision trace: deficit failed: %s", e)
 
 
+def reservation_facts(item: Any, reservations: Any, reserved_for: int, scope: Any) -> dict[str, Any]:
+    """Whether a job's reservation holds this pass, and if it may give way (services/queue_reservations)."""
+    from backend.app.services.queue_reservations import job_models, known_remaining_s, model_key
+
+    facts: dict[str, Any] = {"printer": reserved_for, "source": reservations.source(item)}
+    try:
+        active = reservations.active_printer(item, scope) if scope is not None else reservations.active_printer(item)
+        facts["holds"] = active is not None
+        if active is None:
+            printer = reservations.printers.get(reserved_for)
+            if printer is None or not printer.is_active:
+                facts["why_not"] = "printer gone or inactive"
+            elif reserved_for not in reservations.usable:
+                facts["why_not"] = "printer offline, no Auto On plug"
+            elif model_key(printer.model) not in job_models(item):
+                facts["why_not"] = "printer of another model"
+            elif item.target_location and (printer.location or "") != item.target_location:
+                facts["why_not"] = "printer in another location"
+            else:
+                facts["why_not"] = "outside the job's printers (creator, tags)"
+        soft = reservations.is_soft(item)
+        facts["soft"] = soft
+        if soft:
+            remaining = known_remaining_s(reserved_for)
+            facts["margin_min"] = round(reservations.yield_margin_s(item) / 60)
+            facts["remaining_min"] = round(remaining / 60) if remaining is not None else None
+            facts["may_yield"] = reservations.may_yield(item, reserved_for)
+    except Exception as e:
+        logger.debug("decision trace: reservation facts failed: %s", e)
+    return facts
+
+
+# --- the product planner -------------------------------------------------------
+
+_planner_run: ContextVar[str | None] = ContextVar("planner_run", default=None)
+
+
+def begin_planner_run() -> Token:
+    """A planner pass (``products.replan_pass``): its plans and jobs share one id."""
+    return _planner_run.set("p-" + secrets.token_hex(3))
+
+
+def end_planner_run(token: Token | None) -> None:
+    if token is None:
+        return
+    try:
+        _planner_run.reset(token)
+    except ValueError:
+        _planner_run.set(None)
+
+
+def planner_run_id() -> str:
+    run = _planner_run.get()
+    if run is None:
+        run = "p-" + secrets.token_hex(3)
+        _planner_run.set(run)
+    return run
+
+
+def _when(value: Any) -> str | None:
+    return value.strftime("%Y-%m-%d %H:%M") if isinstance(value, datetime) else None
+
+
+def _plate_code(plate: Any) -> str:
+    if getattr(plate, "pinned", False):
+        return "pinned"
+    if getattr(plate, "overruled", None):
+        return f"overruled_{plate.overruled}"
+    if getattr(plate, "preferred", None) is not None and plate.preferred == plate.printer_id:
+        return "preferred"
+    return "first_free"
+
+
+def _plate_detail(plate: Any) -> dict[str, Any]:
+    option = plate.option
+    detail: dict[str, Any] = {
+        "plate": option.id,
+        "minutes": round(option.duration_s / 60),
+        "start": _when(plate.start),
+        "end": _when(plate.end),
+        "ready": _when(plate.ready),
+        "pieces": {str(part): n for part, n in option.pieces},
+    }
+    if getattr(option, "risk", 0):
+        detail["risk"] = option.risk
+    if plate.swap:
+        detail["spool"] = plate.swap
+    if plate.preferred is not None:
+        detail["preferred"] = plate.preferred
+    if plate.overruled:
+        detail["overruled"] = plate.overruled
+        if plate.overruled_by_s:
+            detail["sooner_by_min"] = round(plate.overruled_by_s / 60)
+    return detail
+
+
+def planner_plan(
+    family: Iterable[int],
+    result: Any,
+    planned: Iterable[Any],
+    label: Callable[[int], str],
+    skipped: Iterable[Any],
+    inputs: Any,
+) -> None:
+    """What the product planner chose for a product (or a family), and what it weighed.
+
+    The plates with their printers and times are the candidates (the printer is
+    the candidate's id, so a printer's timeline finds them); the facts are what
+    the choice compared: the packings' costs, the printers and when each is free,
+    the orders and when each can be picked up.
+    """
+    try:
+        products = list(family)
+        decision = Decision(
+            kind=KIND_PLANNER,
+            source=SOURCE_PLANNER,
+            pass_id=planner_run_id(),
+            dedup_key="products:" + ",".join(map(str, products)),
+        )
+        for i, plate in enumerate(planned):
+            decision.candidate(
+                plate.printer_id,
+                f"{label(plate.option.id)} → printer #{plate.printer_id}",
+                "planned",
+                _plate_code(plate),
+                key=f"plate:{i}",
+                **_plate_detail(plate),
+            )
+        decision.note(
+            products=products,
+            packing=result.packing,
+            cost_min=round(result.cost / 60),
+            by_packing={k: round(v / 60) for k, v in (result.alternatives or {}).items()} or None,
+            caps={f"{model}/{kind}": n for (model, kind), n in (result.caps or {}).items()} or None,
+            preference_min=round(result.preference_s / 60) if result.preference_s else None,
+            short=result.short or None,
+            extra=result.extra or None,
+            skipped_plates=list(skipped) or None,
+            printers=[{"id": p.id, "model": p.model, "free_at": _when(p.free_at)} for p in inputs.printers],
+            orders=[
+                {
+                    "id": o.id,
+                    "units": o.units,
+                    "due": _when(o.due),
+                    "ready": _when(result.ready_at.get(o.id)),
+                    "product": o.product_id or None,
+                }
+                for o in inputs.orders
+            ],
+            plate_cost_min=round(inputs.plate_cost_s / 60),
+            prefer=f"max({round(inputs.prefer_min_s / 60)} min, {inputs.prefer_pct:g}%)",
+        )
+        plates = len(decision.candidates)
+        decision.finish(
+            "planned" if plates else "nothing",
+            result.packing if plates else ("short" if result.short else "nothing_to_print"),
+            f"{plates} plate(s) for product(s) {', '.join(map(str, products))}, "
+            f"{result.packing} packing, cost {round(result.cost / 60)} min",
+        )
+    except Exception as e:
+        logger.debug("decision trace: planner plan failed: %s", e)
+
+
+def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int | None) -> None:
+    """One queue job of a plan: which printer the planner gave it, and why that one."""
+    try:
+        code = _plate_code(plate)
+        detail = _plate_detail(plate)
+        decision = Decision(
+            kind=KIND_PLANNER_JOB,
+            source=SOURCE_PLANNER,
+            pass_id=planner_run_id(),
+            queue_item_id=getattr(item, "id", None),
+            item_created_at=getattr(item, "created_at", None),
+            printer_id=plate.printer_id,
+            library_file_id=getattr(item, "library_file_id", None),
+        )
+        decision.candidate(plate.printer_id, f"printer #{plate.printer_id}", "planned", code, **detail)
+        decision.note(product=product_id, pinned=bool(plate.pinned) or None)
+        why = {
+            "pinned": "prints matched parts, stays on this printer",
+            "preferred": "the printer someone prefers for it",
+            "first_free": "free first for this work in the plan",
+        }.get(code)
+        if why is None and plate.overruled:
+            why = f"preferred printer #{plate.preferred} overruled ({plate.overruled})"
+        decision.finish(
+            outcome,
+            code,
+            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)}; {why}",
+        )
+    except Exception as e:
+        logger.debug("decision trace: planner job failed: %s", e)
+
+
+def planner_failed(products: Iterable[int], error: BaseException | None = None) -> None:
+    """A plan that failed: what it decided is dropped, the failure stays."""
+    try:
+        run = _planner_run.get()
+        if run is not None:
+            recorder.discard(run, kinds=(KIND_PLANNER, KIND_PLANNER_JOB), products=list(products))
+        ids = list(products)
+        Decision(
+            kind=KIND_PLANNER,
+            source=SOURCE_PLANNER,
+            pass_id=run,
+            dedup_key="products:" + ",".join(map(str, ids)),
+        ).finish("failed", "plan_failed", f"Plan for product(s) {ids} failed: {error}" if error else None)
+    except Exception as e:
+        logger.debug("decision trace: planner failure failed: %s", e)
+
+
 _PRINTING_STATES = frozenset({"RUNNING", "PREPARE", "SLICING", "PAUSE"})
 
 
@@ -854,6 +1076,21 @@ class Recorder:
         for decision in decisions:
             self.add(decision)
 
+    def discard(self, pass_id: str, *, kinds: Iterable[str], products: Iterable[int]) -> int:
+        """Drop buffered decisions of ``pass_id`` about ``products`` (a plan rolled back)."""
+        kinds, products = set(kinds), set(products)
+
+        def about(decision: Decision) -> bool:
+            if decision.pass_id != pass_id or decision.kind not in kinds:
+                return False
+            mentioned = set(decision.facts.get("products") or []) | {decision.facts.get("product")}
+            return bool(mentioned & products)
+
+        kept = [d for d in self._buffer if not about(d)]
+        dropped = len(self._buffer) - len(kept)
+        self._buffer = kept
+        return dropped
+
     def forget(self) -> None:
         """Drop what is buffered and remembered (tests)."""
         self._buffer.clear()
@@ -865,7 +1102,7 @@ class Recorder:
         # the rest are about the job on one printer.
         printer = None if decision.kind == KIND_QUEUE else decision.printer_id
         created = decision.item_created_at.isoformat() if decision.item_created_at else None
-        return (decision.kind, decision.queue_item_id, created, printer)
+        return (decision.kind, decision.queue_item_id, created, printer, decision.dedup_key)
 
     async def flush(self) -> int:
         """Write what is buffered; returns how many rows were added. Never raises."""

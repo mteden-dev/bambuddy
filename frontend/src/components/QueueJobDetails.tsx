@@ -29,6 +29,7 @@ import { queueJobModels, queueJobName, queueJobPrintTime, queueJobThumbnailUrl }
 import { Button } from './Button';
 import { QueueItemTagChips } from './QueueItemTagChips';
 import { OrderLabelChip } from './OrderLabelChip';
+import { QueueJobWhy } from './QueueJobWhy';
 import { queueHold } from '../utils/queueHold';
 import { translateWaitingReason } from '../utils/serverMessages';
 import { withColorSquares } from '../utils/colorSquares';
@@ -378,6 +379,9 @@ export function QueueJobDetails({
             </div>
           );
         })()}
+
+        {/* Fork: why the queue (and the product planner) did what it did with this job. */}
+        <QueueJobWhy itemId={item.id} printers={printers} t={t} />
 
         {/* Pinning: the one place a job is tied to (or freed from) a printer. */}
         {!isPrinting && onPin && (
