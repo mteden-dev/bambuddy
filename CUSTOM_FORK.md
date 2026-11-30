@@ -487,7 +487,26 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     `GET /api/v1/decisions/explain/queue-item/{id}` (oś czasu zadania tekstem) i
     `GET /api/v1/decisions/explain/printer/{id}?hours=24`; ostatnia doba trafia też do paczki
     wsparcia (`decision-trace.txt`, z nazwami ocenzurowanymi jak w logu). Każdy wiersz ma
-    `code_version` (wersja + commit, a w obrazie bez gita skrót `print_scheduler.py`),
+    `code_version` (wersja + commit, a w obrazie bez gita skrót `print_scheduler.py`).
+    Planer produktów zapisuje każdy plan (`planner.plan`: płyty z drukarką, godzinami i powodem
+    wyboru drukarki — pierwsza wolna w planie, preferowana albo preferowana przegrana, bo inna
+    skończy wcześniej, wymaga zmiany szpuli lub nie może drukować — oraz koszt każdego sposobu
+    pakowania, drukarki z godziną zwolnienia, zamówienia z godziną odbioru i godziny obsady: kiedy
+    ktoś będzie i kiedy zdejmie płytę), a każde zadanie planu ma własny wiersz (`planner.job`), od
+    którego zaczyna się jego oś czasu; przebieg planowania ma jeden identyfikator (`p-xxxxxx`), a
+    plan, który się nie udał, zostawia tylko wiersz o błędzie. Decyzja o zadaniu z rezerwacją mówi,
+    czy rezerwacja w tym przebiegu obowiązuje i dlaczego nie (drukarka offline bez gniazdka, inny
+    model, inna lokalizacja, poza drukarkami zadania), a przy rezerwacji planera margines, czas do
+    końca wydruku i czy może ustąpić. Do tego wstępne grzanie (`heat.preheat`: pominięte z powodem,
+    cele temperatur, osiągnięte albo limit czasu, przerwane), utrzymanie ciepłego stołu
+    (`heat.keep_warm`), automatyczne suszenie dla każdego AMS z suszarką (`drying.auto`: wilgotność
+    wobec progu, przerwa po cyklu, wstrzymanie, czekanie na utrzymującą się wilgotność, start z
+    temperaturą i czasem; drukarki bez suszarki nic nie zapisują), włączanie drukarki gniazdkiem
+    dla zadania „Dowolna” (`power.wake`: każda wyłączona drukarka z powodem, dlaczego nie ją) i
+    zaplanowane wyłączenie po zadaniu (`power.off`). W szczegółach zadania na osi czasu jest
+    **„Dlaczego?”**: zwinięte, dopóki ktoś nie kliknie, potem pokazuje decyzje o zadaniu od
+    najnowszej, każdą z rozważonymi drukarkami (albo slotami) i powodami, po polsku albo
+    angielsku (teksty w `i18n/serverMessages`, inne języki biorą angielski), na telefonie też,
   - workflowy forka i ten plik.
 - **Obraz Dockera**: `ghcr.io/mteden-dev/bambuddy`, tylko `linux/arm64` (Raspberry Pi):
   - `:custom` – zawsze najnowszy build,
