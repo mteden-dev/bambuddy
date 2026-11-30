@@ -355,6 +355,8 @@ export default {
       preferred: 'preferred: {{printer}}',
       wanted: 'wants {{wanted}}',
       recentStarts: 'starts in the last {{min}} min: {{count}}',
+      hoursCounted: '{{hours}} h (Bambuddy\'s count)',
+      hoursSet: '{{hours}} h (from the printer, set {{date}})',
     },
   },
 };

@@ -351,6 +351,8 @@ export default {
       preferred: 'preferowana: {{printer}}',
       wanted: 'potrzebny {{wanted}}',
       recentStarts: 'startów w ostatnich {{min}} min: {{count}}',
+      hoursCounted: '{{hours}} h (licznik Bambuddy)',
+      hoursSet: '{{hours}} h (z drukarki, ustawione {{date}})',
     },
   },
 };

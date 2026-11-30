@@ -223,6 +223,35 @@ class TestAnyModelJob:
         assert not_reached["code"] == "later_in_order"
         assert decision_trace.row_to_dict(row)["facts"]["model_dispatch_order"] == "fewest_hours"
 
+    @pytest.mark.asyncio
+    async def test_hours_copied_from_the_printer_order_and_are_named(self, farm, recording):
+        """A's 100 counted hours set to the printer's 10 (an offset below zero): A goes first,
+        and the trace says its hours were set, B's are Bambuddy's count."""
+        from backend.app.services import printer_hours
+
+        async with farm.session_maker() as db:
+            a = await db.get(Printer, farm.ids.a)
+            b = await db.get(Printer, farm.ids.b)
+            a.runtime_seconds, b.runtime_seconds = 100 * 3600, 50 * 3600
+            a.print_hours_offset = -90.0
+            await printer_hours.record_hours_set(db, farm.ids.a, 10.0)
+            await db.commit()
+        job = await farm.add_job(position=1, target_model="P1S")
+
+        async with _scheduler(farm, idle={farm.ids.a, farm.ids.b}) as scheduler:
+            await scheduler.check_queue()
+
+        (row,) = await _rows(farm, kind=decision_trace.KIND_QUEUE, queue_item_id=job)
+        candidates = _candidates(row)
+        chosen = candidates["P1S-A"]
+        assert chosen["verdict"] == "chosen"
+        assert chosen["detail"]["hours"] == pytest.approx(10.0)
+        assert chosen["detail"]["hours_set_at"]
+        later = candidates["P1S-B"]
+        assert later["verdict"] == "not_reached"
+        assert later["detail"]["hours"] == pytest.approx(50.0)
+        assert "hours_set_at" not in later["detail"]
+
 
 class TestAWaitThatDoesNotChange:
     @pytest.mark.asyncio

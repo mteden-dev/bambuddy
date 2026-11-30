@@ -12,9 +12,11 @@ interface PrinterInfoModalProps {
   status?: PrinterStatus;
   totalPrintHours?: number;
   onClose: () => void;
+  /** Fork: opens the dialog that copies the hours from the printer; no button without it. */
+  onEditHours?: () => void;
 }
 
-export function PrinterInfoModal({ printer, status, totalPrintHours, onClose }: PrinterInfoModalProps) {
+export function PrinterInfoModal({ printer, status, totalPrintHours, onClose, onEditHours }: PrinterInfoModalProps) {
   const { t } = useTranslation();
 
   useEffect(() => {
@@ -153,10 +155,24 @@ export function PrinterInfoModal({ printer, status, totalPrintHours, onClose }: 
   });
 
   // Total Print Hours
-  if (totalPrintHours != null && totalPrintHours > 0) {
+  if (totalPrintHours != null && (totalPrintHours > 0 || onEditHours)) {
     rows.push({
       label: t('printers.totalPrintHours'),
-      value: `${Math.round(totalPrintHours)}h`,
+      value: onEditHours ? (
+        <span className="inline-flex items-center gap-2">
+          {`${Math.round(totalPrintHours)}h`}
+          <button
+            type="button"
+            onClick={onEditHours}
+            className="text-xs text-bambu-green hover:underline any-pointer-coarse:min-h-[44px] any-pointer-coarse:px-2"
+            data-testid="printer-info-set-hours"
+          >
+            {t('printers.hoursDialog.set')}
+          </button>
+        </span>
+      ) : (
+        `${Math.round(totalPrintHours)}h`
+      ),
     });
   }
 

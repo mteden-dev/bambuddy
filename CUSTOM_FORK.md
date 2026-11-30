@@ -237,6 +237,21 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     `Staggered start: starts in N min (G per M min)` („Start rozłożony w czasie: ruszy za N min”),
     który czyta się jak „Busy”: bez powiadomienia, a prognoza zostawia zadanie na pasie. W śladzie
     decyzji kod `staggered_start` (fakty `starts_at`, `recent_starts`),
+  - **godziny drukarki przepisane z jej licznika** (`services/printer_hours.py`,
+    `PrinterHoursDialog`): godziny na karcie liczy Bambuddy (`runtime_seconds`, tylko gdy
+    widzi drukarkę połączoną i w stanie RUNNING, plus `print_hours_offset`), więc brakuje
+    w nich wydruków sprzed dodania drukarki i z czasu, gdy Bambuddy było wyłączone. Od tych
+    godzin zależą terminy konserwacji i kolejność drukarek dla zadań „Dowolna <model>”
+    (`model_dispatch_order`, domyślnie najmniej godzin pierwsza). Stuknięcie w godziny na
+    karcie (widok rozszerzony) albo „Ustaw” w Informacjach o drukarce otwiera okno, w które
+    przepisuje się licznik z drukarki; `PATCH /maintenance/printers/{id}/hours` ustawia offset
+    tak, żeby suma się zgadzała, także poniżej licznika Bambuddy (upstream obcinał offset do
+    zera; ujemna suma daje 422). Kiedy i na ile ustawiono, trzyma wiersz ustawień
+    `printer_hours_set`; karta pisze „ustawione 30.11, +14 h”, przegląd konserwacji zwraca
+    `hours_set_at` i `hours_set_total`, a „Dlaczego?” w kolejce przy drukarkach zadania
+    „Dowolna” podaje godziny i ich źródło („z drukarki, ustawione 30.11” albo „licznik
+    Bambuddy”), gdy kolejność idzie po godzinach. Automatycznego odczytu nie ma: w statusie
+    MQTT nie ma łącznego czasu maszyny (jest tylko `p_t` dyszy H2C).
   - **wstrzymanie za brak filamentu (Filament hold)**: upstreamowa blokada (#2799) wstrzymuje
     zadanie, gdy żaden tray nie ma filamentu z pliku („Needs PETG #408002”, „Potrzebny filament”),
     ale robi to dopiero, gdy drukarka jest wolna i płyta potwierdzona, i potem już nie patrzy:
@@ -580,7 +595,7 @@ bazy wiersze w tabeli ustawień (`hidden_filament_presets`,
 `slicer_inbox_manual_start`, `printer_tags`, `filament_check_per_slot`,
 `filament_check_margin_pct`, `queue_staffed_hours`, `product_plate_cost_minutes`, `base_sync`,
 `base_api_token`, `product_reservation_yield`, `product_learn_history`, `require_file_colors`,
-`filament_aliases`), które
+`filament_aliases`, `printer_hours_set`), które
 oficjalna wersja po prostu pomija, i własne tabele zakładane przez `create_all` bez migracji:
 `custom_queue_item_tags` (tagi ustawione zadaniu w oknie druku), `custom_queue_reservations`
 (rezerwacje z planu osi czasu i planera produktów), `custom_slot_reload_prompts` (sloty pytające „Ta sama szpula?”),

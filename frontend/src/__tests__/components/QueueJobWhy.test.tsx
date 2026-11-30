@@ -115,6 +115,54 @@ describe('QueueJobWhy', () => {
     expect(entries[1]).toHaveTextContent('zajęta wcześniej w tym przebiegu, przez zadanie #12');
   });
 
+  it('names the hours an Any job ordered printers by, and where they came from', async () => {
+    vi.mocked(api.getQueueDecisions).mockResolvedValue({
+      code_version: 'x',
+      decisions: [
+        decision({
+          outcome: 'selected',
+          code: 'first_eligible',
+          printer_id: 1,
+          facts: { model_dispatch_order: 'fewest_hours' },
+          candidates: [
+            {
+              id: 1,
+              name: 'P1S-A',
+              verdict: 'chosen',
+              code: 'first_eligible',
+              detail: { hours: 10.2, hours_set_at: '2026-11-30T09:30:00+00:00' },
+            },
+            { id: 2, name: 'P1S-B', verdict: 'not_reached', code: 'later_in_order', detail: { hours: 50.4 } },
+          ],
+        }),
+      ],
+    });
+    await renderWhy('pl');
+    fireEvent.click(screen.getByRole('button', { name: /Dlaczego\?/ }));
+    const entry = await screen.findByTestId('queue-job-why-entry');
+    expect(entry).toHaveTextContent('10 h (z drukarki, ustawione 30.11)');
+    expect(entry).toHaveTextContent('50 h (licznik Bambuddy)');
+  });
+
+  it('leaves the hours out where the printer order did not go by them', async () => {
+    vi.mocked(api.getQueueDecisions).mockResolvedValue({
+      code_version: 'x',
+      decisions: [
+        decision({
+          outcome: 'selected',
+          code: 'first_eligible',
+          printer_id: 1,
+          facts: { model_dispatch_order: 'priority' },
+          candidates: [{ id: 1, name: 'P1S-A', verdict: 'chosen', code: 'first_eligible', detail: { hours: 10 } }],
+        }),
+      ],
+    });
+    await renderWhy('en');
+    fireEvent.click(screen.getByRole('button', { name: /Why\?/ }));
+    const entry = await screen.findByTestId('queue-job-why-entry');
+    expect(entry).not.toHaveTextContent('10 h');
+  });
+
   it('shows a code it does not know as it came', async () => {
     vi.mocked(api.getQueueDecisions).mockResolvedValue({
       code_version: 'x',
