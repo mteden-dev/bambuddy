@@ -87,6 +87,8 @@ const SHAPES: Shape[] = [
   { re: /^Waiting for filament: (?<printers>.+)$/, key: 'filament', fix: { printers: needs } },
   { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: nozzleSides } },
   { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: nozzleSides } },
+  // Fork: a filament hold whose spool is now loaded, on a printer that could start it (print_scheduler).
+  { re: /^Filament loaded — press Start$/, key: 'filamentLoaded' },
   { re: /^Waiting on (?<sensor>.+)$/, key: 'sensor' },
   // Fork: the whole queue's staggered start (services/start_stagger).
   { re: /^Staggered start: starts in (?<minutes>\d+) min \((?<group>\d+) per (?<interval>\d+) min\)$/, key: 'staggered' },
