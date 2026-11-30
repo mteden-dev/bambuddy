@@ -6,7 +6,7 @@ import { api } from '../api/client';
 import { formatRelativeTime } from '../utils/date';
 import { filterCompatibleQueueItems } from '../utils/printer';
 import { queueItemDisplayName } from '../utils/queueItemName';
-import { queueHold } from '../utils/queueHold';
+import { filamentToLoad, queueHold } from '../utils/queueHold';
 import { QueueStartButton } from './QueueStartButton';
 import { withColorSquares } from '../utils/colorSquares';
 import { queueJobModels } from '../utils/queueJobDisplay';
@@ -84,34 +84,43 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
   // loaded, or it was staged) never starts by itself, plate cleared or not:
   // say why, and offer Start here.
   const hold = nextItem ? queueHold(nextItem, t) : null;
+  // Fork: a next job that starts by itself but whose spool is not loaded yet
+  // (the scheduler says so while the printer prints or waits for its plate).
+  const toLoad = nextItem && !hold ? filamentToLoad(nextItem, t) : null;
+  const toned = hold != null || toLoad != null;
 
   // Passive next-in-queue preview. Plate-clear acknowledgment is handled by the
   // card-level "Mark plate as cleared" button (PrintersPage.tsx). Having a
   // second button in this widget caused the two controls to overlap whenever
   // the plate-clear gate was up with auto-dispatch items queued — both POSTed
   // to the same /clear-plate endpoint, so the widget button was pure noise.
-  const tone = hold?.problem
+  const tone = hold?.problem || toLoad
     ? 'border border-red-400/60 bg-red-500/10'
     : hold
       ? 'border border-purple-400/40 bg-purple-500/10'
       : '';
   const containerClassName = variant === 'panelExtension'
-    ? hold
+    ? toned
       ? `mt-2 rounded-lg p-2 ${tone}`
       : 'mt-2 border-t border-bambu-dark-tertiary pt-2 pl-1'
-    : hold
+    : toned
       ? `mb-3 p-3 rounded-lg ${tone}`
       : 'mb-3 p-3 bg-bambu-dark rounded-lg hover:bg-bambu-dark-tertiary transition-colors';
 
   return (
-    <div className={containerClassName} data-testid="printer-queue-widget" data-hold={hold ? (hold.problem ? 'problem' : 'staged') : undefined}>
+    <div
+      className={containerClassName}
+      data-testid="printer-queue-widget"
+      data-hold={hold ? (hold.problem ? 'problem' : 'staged') : undefined}
+      data-filament={toLoad ? 'missing' : undefined}
+    >
       {/* Fork: opens this job's details on the timeline, where it is cancelled, held or moved. */}
       <Link
         to={nextItem ? `/queue?item=${nextItem.id}` : '/queue'}
         className="flex items-center justify-between gap-3 hover:opacity-90 transition-opacity"
       >
         <div className="flex items-center gap-3 min-w-0 flex-1">
-          {hold?.problem ? (
+          {hold?.problem || toLoad ? (
             <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0" />
           ) : hold ? (
             <Hand className="w-5 h-5 text-purple-600 dark:text-purple-400 flex-shrink-0" />
@@ -142,6 +151,11 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
                 <span className="break-words min-w-0">
                   {t('queue.nextCard.firstTakes', { printer: printerName(keptFor), name: firstName })}
                 </span>
+              </p>
+            )}
+            {toLoad && (
+              <p className="text-xs mt-0.5 text-red-600 dark:text-red-300" data-testid="printer-queue-widget-to-load">
+                {withColorSquares(toLoad)}
               </p>
             )}
             {hold && (

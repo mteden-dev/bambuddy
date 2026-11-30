@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { queueHold } from '../../utils/queueHold';
+import { filamentToLoad, queueHold } from '../../utils/queueHold';
 
 const t = (key: string) => key;
 const item = (over: Record<string, unknown>) =>
@@ -23,5 +23,33 @@ describe('queueHold (fork)', () => {
   it('has nothing to say about a job that starts by itself, or one not waiting', () => {
     expect(queueHold(item({ manual_start: false, waiting_reason: 'All printers busy' }), t)).toBeNull();
     expect(queueHold(item({ status: 'printing', filament_short: true }), t)).toBeNull();
+  });
+});
+
+describe('queueHold: a filament hold whose spool is now loaded (fork)', () => {
+  it('waits for Start only: not a problem any more', () => {
+    expect(queueHold(item({ waiting_reason: 'Filament loaded — press Start' }), t)).toEqual({
+      problem: false,
+      text: 'serverMessages.waiting.filamentLoaded',
+    });
+  });
+});
+
+describe('filamentToLoad (fork)', () => {
+  const next = (over: Record<string, unknown>) =>
+    ({ status: 'pending', manual_start: false, waiting_reason: null, ...over }) as Parameters<typeof filamentToLoad>[0];
+
+  it('finds the spool the next job still needs, whatever it waits for first', () => {
+    expect(filamentToLoad(next({ waiting_reason: 'Busy: 003 | Needs PETG #408002' }), t)).toBe('serverMessages.waiting.needs');
+    expect(filamentToLoad(next({ waiting_reason: 'Waiting for plate confirmation: 003 | Needs PETG #408002' }), t)).toBe(
+      'serverMessages.waiting.needs',
+    );
+  });
+
+  it('has nothing to say when nothing is missing, or for a held job (queueHold says that)', () => {
+    expect(filamentToLoad(next({ waiting_reason: 'Busy: 003' }), t)).toBeNull();
+    expect(filamentToLoad(next({}), t)).toBeNull();
+    expect(filamentToLoad(next({ manual_start: true, waiting_reason: 'Needs PETG #408002' }), t)).toBeNull();
+    expect(filamentToLoad(next({ status: 'printing', waiting_reason: 'Busy: 003 | Needs PETG #408002' }), t)).toBeNull();
   });
 });

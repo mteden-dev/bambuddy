@@ -1787,7 +1787,7 @@ export default {
       removeFailed: 'Failed to remove item',
       stopped: 'Print stopped',
       stopFailed: 'Failed to stop print',
-      released: 'Print released to queue',
+      released: 'Released — the queue sends it once the printer is free (it checks every 30 s)',
       startFailed: 'Failed to start print',
       forcedFilamentMissing: 'Cannot print anyway: no slot holds {{missing}} in that colour, so the printer would take another colour or stop. Load it, or mark colours or profiles as the same (Settings → Filament).',
       reorderFailed: 'Failed to reorder queue',

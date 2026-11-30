@@ -259,3 +259,32 @@ describe('PrinterQueueWidget: a next job waiting for Start (fork)', () => {
     await waitFor(() => expect(starts).toEqual(['1', '1?skip_filament_check=true']));
   });
 });
+
+describe('PrinterQueueWidget: the spool the next job still needs (fork)', () => {
+  it('says which filament to load while the printer prints, without a Start button', async () => {
+    const next = { ...mockQueueItems[0], manual_start: false, waiting_reason: 'Busy: X1 Carbon | Needs PETG #408002' };
+    server.use(http.get('/api/v1/queue/', () => HttpResponse.json([next, mockQueueItems[1]])));
+    render(<PrinterQueueWidget printerId={1} />);
+    const line = await screen.findByTestId('printer-queue-widget-to-load');
+    expect(line).toHaveTextContent('Needs PETG');
+    expect(line).toHaveTextContent('#408002');
+    expect(screen.getByText('Next in queue')).toBeInTheDocument();
+    expect(screen.getByTestId('printer-queue-widget')).toHaveAttribute('data-filament', 'missing');
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+  });
+
+  it('says a held job whose spool is loaded waits for Start, not that something is missing', async () => {
+    const held = {
+      ...mockQueueItems[0],
+      manual_start: true,
+      filament_short: false,
+      waiting_reason: 'Filament loaded — press Start',
+      created_by_id: null,
+    };
+    server.use(http.get('/api/v1/queue/', () => HttpResponse.json([held])));
+    render(<PrinterQueueWidget printerId={1} />);
+    expect(await screen.findByText('Filament loaded — press Start')).toBeInTheDocument();
+    expect(screen.getByTestId('printer-queue-widget')).toHaveAttribute('data-hold', 'staged');
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+  });
+});

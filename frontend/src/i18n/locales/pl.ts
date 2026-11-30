@@ -1827,7 +1827,7 @@ export default {
       removeFailed: 'Nie udało się usunąć elementu',
       stopped: 'Zatrzymano wydruk',
       stopFailed: 'Nie udało się zatrzymać wydruku',
-      released: 'Wydruk zwolniony do kolejki',
+      released: 'Start przyjęty — kolejka wyśle wydruk, gdy drukarka będzie wolna (sprawdza co 30 s)',
       startFailed: 'Nie udało się rozpocząć wydruku',
       forcedFilamentMissing: 'Nie da się drukować mimo to: żaden slot nie ma {{missing}} w tym kolorze, więc drukarka wzięłaby inny kolor albo stanęła. Załóż szpulę albo oznacz kolory lub profile jako te same (Ustawienia → Filament).',
       reorderFailed: 'Nie udało się zmienić kolejności kolejki',

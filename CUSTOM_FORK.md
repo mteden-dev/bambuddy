@@ -237,6 +237,27 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     `Staggered start: starts in N min (G per M min)` („Start rozłożony w czasie: ruszy za N min”),
     który czyta się jak „Busy”: bez powiadomienia, a prognoza zostawia zadanie na pasie. W śladzie
     decyzji kod `staggered_start` (fakty `starts_at`, `recent_starts`),
+  - **wstrzymanie za brak filamentu (Filament hold)**: upstreamowa blokada (#2799) wstrzymuje
+    zadanie, gdy żaden tray nie ma filamentu z pliku („Needs PETG #408002”, „Potrzebny filament”),
+    ale robi to dopiero, gdy drukarka jest wolna i płyta potwierdzona, i potem już nie patrzy:
+    30.11.2026 dwie płyty zamówienia przypięte do 003 przez 20 minut mówiły tylko „Czeka na
+    potwierdzenie pustej płyty”, a po załadowaniu zielonego i Starcie pierwszej druga dalej
+    mówiła „Needs PETG #408002” obok drukującej zielonej szpuli (przeliczenie kolejki nic nie
+    zmieniało). Teraz: (1) pierwsze przypięte zadanie każdej drukarki, która drukuje albo czeka
+    na płytę, jest w każdym przebiegu dopasowane do tego, co jest załadowane (to samo pytanie co
+    przycisk Start, `_missing_filament`), i brak dopisuje się do powodu: `Busy: 003 | Needs PETG
+    #408002`. Karta drukarki pokazuje to na czerwono („Potrzebny filament: …”, bez przycisku
+    Start, bo zadanie ruszy samo), raz idzie powiadomienie, a blokada, która potem wstrzyma
+    zadanie z tym samym brakiem, drugiego nie wysyła. (2) Zadanie wstrzymane przez blokadę jest
+    sprawdzane w każdym przebiegu: lista braków się aktualizuje; gdy wszystko jest, a drukarka nie
+    może go jeszcze uruchomić (drukuje, płyta do potwierdzenia, wyłączona, zajęta przez inne
+    zadanie), blokada znika i zadanie czeka w kolejce jak każde inne; gdy drukarka mogłaby je
+    uruchomić od razu, zostaje wstrzymane z powodem `Filament loaded — press Start` („Filament
+    załadowany — naciśnij Start”, fioletowe, nie czerwone) i rusza po Starcie, bo ktoś może być
+    jeszcze przy AMS. Brak danych (brak statusu, trayów, nieczytelny plik) niczego nie zmienia.
+    Blokady za krótką szpulę (`filament_short`), zadań wstrzymanych celowo i „Dowolna” bez
+    drukarki to nie dotyczy. W śladzie decyzji fakty `needs_loading` i `filament_hold`. Toast po
+    Starcie mówi, że kolejka wyśle wydruk, gdy drukarka będzie wolna (sprawdza co 30 s),
   - **szpule slotów** (licznik filamentu bez numerów, tagów i QR): rolka w slocie AMS bez
     przypisanej szpuli świeci się na karcie drukarki (niebieski pierścień i plakietka „NOWA”);
     nic nie świeci, dopóki karta nie zna trybu magazynu i przypisań slotów. Pod rzędem AMS jedna

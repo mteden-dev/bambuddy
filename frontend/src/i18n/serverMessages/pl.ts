@@ -123,6 +123,7 @@ export default {
     needsWord: 'potrzebuje',
     noMatchingFilament: 'Brak pasującego materiału/koloru. Czeka na {{filaments}}',
     needs: 'Potrzebny filament: {{filaments}}',
+    filamentLoaded: 'Filament załadowany — naciśnij Start',
     leftNozzle: '(lewa dysza)',
     rightNozzle: '(prawa dysza)',
     sensor: 'Czeka na: {{sensor}}',
