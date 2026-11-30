@@ -1814,6 +1814,15 @@ export default {
     nextInQueue: 'Następny w kolejce',
     alternative: 'Alternatywa',
     alternativeHint: 'Pierwszy wybór to {{model}}; ta drukarka przejmie zadanie, gdy żadna {{model}} nie będzie wolna.',
+    nextCard: {
+      timelineOn: 'oś czasu: {{printer}}, {{time}}',
+      timelineHere: 'oś czasu: tutaj, {{time}}',
+      offTimeline: 'poza osią czasu',
+      onClearHere: 'Opróżnisz płytę teraz – wydrukuje się tutaj.',
+      clearedNext: 'Płyta wyczyszczona — startuje: {{name}}',
+      rowOnClear: 'Po opróżnieniu płyty: {{printer}}',
+      rowOnClearHelp: 'Opróżnisz płytę na {{printer}} teraz, a to zadanie wydrukuje się tam, nawet jeśli oś czasu ma je gdzie indziej.',
+    },
     clearPlateSuccess: 'Płyta wyczyszczona — gotowa do następnego wydruku',
     plateNumber: 'Płyta {{index}}',
     // Batch / quantity
@@ -2111,6 +2120,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Po opróżnieniu teraz: {{name}}',
+      },
       listView: 'Lista',
       timelineView: 'Oś czasu',
       unassigned: 'Nieprzypisane',
@@ -2148,6 +2160,7 @@ export default {
       printerColumnHeader: 'Drukarka',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Po opróżnieniu płyty teraz',
         pinned: 'Przypisane do tej drukarki',
         projected: 'Dowolna drukarka — prognoza',
         printing: 'Drukuje',
@@ -2193,6 +2206,14 @@ export default {
         pinnedElsewhere: 'Przypięte do {{printer}} — zmienisz to w szczegółach zadania',
       },
       details: {
+        onClear: 'Opróżnisz płytę na {{printer}} teraz – wydrukuje się na niej.',
+        onClearElsewhere: 'Oś czasu ma je na {{printer}}, bo spodziewa się, że tamta płyta zwolni się pierwsza.',
+        onClearHow: 'Zwolniona drukarka bierze pierwsze zadanie w kolejności, które może na niej iść.',
+        keepOn: 'Zostaw na {{printer}}',
+        holdTo: 'Zarezerwuj dla drukarki',
+        holdButton: 'Zarezerwuj',
+        holdHelp: 'Żadna inna drukarka go nie weźmie, nawet ta, na której płytę opróżnisz pierwszą. Kolejność kolejki się nie zmienia.',
+        heldToast: 'Zarezerwowano dla {{printer}}',
         title: 'Szczegóły zadania',
         pinned: 'Przypięte do {{printer}}',
         expected: 'Prognoza: {{printer}}',

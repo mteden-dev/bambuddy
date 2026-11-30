@@ -1750,6 +1750,15 @@ export default {
     nextInQueue: "Следующее в очереди",
     alternative: "Альтернатива",
     alternativeHint: "Первый выбор — {{model}}; этот принтер возьмёт задание, если ни один {{model}} не свободен.",
+    nextCard: {
+      timelineOn: 'шкала: {{printer}}, {{time}}',
+      timelineHere: 'шкала: здесь, {{time}}',
+      offTimeline: 'не на шкале',
+      onClearHere: 'Освободите стол сейчас — и задание напечатается здесь.',
+      clearedNext: 'Стол освобождён — запускается: {{name}}',
+      rowOnClear: 'После освобождения: {{printer}}',
+      rowOnClearHelp: 'Освободите стол {{printer}} сейчас — и это задание напечатается там, даже если на шкале оно на другом принтере.',
+    },
     clearPlateSuccess: "Пластина очищена — можно запускать следующую печать",
     plateNumber: "Пластина {{index}}",
     quantity: "Количество",
@@ -2027,6 +2036,9 @@ export default {
       confirmMessage: "Вернуть пропущенные задания ({{count}}) для принтера {{printer}} в состояние ожидания и снять блокировку. Перед продолжением убедитесь, что принтер готов.",
     },
     timeline: {
+      onClear: {
+        bar: 'Если освободить сейчас: {{name}}',
+      },
       listView: "Список",
       timelineView: "Временная шкала",
       unassigned: "Не назначено",
@@ -2063,6 +2075,7 @@ export default {
       printerColumnHeader: "Принтер",
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Если освободить стол сейчас',
         pinned: 'Назначено этому принтеру',
         projected: 'Любой принтер — ожидается здесь',
         printing: 'Печать',
@@ -2108,6 +2121,14 @@ export default {
         pinnedElsewhere: 'Закреплено за {{printer}} — измените в деталях задания',
       },
       details: {
+        onClear: 'Освободите стол {{printer}} сейчас — и задание напечатается там.',
+        onClearElsewhere: 'На шкале оно на {{printer}}: ожидается, что тот стол освободят первым.',
+        onClearHow: 'Освободившийся принтер берёт первое задание в очереди, которое может на нём идти.',
+        keepOn: 'Оставить на {{printer}}',
+        holdTo: 'Зарезервировать для принтера',
+        holdButton: 'Зарезервировать',
+        holdHelp: 'Другие принтеры его не возьмут, даже тот, чей стол освободят первым. Порядок очереди не меняется.',
+        heldToast: 'Зарезервировано для {{printer}}',
         title: 'Детали задания',
         pinned: 'Закреплено за {{printer}}',
         expected: 'Ожидается на {{printer}}',

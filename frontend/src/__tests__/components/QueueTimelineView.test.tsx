@@ -138,6 +138,88 @@ function bar(name: string): HTMLElement {
   return screen.getByTitle((title) => title.startsWith(name));
 }
 
+describe('QueueTimelineView: what a plate cleared now starts (fork)', () => {
+  // P1S-03 stands with a finished plate the forecast expects cleared late, so
+  // the lanes put "Later cup" on P1S-02. Cleared now, P1S-03 would take it:
+  // the lane shows that from now, and the job's details say it, with a way
+  // to keep the job where the timeline has it.
+  const screenWidth = window.innerWidth;
+  const waitingPlate = (over: Partial<QueueForecast> = {}) => {
+    const base = forecast();
+    return forecast({
+      printers: base.printers.map((p) =>
+        p.printer_id === 4 ? { ...p, free_at: iso(5), awaiting_plate_clear: true } : p,
+      ),
+      plate_waits: [{ printer_id: 4, start: iso(-5), end: iso(5), reason: 'waiting' }],
+      on_clear: [{ printer_id: 4, item_id: 4, variant: null }],
+      ...over,
+    });
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: screenWidth });
+  });
+
+  it('draws the job on the lane from now and keeps it on the timeline printer from its details', async () => {
+    vi.mocked(api.getQueueForecast).mockResolvedValue(waitingPlate());
+    const onHoldItem = vi.fn();
+    renderTimeline({ onHoldItem, onPinItem: vi.fn() });
+
+    const ghost = await within(lane(4)).findByTestId('on-clear-4');
+    expect(ghost).toHaveTextContent('Later cup');
+    expect(ghost).toHaveAttribute('title', 'queue.timeline.onClear.bar {"name":"Later cup"}');
+    // Still where the forecast has it, too.
+    expect(within(lane(2)).getByTitle((title) => title.startsWith('Later cup'))).toBeInTheDocument();
+    openHelp();
+    expect(screen.getByTestId('legend-on-clear')).toBeInTheDocument();
+
+    fireEvent.click(ghost);
+    const note = await screen.findByTestId('queue-job-on-clear');
+    expect(note).toHaveTextContent('queue.timeline.details.onClear {"printer":"P1S-03"}');
+    expect(note).toHaveTextContent('queue.timeline.details.onClearElsewhere {"printer":"P1S-02"}');
+    fireEvent.click(within(note).getByRole('button', { name: /queue\.timeline\.details\.keepOn/ }));
+    expect(onHoldItem).toHaveBeenCalledWith(expect.objectContaining({ id: 4 }), 2);
+  });
+
+  it('draws nothing extra when the lane shows that job next anyway', async () => {
+    vi.mocked(api.getQueueForecast).mockResolvedValue(
+      waitingPlate({ on_clear: [{ printer_id: 2, item_id: 2, variant: null }] }),
+    );
+    renderTimeline();
+
+    await within(lane(2)).findByTitle((title) => title.startsWith('Any tray'));
+    expect(screen.queryByTestId('on-clear-2')).toBeNull();
+    expect(screen.queryByTestId('on-clear-4')).toBeNull();
+  });
+
+  it('holds a job with alternatives, which cannot be pinned, for a printer', async () => {
+    const cross = job(4, 'Later cup', {
+      variants: [
+        { library_file_id: 128, filename: 'Later cup.gcode.3mf', target_model: 'P1S', position: 0 },
+        { library_file_id: 928, filename: 'H2D.Later cup.gcode.3mf', target_model: 'H2D', position: 1 },
+      ],
+    } as Partial<PrintQueueItem>);
+    vi.mocked(api.getQueueForecast).mockResolvedValue(
+      waitingPlate({ reserve_refusals: { '4': { '3': { code: 'tags', detail: null } } } }),
+    );
+    const onHoldItem = vi.fn();
+    renderTimeline({ queueItems: [pinned, anyJob, staged, cross], onHoldItem, onPinItem: vi.fn() });
+
+    fireEvent.click(await within(lane(4)).findByTestId('on-clear-4'));
+    const choice = await screen.findByTestId('queue-job-hold-choice');
+    const select = within(choice).getByRole('combobox');
+    // Defaults to where the timeline has it; a printer that may not hold it is not offered.
+    expect(select).toHaveValue('2');
+    expect(within(select).queryByRole('option', { name: 'H2D-01' })).toBeNull();
+    fireEvent.change(select, { target: { value: '1' } });
+    fireEvent.click(within(choice).getByRole('button', { name: /queue\.timeline\.details\.holdButton/ }));
+    expect(onHoldItem).toHaveBeenCalledWith(expect.objectContaining({ id: 4 }), 1);
+  });
+});
+
 describe('QueueTimelineView', () => {
   // A wide desktop: the zoom opens on 24 hours (fork: it follows the track's width).
   const screenWidth = window.innerWidth;

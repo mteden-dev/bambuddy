@@ -1780,6 +1780,15 @@ export default {
     nextInQueue: 'Siguiente en la cola',
     alternative: 'Alternativa',
     alternativeHint: 'La primera opción es {{model}}; esta impresora toma el trabajo cuando no hay ninguna {{model}} libre.',
+    nextCard: {
+      timelineOn: 'línea de tiempo: {{printer}}, {{time}}',
+      timelineHere: 'línea de tiempo: aquí, {{time}}',
+      offTimeline: 'fuera de la línea de tiempo',
+      onClearHere: 'Si despejas la placa ahora, se imprime aquí.',
+      clearedNext: 'Placa despejada — empieza: {{name}}',
+      rowOnClear: 'Al despejar la placa: {{printer}}',
+      rowOnClearHelp: 'Si despejas la placa de {{printer}} ahora, este trabajo se imprime allí, aunque la línea de tiempo lo tenga en otra impresora.',
+    },
     clearPlateSuccess: 'Cama despejada — lista para la próxima impresión',
     plateNumber: 'Cama {{index}}',
     // Batch / quantity
@@ -2053,6 +2062,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Si se despeja ahora: {{name}}',
+      },
       listView: 'Lista',
       timelineView: 'Cronología',
       unassigned: 'Sin asignar',
@@ -2089,6 +2101,7 @@ export default {
       printerColumnHeader: 'Impresora',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Si la placa se despeja ahora',
         pinned: 'Asignado a esta impresora',
         projected: 'Cualquier impresora — prevista aquí',
         printing: 'Imprimiendo',
@@ -2134,6 +2147,14 @@ export default {
         pinnedElsewhere: 'Fijado a {{printer}}: cámbialo en los detalles del trabajo',
       },
       details: {
+        onClear: 'Si despejas la placa de {{printer}} ahora, se imprime allí.',
+        onClearElsewhere: 'La línea de tiempo lo tiene en {{printer}}: espera que esa placa se despeje primero.',
+        onClearHow: 'Una impresora liberada toma el primer trabajo de la cola que puede ir en ella.',
+        keepOn: 'Dejar en {{printer}}',
+        holdTo: 'Reservar para una impresora',
+        holdButton: 'Reservar',
+        holdHelp: 'Ninguna otra impresora lo toma, ni siquiera la que se despeje primero. El orden de la cola no cambia.',
+        heldToast: 'Reservado para {{printer}}',
         title: 'Detalles del trabajo',
         pinned: 'Fijado a {{printer}}',
         expected: 'Previsto en {{printer}}',

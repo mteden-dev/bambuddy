@@ -199,6 +199,23 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     dolnym panelem, który zamyka też systemowe Wstecz, przez to samo pytanie. Na telefonie oś
     przewija się w poziomie. Bez zmian w bazie poza jednym wierszem
     ustawień (`queue_staffed_hours`) i tabelą `custom_plate_clears`,
+  - **co ruszy po opróżnieniu płyty**: pasy osi czasu idą za przewidywanym czasem opróżnienia
+    każdej płyty, więc zadanie „Dowolna” może stać na pasie innej drukarki, choć drukarka, której
+    płytę opróżnisz pierwszą, weźmie je od razu (scheduler daje zwolnionej drukarce pierwsze
+    pasujące zadanie w kolejności). Prognoza podaje to w `on_clear` (`take_on_clear` w
+    `services/queue_forecast.py`: prognoza powtórzona z tą drukarką wolną teraz, bez zadań z
+    ręcznym startem) dla każdej drukarki czekającej na opróżnienie płyty, i każde miejsce mówi to
+    samo: na osi bursztynowy przerywany kafelek z ⚠ na pasie tej drukarki od teraz (gdy pas nie
+    pokazuje tego zadania jako następnego; w legendzie „Po opróżnieniu płyty teraz”), w
+    szczegółach zadania ramka „Opróżnisz płytę na 004 teraz – wydrukuje się na niej” z „Zostaw na
+    <drukarka z osi>”, w liście kolejki znacznik „Po opróżnieniu płyty: 004”, a „Następny w
+    kolejce” na karcie drukarki pokazuje właśnie to zadanie, przy zadaniu „Dowolna” model i gdzie
+    jest na osi („oś czasu: 006 BigBoy, 13:31”) oraz link do jego szczegółów (`/queue?item=<id>`);
+    toast po „Płyta wyczyszczona” mówi, co startuje. Zadanie z wersjami nie da się przypiąć, więc
+    szczegóły mają „Zarezerwuj dla drukarki” (`PUT /queue/{id}/reservation`, twarda rezerwacja
+    użytkownika bez ruszania kolejności). Lista drukarki (`GET /queue/?printer_id=`,
+    `/bulk/printer-queues`) obejmuje też zadania „Dowolna”, które mają wersję dla jej modelu
+    (wcześniej H2S nie widziała zadania „Dowolna P1S / H2S”, choć oś stawiała je na niej),
   - **szpule slotów** (licznik filamentu bez numerów, tagów i QR): rolka w slocie AMS bez
     przypisanej szpuli świeci się na karcie drukarki (niebieski pierścień i plakietka „NOWA”);
     nic nie świeci, dopóki karta nie zna trybu magazynu i przypisań slotów. Pod rzędem AMS jedna

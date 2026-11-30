@@ -1780,6 +1780,15 @@ export default {
     nextInQueue: 'Kuyrukta sıradaki',
     alternative: 'Alternatif',
     alternativeHint: 'İlk tercih {{model}}; boşta {{model}} olmadığında bu yazıcı işi alır.',
+    nextCard: {
+      timelineOn: 'zaman çizelgesi: {{printer}}, {{time}}',
+      timelineHere: 'zaman çizelgesi: burada, {{time}}',
+      offTimeline: 'zaman çizelgesinde değil',
+      onClearHere: 'Tablayı şimdi temizlerseniz burada basılır.',
+      clearedNext: 'Tabla temizlendi — başlıyor: {{name}}',
+      rowOnClear: 'Tabla temizlenince: {{printer}}',
+      rowOnClearHelp: '{{printer}} tablasını şimdi temizlerseniz bu iş, zaman çizelgesi başka yerde gösterse de orada basılır.',
+    },
     clearPlateSuccess: 'Plaka temizlendi — sonraki baskıya hazır',
     plateNumber: 'Plaka {{index}}',
     // Toplu / miktar
@@ -2053,6 +2062,9 @@ export default {
     },
     // Zaman çizelgesi görünümü
     timeline: {
+      onClear: {
+        bar: 'Şimdi temizlenirse: {{name}}',
+      },
       listView: 'Liste',
       timelineView: 'Zaman Çizelgesi',
       unassigned: 'Atanmamış',
@@ -2089,6 +2101,7 @@ export default {
       printerColumnHeader: 'Yazıcı',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Tabla şimdi temizlenirse',
         pinned: 'Bu yazıcıya atandı',
         projected: 'Herhangi bir yazıcı — burada bekleniyor',
         printing: 'Yazdırılıyor',
@@ -2134,6 +2147,14 @@ export default {
         pinnedElsewhere: '{{printer}} yazıcısına sabitli — iş ayrıntılarından değiştirin',
       },
       details: {
+        onClear: '{{printer}} tablasını şimdi temizlerseniz orada basılır.',
+        onClearElsewhere: 'Zaman çizelgesi onu {{printer}} üzerinde gösteriyor: o tablanın önce temizleneceğini bekliyor.',
+        onClearHow: 'Boşalan yazıcı, kuyrukta üzerinde çalışabilecek ilk işi alır.',
+        keepOn: '{{printer}} üzerinde tut',
+        holdTo: 'Bir yazıcı için ayır',
+        holdButton: 'Ayır',
+        holdHelp: 'Başka hiçbir yazıcı onu almaz, tablası önce temizlenen bile. Kuyruk sırası değişmez.',
+        heldToast: '{{printer}} için ayrıldı',
         title: 'İş ayrıntıları',
         pinned: '{{printer}} yazıcısına sabitli',
         expected: '{{printer}} üzerinde bekleniyor',

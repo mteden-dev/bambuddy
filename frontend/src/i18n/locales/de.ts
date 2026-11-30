@@ -1780,6 +1780,15 @@ export default {
     nextInQueue: 'Nächster in der Warteschlange',
     alternative: 'Alternative',
     alternativeHint: 'Erste Wahl ist {{model}}; dieser Drucker übernimmt den Auftrag, wenn kein {{model}} frei ist.',
+    nextCard: {
+      timelineOn: 'Zeitachse: {{printer}}, {{time}}',
+      timelineHere: 'Zeitachse: hier, {{time}}',
+      offTimeline: 'nicht auf der Zeitachse',
+      onClearHere: 'Jetzt die Platte räumen, und er druckt hier.',
+      clearedNext: 'Platte geräumt — als Nächstes startet: {{name}}',
+      rowOnClear: 'Nach dem Räumen: {{printer}}',
+      rowOnClearHelp: 'Wird die Platte von {{printer}} jetzt geräumt, druckt dieser Auftrag dort, auch wenn die Zeitachse ihn woanders zeigt.',
+    },
     clearPlateSuccess: 'Druckplatte geräumt — bereit für den nächsten Druck',
     plateNumber: 'Platte {{index}}',
     // Batch / quantity
@@ -2053,6 +2062,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Wenn jetzt geräumt: {{name}}',
+      },
       listView: 'Liste',
       timelineView: 'Zeitstrahl',
       unassigned: 'Nicht zugewiesen',
@@ -2089,6 +2101,7 @@ export default {
       printerColumnHeader: 'Drucker',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Wenn die Platte jetzt geräumt wird',
         pinned: 'Diesem Drucker zugewiesen',
         projected: 'Beliebiger Drucker — voraussichtlich hier',
         printing: 'Druckt',
@@ -2134,6 +2147,14 @@ export default {
         pinnedElsewhere: 'An {{printer}} angeheftet — in den Auftragsdetails ändern',
       },
       details: {
+        onClear: 'Wird die Platte von {{printer}} jetzt geräumt, druckt er dort.',
+        onClearElsewhere: 'Die Zeitachse zeigt ihn auf {{printer}}: Sie erwartet, dass diese Platte zuerst geräumt wird.',
+        onClearHow: 'Ein frei gewordener Drucker nimmt den ersten Auftrag der Warteschlange, der auf ihm laufen darf.',
+        keepOn: 'Auf {{printer}} lassen',
+        holdTo: 'Für einen Drucker reservieren',
+        holdButton: 'Reservieren',
+        holdHelp: 'Kein anderer Drucker nimmt ihn, auch nicht der, dessen Platte zuerst geräumt wird. Die Reihenfolge bleibt.',
+        heldToast: 'Für {{printer}} reserviert',
         title: 'Auftragsdetails',
         pinned: 'An {{printer}} angeheftet',
         expected: 'Erwartet auf {{printer}}',

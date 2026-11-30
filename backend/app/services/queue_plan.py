@@ -200,3 +200,39 @@ async def apply_plan(
     placed = {p.item_id: p.printer_id for p in forecast.placements}
     moved_elsewhere = [item_id for item_id, printer_id in on_lane.items() if placed.get(item_id) != printer_id]
     return PlanResult(reserved=to_reserve, moved_elsewhere=moved_elsewhere)
+
+
+async def hold_one(
+    db: AsyncSession,
+    item_id: int,
+    printer_id: int,
+    *,
+    visible_printer: Callable[[int], bool] | None = None,
+    now: datetime | None = None,
+) -> None:
+    """Hold one "Any" job for one printer, as the user's (firm) hold.
+
+    What the plan does for a job moved onto a lane, without laying out the rest
+    or touching the queue order: the job waits for that printer, and no other
+    printer takes it, not even one whose plate is cleared first. A job with
+    printer alternatives cannot be pinned, so this is how it is kept on one.
+    """
+    inputs = await load_forecast_inputs(db, now)
+    printer = next((p for p in inputs.printers if p.id == printer_id), None)
+    if printer is None or (visible_printer is not None and not visible_printer(printer_id)):
+        raise PlanError(404, f"Printer {printer_id} not found")
+    job = inputs.jobs.get(item_id)
+    item = next((i for i in inputs.pending if i.id == item_id), None)
+    if job is None or item is None:
+        raise PlanError(409, f"Job {item_id} is not waiting in the queue")
+    if job.printer_id is not None:
+        raise PlanError(400, f"Job {item_id} is pinned to a printer")
+    refusal = reservation_refusal(job, printer)
+    if refusal is not None:
+        raise PlanError(
+            400,
+            f"Job {item_id} cannot be held for printer {printer_id}: {refusal.code}"
+            + (f" ({refusal.detail})" if refusal.detail else ""),
+        )
+    await queue_reservations.reserve(db, item, printer_id)
+    await db.commit()

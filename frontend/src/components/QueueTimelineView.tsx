@@ -78,6 +78,7 @@ import { fitBarHeight, LANE_BAR_HEIGHT_PX, LANE_PADDING_PX } from '../utils/time
 import { queueHold } from '../utils/queueHold';
 import { translateWaitingReason } from '../utils/serverMessages';
 import { withColorSquares } from '../utils/colorSquares';
+import { onClearPrintersOf } from '../utils/queueOnClear';
 
 /** Gantt-style rolling timeline. One horizontal swimlane per printer. A
  *  print that is running is drawn from the printer's live status; every
@@ -224,6 +225,8 @@ interface QueueTimelineViewProps {
   canReorder?: boolean;
   /** Hand a job the plan reserved back to any printer of its model. */
   onReleaseReservation?: (item: PrintQueueItem) => void;
+  /** Fork: hold an "Any" job for one printer, so no other printer takes it. */
+  onHoldItem?: (item: PrintQueueItem, printerId: number) => void;
   /** May change when someone is there to clear plates (settings:update). */
   canEditStaffedHours?: boolean;
   /** Fork: plan every product's open orders again; the caller asks first. Hidden when absent. */
@@ -667,6 +670,7 @@ export function QueueTimelineView({
   onApplyPlan,
   canReorder = true,
   onReleaseReservation,
+  onHoldItem,
   canEditStaffedHours = false,
   onReplanQueue,
   replanning = false,
@@ -1226,6 +1230,25 @@ export function QueueTimelineView({
   }, [events, queuedByPrinter]);
   const allEvents = useMemo(() => Array.from(eventsByPrinter.values()).flat(), [eventsByPrinter]);
 
+  // Fork: what a printer standing with a finished plate starts once the plate
+  // is cleared now, where the lane does not show it next: the lanes go by when
+  // each plate is expected to be cleared, so the job may be on another lane.
+  // Drawn as a dashed bar from now; not while a plan is laid out by hand.
+  const onClearByPrinter = useMemo(() => {
+    const map = new Map<number, { item: PrintQueueItem; variant: QueueForecastVariant | null }>();
+    if (draft) return map;
+    for (const entry of forecast?.on_clear ?? []) {
+      const item = itemsById.get(entry.item_id);
+      if (!item || item.status !== 'pending') continue;
+      const lane = [...(queuedByPrinter.get(entry.printer_id) ?? [])].sort(
+        (a, b) => a.estimatedStart.getTime() - b.estimatedStart.getTime(),
+      );
+      if (lane[0]?.item.id === item.id) continue;
+      map.set(entry.printer_id, { item, variant: entry.variant ?? null });
+    }
+    return map;
+  }, [draft, forecast, itemsById, queuedByPrinter]);
+
   // Fork: the lanes fill the room the screen has below them, a share per
   // printer, so the bars can show more. Measured from where the lanes start.
   const lanesRef = useRef<HTMLDivElement>(null);
@@ -1502,6 +1525,20 @@ export function QueueTimelineView({
   const detailsReservation = detailsItem && detailsItem.printer_id == null
     ? forecast?.reservations?.[String(detailsItem.id)] ?? null
     : null;
+  // Fork: a printer whose plate, cleared now, starts this job: said when the
+  // lanes have it elsewhere, so a job that is about to print is never a surprise.
+  const detailsOnClearId = detailsItem && detailsItem.status === 'pending'
+    ? onClearPrintersOf(forecast, detailsItem.id).find((id) => id !== detailsLane) ?? null
+    : null;
+  const detailsOnClear = detailsOnClearId != null
+    ? { printerId: detailsOnClearId, printer: printersById.get(detailsOnClearId)?.name ?? `#${detailsOnClearId}` }
+    : null;
+  // Printers an "Any" job may be held for: the scheduler's rule for it, and able to work.
+  const detailsHoldChoices = detailsItem && detailsItem.printer_id == null
+    ? printers.filter(
+        (p) => p.is_active && !forecast?.reserve_refusals?.[String(detailsItem.id)]?.[String(p.id)],
+      )
+    : [];
   const detailsHold = detailsReservation ? reservationState(detailsReservation, detailsLane) : null;
   // A job linked to (?item=<id>) opens once; one that no longer exists opens nothing.
   useEffect(() => {
@@ -1868,6 +1905,13 @@ export function QueueTimelineView({
             {t('queue.timeline.legend.plateWait')}
           </span>
         )}
+        {onClearByPrinter.size > 0 && (
+          <span className="flex items-center gap-1.5" data-testid="legend-on-clear">
+            <span className="inline-flex w-5 h-3.5 rounded-sm border border-dashed border-amber-400/80 bg-amber-500/15" />
+            <AlertTriangle className="w-3 h-3 text-amber-500 dark:text-amber-300" aria-hidden />
+            {t('queue.timeline.legend.onClear')}
+          </span>
+        )}
         {staffed?.enabled && (
           <span className="flex items-center gap-1.5">
             <span className="inline-flex w-5 h-3.5 rounded-sm bg-black/40" />
@@ -2134,6 +2178,42 @@ export function QueueTimelineView({
                         );
                       })}
 
+                      {/* Fork: what this printer starts once its plate is cleared now, when the lane has it elsewhere. */}
+                      {(() => {
+                        const taken = onClearByPrinter.get(printer.id);
+                        if (!taken || !nowInView) return null;
+                        // The file this printer's model prints, and its time.
+                        const variant = taken.variant ?? variantOn(taken.item, printer);
+                        const seconds = variant?.print_time_seconds ?? taken.item.print_time_seconds ?? 3600;
+                        const startMs = Math.max(rangeStartMs, nowMs);
+                        const endMs = Math.min(rangeEndMs, nowMs + seconds * 1000);
+                        if (endMs <= startMs) return null;
+                        const name = queueJobName(taken.item, variant);
+                        // The bar names the job; the full sentence is its title and the legend's.
+                        const label = t('queue.timeline.onClear.bar', { name });
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => setDetails({ itemId: taken.item.id })}
+                            aria-label={label}
+                            title={label}
+                            data-testid={`on-clear-${printer.id}`}
+                            // Opaque: the plate's own label must not show through.
+                            className="absolute z-[5] rounded-md border-2 border-dashed border-amber-400/80 bg-bambu-dark-secondary hover:brightness-110 flex items-center gap-1 px-1.5 overflow-hidden text-[11px] font-medium text-left text-amber-700 dark:text-amber-200"
+                            style={{
+                              left: `${((startMs - rangeStartMs) / rangeMs) * 100}%`,
+                              width: `max(${MIN_BAR_PX}px, ${((endMs - startMs) / rangeMs) * 100}%)`,
+                              top: LANE_PADDING_PX / 2,
+                              height: barHeight,
+                              backgroundImage: 'linear-gradient(rgba(251, 191, 36, 0.16), rgba(251, 191, 36, 0.16))',
+                            }}
+                          >
+                            <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden />
+                            <span className="truncate">{barName(name)}</span>
+                          </button>
+                        );
+                      })()}
+
                       {/* Job bars */}
                       {laneEvents.map((ev) => {
                         // Clip to the visible window.
@@ -2283,6 +2363,9 @@ export function QueueTimelineView({
           onReleaseReservation={onReleaseReservation && detailsReservation
             ? () => { setDetails(null); onReleaseReservation(detailsItem); }
             : undefined}
+          onClear={detailsOnClear}
+          holdChoices={detailsHoldChoices}
+          onHold={onHoldItem ? (printerId) => { setDetails(null); onHoldItem(detailsItem, printerId); } : undefined}
           onPin={onPinItem ? (target) => {
             onPinItem(detailsItem, target);
             setDetails(null);

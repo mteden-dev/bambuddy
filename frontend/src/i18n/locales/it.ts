@@ -1780,6 +1780,15 @@ export default {
     nextInQueue: 'Prossimo in coda',
     alternative: 'Alternativa',
     alternativeHint: 'La prima scelta è {{model}}; questa stampante prende il lavoro quando nessuna {{model}} è libera.',
+    nextCard: {
+      timelineOn: 'timeline: {{printer}}, {{time}}',
+      timelineHere: 'timeline: qui, {{time}}',
+      offTimeline: 'fuori dalla timeline',
+      onClearHere: 'Libera il piatto ora e si stampa qui.',
+      clearedNext: 'Piatto liberato — parte: {{name}}',
+      rowOnClear: 'A piatto liberato: {{printer}}',
+      rowOnClearHelp: 'Libera il piatto di {{printer}} ora e questo lavoro si stampa lì, anche se la timeline lo mette altrove.',
+    },
     clearPlateSuccess: 'Piatto liberato — pronto per la prossima stampa',
     plateNumber: 'Piatto {{index}}',
     // Batch / quantity
@@ -2053,6 +2062,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Se liberato ora: {{name}}',
+      },
       listView: 'Lista',
       timelineView: 'Cronologia',
       unassigned: 'Non assegnato',
@@ -2089,6 +2101,7 @@ export default {
       printerColumnHeader: 'Stampante',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Se il piatto viene liberato ora',
         pinned: 'Assegnato a questa stampante',
         projected: 'Qualsiasi stampante — prevista qui',
         printing: 'In stampa',
@@ -2134,6 +2147,14 @@ export default {
         pinnedElsewhere: 'Fissato a {{printer}}: cambialo nei dettagli del lavoro',
       },
       details: {
+        onClear: 'Libera il piatto di {{printer}} ora e si stampa lì.',
+        onClearElsewhere: 'La timeline lo mette su {{printer}}: prevede che quel piatto venga liberato prima.',
+        onClearHow: 'Una stampante liberata prende il primo lavoro della coda che può andare su di essa.',
+        keepOn: 'Lascia su {{printer}}',
+        holdTo: 'Riserva per una stampante',
+        holdButton: 'Riserva',
+        holdHelp: 'Nessun’altra stampante lo prende, nemmeno quella il cui piatto viene liberato prima. L’ordine della coda non cambia.',
+        heldToast: 'Riservato per {{printer}}',
         title: 'Dettagli del lavoro',
         pinned: 'Fissato a {{printer}}',
         expected: 'Previsto su {{printer}}',

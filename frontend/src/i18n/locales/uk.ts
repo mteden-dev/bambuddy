@@ -1811,6 +1811,15 @@ export default {
     nextInQueue: "Наступний у черзі",
     alternative: "Альтернатива",
     alternativeHint: "Перший вибір — {{model}}; цей принтер візьме завдання, якщо жоден {{model}} не вільний.",
+    nextCard: {
+      timelineOn: 'шкала: {{printer}}, {{time}}',
+      timelineHere: 'шкала: тут, {{time}}',
+      offTimeline: 'не на шкалі',
+      onClearHere: 'Звільніть стіл зараз — і завдання надрукується тут.',
+      clearedNext: 'Стіл звільнено — запускається: {{name}}',
+      rowOnClear: 'Після звільнення: {{printer}}',
+      rowOnClearHelp: 'Звільніть стіл {{printer}} зараз — і це завдання надрукується там, навіть якщо на шкалі воно на іншому принтері.',
+    },
     clearPlateSuccess: "Пластина очищена — готова до наступного друку",
     plateNumber: "Пластина {{index}}",
     // Batch / quantity
@@ -2108,6 +2117,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Якщо звільнити зараз: {{name}}',
+      },
       listView: "Список",
       timelineView: "Хронологія",
       unassigned: "Не призначено",
@@ -2145,6 +2157,7 @@ export default {
       printerColumnHeader: "Принтер",
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Якщо звільнити стіл зараз',
         pinned: 'Призначено цьому принтеру',
         projected: 'Будь-який принтер — очікується тут',
         printing: 'Друк',
@@ -2190,6 +2203,14 @@ export default {
         pinnedElsewhere: 'Закріплено за {{printer}} — змініть у деталях завдання',
       },
       details: {
+        onClear: 'Звільніть стіл {{printer}} зараз — і завдання надрукується там.',
+        onClearElsewhere: 'На шкалі воно на {{printer}}: очікується, що той стіл звільнять першим.',
+        onClearHow: 'Звільнений принтер бере перше завдання в черзі, яке може на ньому йти.',
+        keepOn: 'Залишити на {{printer}}',
+        holdTo: 'Зарезервувати для принтера',
+        holdButton: 'Зарезервувати',
+        holdHelp: 'Інші принтери його не візьмуть, навіть той, чий стіл звільнять першим. Порядок черги не змінюється.',
+        heldToast: 'Зарезервовано для {{printer}}',
         title: 'Деталі завдання',
         pinned: 'Закріплено за {{printer}}',
         expected: 'Очікується на {{printer}}',

@@ -1790,6 +1790,15 @@ export default {
     nextInQueue: 'Volgende in wachtrij',
     alternative: 'Alternatief',
     alternativeHint: 'Eerste keus is {{model}}; deze printer neemt de taak over als er geen {{model}} vrij is.',
+    nextCard: {
+      timelineOn: 'tijdlijn: {{printer}}, {{time}}',
+      timelineHere: 'tijdlijn: hier, {{time}}',
+      offTimeline: 'niet op de tijdlijn',
+      onClearHere: 'Haal de plaat nu leeg en hij print hier.',
+      clearedNext: 'Plaat leeggehaald — start nu: {{name}}',
+      rowOnClear: 'Na leeghalen: {{printer}}',
+      rowOnClearHelp: 'Haal je de plaat van {{printer}} nu leeg, dan print deze taak daar, ook als de tijdlijn hem elders heeft.',
+    },
     clearPlateSuccess: 'Plaat vrijgegeven — klaar voor volgende afdruk',
     plateNumber: 'Plaat {{index}}',
     // Batch / quantity
@@ -2069,6 +2078,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'Als nu leeggehaald: {{name}}',
+      },
       listView: 'Lijst',
       timelineView: 'Tijdlijn',
       unassigned: 'Niet toegewezen',
@@ -2106,6 +2118,7 @@ export default {
       printerColumnHeader: 'Printer',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'Als de plaat nu wordt leeggehaald',
         pinned: 'Toegewezen aan deze printer',
         projected: 'Willekeurige printer — verwacht hier',
         printing: 'Print',
@@ -2151,6 +2164,14 @@ export default {
         pinnedElsewhere: 'Vastgezet op {{printer}} — wijzig dit in de taakdetails',
       },
       details: {
+        onClear: 'Haal je de plaat van {{printer}} nu leeg, dan print hij daar.',
+        onClearElsewhere: 'De tijdlijn heeft hem op {{printer}}: die verwacht dat die plaat eerst wordt leeggehaald.',
+        onClearHow: 'Een vrijgekomen printer neemt de eerste taak in de wachtrij die erop mag.',
+        keepOn: 'Op {{printer}} laten',
+        holdTo: 'Reserveren voor een printer',
+        holdButton: 'Reserveren',
+        holdHelp: 'Geen andere printer neemt hem, ook niet die waarvan de plaat eerst wordt leeggehaald. De volgorde blijft.',
+        heldToast: 'Gereserveerd voor {{printer}}',
         title: 'Taakdetails',
         pinned: 'Vastgezet op {{printer}}',
         expected: 'Verwacht op {{printer}}',

@@ -1779,6 +1779,15 @@ export default {
     nextInQueue: '次のキュー',
     alternative: '代替',
     alternativeHint: '第一候補は {{model}} です。空いている {{model}} がないとき、このプリンターがジョブを引き受けます。',
+    nextCard: {
+      timelineOn: 'タイムライン: {{printer}}、{{time}}',
+      timelineHere: 'タイムライン: ここ、{{time}}',
+      offTimeline: 'タイムライン外',
+      onClearHere: '今プレートを片付けると、ここで印刷されます。',
+      clearedNext: 'プレートを片付けました — 次に開始: {{name}}',
+      rowOnClear: '片付け後: {{printer}}',
+      rowOnClearHelp: '今 {{printer}} のプレートを片付けると、タイムラインで別の場所にあっても、このジョブはそこで印刷されます。',
+    },
     clearPlateSuccess: 'プレートをクリアしました — 次の印刷の準備完了',
     plateNumber: 'プレート {{index}}',
     // Batch / quantity
@@ -2052,6 +2061,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: '今片付けた場合: {{name}}',
+      },
       listView: 'リスト',
       timelineView: 'タイムライン',
       unassigned: '未割当',
@@ -2088,6 +2100,7 @@ export default {
       printerColumnHeader: 'プリンター',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: '今プレートを片付けた場合',
         pinned: 'このプリンターに割り当て',
         projected: '任意のプリンター — ここで実行予定',
         printing: '印刷中',
@@ -2133,6 +2146,14 @@ export default {
         pinnedElsewhere: '{{printer}} に固定中 — ジョブの詳細で変更できます',
       },
       details: {
+        onClear: '今 {{printer}} のプレートを片付けると、そこで印刷されます。',
+        onClearElsewhere: 'タイムラインでは {{printer}} にあります: そのプレートが先に片付けられると見込んでいます。',
+        onClearHow: '空いたプリンターは、キューの順番で最初に実行できるジョブを取ります。',
+        keepOn: '{{printer}} に残す',
+        holdTo: 'プリンター用に予約',
+        holdButton: '予約',
+        holdHelp: '他のプリンターは取りません。先にプレートを片付けたプリンターも同様です。キューの順番は変わりません。',
+        heldToast: '{{printer}} 用に予約しました',
         title: 'ジョブの詳細',
         pinned: '{{printer}} に固定',
         expected: '{{printer}} で予定',

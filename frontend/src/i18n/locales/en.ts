@@ -1792,6 +1792,15 @@ export default {
     nextInQueue: 'Next in queue',
     alternative: 'Alternative',
     alternativeHint: 'First choice is {{model}}; this printer takes the job when no {{model}} is free.',
+    nextCard: {
+      timelineOn: 'timeline: {{printer}} at {{time}}',
+      timelineHere: 'timeline: here at {{time}}',
+      offTimeline: 'not on the timeline',
+      onClearHere: 'Clear the plate now and it prints here.',
+      clearedNext: 'Plate cleared — starting next: {{name}}',
+      rowOnClear: 'Once cleared: {{printer}}',
+      rowOnClearHelp: 'Clear the plate on {{printer}} now and this job prints there, even if the timeline has it elsewhere.',
+    },
     clearPlateSuccess: 'Plate cleared — ready for next print',
     plateNumber: 'Plate {{index}}',
     // Batch / quantity
@@ -2071,6 +2080,9 @@ export default {
     },
     // Timeline view
     timeline: {
+      onClear: {
+        bar: 'If cleared now: {{name}}',
+      },
       listView: 'List',
       timelineView: 'Timeline',
       unassigned: 'Unassigned',
@@ -2108,6 +2120,7 @@ export default {
       printerColumnHeader: 'Printer',
       // Fork: forecast placement, legend and drag and drop
       legend: {
+        onClear: 'If the plate is cleared now',
         pinned: 'Assigned to this printer',
         projected: 'Any printer — expected here',
         printing: 'Printing',
@@ -2153,6 +2166,14 @@ export default {
         pinnedElsewhere: 'Pinned to {{printer}} — change it in the job\'s details',
       },
       details: {
+        onClear: 'Clear the plate on {{printer}} now and it prints there.',
+        onClearElsewhere: 'The timeline has it on {{printer}}: it expects that plate to be cleared first.',
+        onClearHow: 'A freed printer takes the first job in the queue order that may run on it.',
+        keepOn: 'Keep on {{printer}}',
+        holdTo: 'Hold for a printer',
+        holdButton: 'Hold',
+        holdHelp: 'No other printer takes it, not even the one whose plate is cleared first. The queue order stays.',
+        heldToast: 'Held for {{printer}}',
         title: 'Job details',
         pinned: 'Pinned to {{printer}}',
         expected: 'Expected on {{printer}}',

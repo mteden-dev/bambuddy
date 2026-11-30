@@ -59,6 +59,11 @@ export interface QueueJobDetailsProps {
   reservation?: QueueJobReservation | null;
   /** Hand the job back to any printer of its model. */
   onReleaseReservation?: () => void;
+  /** Fork: a printer that starts this job once its finished plate is cleared now, when the timeline has it elsewhere. */
+  onClear?: { printerId: number; printer: string } | null;
+  /** Fork: printers this "Any" job may be held for (no other printer takes it then). */
+  holdChoices?: Printer[];
+  onHold?: (printerId: number) => void;
   /** A running print's progress (0-100). */
   progress?: number | null;
   /** Why the job is not on the timeline, worded for the user. */
@@ -116,6 +121,9 @@ export function QueueJobDetails({
   variant,
   reservation,
   onReleaseReservation,
+  onClear,
+  holdChoices = [],
+  onHold,
   progress,
   heldReason,
   pinChoices,
@@ -149,6 +157,19 @@ export function QueueJobDetails({
   // refresh every 30 s must not undo a choice being made.
   const [picked, setPicked] = useState<number | null>(null);
   const choice = picked != null && pinChoices.some((p) => p.id === picked) ? picked : defaultChoice;
+  // Fork: holding a job with alternatives, which cannot be pinned. Defaults to
+  // where the timeline has it, so "keep it there" is one tap.
+  const defaultHold =
+    (expected && holdChoices.some((p) => p.id === expected.printerId) && expected.printerId) ||
+    holdChoices[0]?.id ||
+    null;
+  const [holdPicked, setHoldPicked] = useState<number | null>(null);
+  const holdChoice = holdPicked != null && holdChoices.some((p) => p.id === holdPicked) ? holdPicked : defaultHold;
+  const keepOnExpected =
+    onClear && onHold && expected && expected.printerId !== onClear.printerId
+    && holdChoices.some((p) => p.id === expected.printerId)
+      ? expected.printerId
+      : null;
 
   const dialogRef = useRef<HTMLDivElement>(null);
   // A sheet on a phone: Back closes it.
@@ -325,6 +346,38 @@ export function QueueJobDetails({
           )}
         </div>
 
+        {/* Fork: a printer whose plate, cleared now, starts this job, though the
+            timeline has it elsewhere: said up front, with a way to keep it there. */}
+        {!isPrinting && onClear && (
+          <div
+            className="mx-4 sm:mx-5 mb-4 flex flex-wrap items-center gap-3 rounded-lg px-3 py-2 border border-dashed border-amber-400/70 bg-amber-500/10"
+            data-testid="queue-job-on-clear"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-500 dark:text-amber-300" aria-hidden />
+            {/* On a phone the button goes below the words rather than squeezing them. */}
+            <div className="min-w-[12rem] flex-1">
+              <div className="text-sm text-white">{t('queue.timeline.details.onClear', { printer: onClear.printer })}</div>
+              <div className="text-xs text-bambu-gray">
+                {expected
+                  ? t('queue.timeline.details.onClearElsewhere', { printer: nameOf(expected.printerId) })
+                  : t('queue.timeline.details.onClearHow')}
+              </div>
+            </div>
+            {keepOnExpected != null && onHold && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onHold(keepOnExpected)}
+                disabled={!canModify}
+                title={!canModify ? t('queue.timeline.details.noPermission') : undefined}
+              >
+                <Lock className="w-4 h-4" />
+                {t('queue.timeline.details.keepOn', { printer: nameOf(keepOnExpected) })}
+              </Button>
+            )}
+          </div>
+        )}
+
         {/* Held for a printer (fork): firm (waits for it), the planner's soft
             choice, or a soft choice that gave way to another printer. Each
             with its own icon and words, never the colour alone. */}
@@ -387,7 +440,39 @@ export function QueueJobDetails({
         {!isPrinting && onPin && (
           <div className="px-4 sm:px-5 pb-4 space-y-2" data-testid="queue-job-pin">
             {hasAlternatives ? (
-              <p className="text-xs text-bambu-gray">{t('queue.timeline.details.alternatives')}</p>
+              <>
+                <p className="text-xs text-bambu-gray">{t('queue.timeline.details.alternatives')}</p>
+                {/* Fork: such a job cannot be pinned; holding it for a printer keeps it there. */}
+                {!pinned && onHold && holdChoices.length > 0 && reservation?.kind !== 'firm' && (
+                  <div className="space-y-2" data-testid="queue-job-hold-choice">
+                    <div className="text-xs font-medium text-bambu-gray">{t('queue.timeline.details.holdTo')}</div>
+                    <div className="flex gap-2">
+                      <select
+                        value={holdChoice ?? ''}
+                        onChange={(e) => setHoldPicked(Number(e.target.value))}
+                        disabled={!canModify}
+                        aria-label={t('queue.timeline.details.holdTo')}
+                        className="flex-1 min-w-0 px-3 py-2 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:outline-none"
+                      >
+                        {holdChoices.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        onClick={() => holdChoice != null && onHold(holdChoice)}
+                        disabled={!canModify || holdChoice == null}
+                        title={!canModify ? t('queue.timeline.details.noPermission') : undefined}
+                      >
+                        <Lock className="w-4 h-4" />
+                        {t('queue.timeline.details.holdButton')}
+                      </Button>
+                    </div>
+                    <p className="text-[11px] text-bambu-gray/80">{t('queue.timeline.details.holdHelp')}</p>
+                  </div>
+                )}
+              </>
             ) : (
               <>
                 <div className="text-xs font-medium text-bambu-gray">
