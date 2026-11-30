@@ -122,6 +122,8 @@ describe('translateWaitingReason', () => {
     ['No available P1S printers in Garage', 'Brak dostępnych drukarek P1S w lokalizacji Garage'],
     ['No P1S has a 0.6mm nozzle: Lewa (0.4mm), Prawa (no nozzle mounted)', 'Żadna drukarka P1S nie ma dyszy 0.6 mm: Lewa (0.4mm), Prawa (brak dyszy na głowicy)'],
     ['Lewa is not accepting files — Bambuddy will retry automatically', 'Lewa nie przyjmuje plików — Bambuddy sam spróbuje ponownie'],
+    // Fork: the whole queue's staggered start (services/start_stagger).
+    ['Staggered start: starts in 4 min (2 per 5 min)', 'Start rozłożony w czasie: ruszy za 4 min (2 na 5 min)'],
   ];
 
   it.each(cases)('%s', async (reason, expected) => {

@@ -48,6 +48,9 @@ function details(t: T, c: DecisionCandidate, printerName: (id: number) => string
     out.push(t(`${KEY}.details.preferred`, { printer: printerName(d.preferred) }));
   }
   if (typeof d.sooner_by_min === 'number') out.push(t(`${KEY}.details.soonerBy`, { min: d.sooner_by_min }));
+  if (typeof d.recent_starts === 'number' && typeof d.interval_min === 'number') {
+    out.push(t(`${KEY}.details.recentStarts`, { min: d.interval_min, count: d.recent_starts }));
+  }
   return out;
 }
 

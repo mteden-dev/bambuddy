@@ -568,6 +568,11 @@ class AppSettings(BaseModel):
     stagger_interval_minutes: int = Field(
         default=5, ge=1, le=60, description="Minutes between staggered printer groups"
     )
+    # Fork (services/start_stagger): the scheduler itself keeps to the two numbers above.
+    queue_stagger_enabled: bool = Field(
+        default=False,
+        description="Start at most stagger_group_size queued prints in any stagger_interval_minutes window",
+    )
 
     # Finance budget window settings
     billing_enabled: bool = Field(
@@ -1077,6 +1082,7 @@ class AppSettingsUpdate(BaseModel):
     confirm_default_good_on_plate_clear: bool | None = None
     stagger_group_size: int | None = Field(default=None, ge=1, le=50)
     stagger_interval_minutes: int | None = Field(default=None, ge=1, le=60)
+    queue_stagger_enabled: bool | None = None  # fork: services/start_stagger
     billing_enabled: bool | None = None
     printer_kill_switch_enabled: bool | None = None
     billing_completed_energy: bool | None = None

@@ -19,7 +19,8 @@ export function isBusyOnlyWaitingReason(reason: string | null | undefined): bool
   return reason
     .split(' | ')
     .map(part => part.trim())
-    .every(part => part.startsWith('Busy:'));
+    // Fork: a job waiting its turn to start (services/start_stagger) needs nobody either.
+    .every(part => part.startsWith('Busy:') || part.startsWith('Staggered start:'));
 }
 
 const FILAMENT_PREFIX = 'Waiting for filament: ';

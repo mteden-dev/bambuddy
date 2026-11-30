@@ -223,6 +223,20 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     użytkownika bez ruszania kolejności). Lista drukarki (`GET /queue/?printer_id=`,
     `/bulk/printer-queues`) obejmuje też zadania „Dowolna”, które mają wersję dla jej modelu
     (wcześniej H2S nie widziała zadania „Dowolna P1S / H2S”, choć oś stawiała je na niej),
+  - **start rozłożony w czasie dla całej kolejki** (`services/start_stagger.py`): upstreamowy
+    „Start rozłożony w czasie” (#752) tylko przesuwa `scheduled_time` partii wysłanej z okna druku
+    na kilka drukarek; scheduler nie rozkładał niczego, więc 30.11.2026 pięć płyt wyczyszczonych
+    w minutę dało pięć startów w 55 s. Przełącznik „Rozkładaj każdy start z kolejki”
+    (`queue_stagger_enabled`, domyślnie wyłączony) w Ustawienia → Kolejka sprawia, że scheduler
+    uruchamia najwyżej `stagger_group_size` wydruków w każdym oknie `stagger_interval_minutes`
+    (te same dwie liczby co w oknie druku), niezależnie od tego, co je uruchamia. Start to zadanie
+    z `started_at` w oknie, zadanie w trakcie wysyłania (`dispatching_at` / `_inflight`) i zadanie
+    wybrane w tym przebiegu; liczone z bazy w każdym przebiegu, więc restart nie otwiera bramki.
+    Wydruki uruchomione poza kolejką się nie liczą. Zadanie ponad limit zostaje na swoim miejscu
+    (przypięte trzyma drukarkę, „Dowolna” nie dostaje drukarki w tym przebiegu) z powodem
+    `Staggered start: starts in N min (G per M min)` („Start rozłożony w czasie: ruszy za N min”),
+    który czyta się jak „Busy”: bez powiadomienia, a prognoza zostawia zadanie na pasie. W śladzie
+    decyzji kod `staggered_start` (fakty `starts_at`, `recent_starts`),
   - **szpule slotów** (licznik filamentu bez numerów, tagów i QR): rolka w slocie AMS bez
     przypisanej szpuli świeci się na karcie drukarki (niebieski pierścień i plakietka „NOWA”);
     nic nie świeci, dopóki karta nie zna trybu magazynu i przypisań slotów. Pod rzędem AMS jedna

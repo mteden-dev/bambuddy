@@ -43,6 +43,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.core.printer_scope import PrinterScope, resolve_user_id_printer_scope
 from backend.app.models.print_queue import PrintQueueItem, PrintQueueVariant
 from backend.app.models.printer import Printer
+from backend.app.services.start_stagger import is_stagger_reason
 from backend.app.utils.printer_models import is_gcode_compatible, normalize_printer_model
 
 if TYPE_CHECKING:
@@ -577,7 +578,8 @@ def is_filament_hold_reason(reason: str | None) -> bool:
 
 
 def _is_busy_only(reason: str) -> bool:
-    return all(part.strip().startswith("Busy:") for part in reason.split(" | "))
+    # A job waiting its turn to start (services/start_stagger) stays on its lane too.
+    return all(part.strip().startswith("Busy:") or is_stagger_reason(part) for part in reason.split(" | "))
 
 
 # The scheduler's wording for a pinned job whose printer waits for someone to
