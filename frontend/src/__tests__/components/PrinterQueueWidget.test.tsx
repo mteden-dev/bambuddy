@@ -273,6 +273,21 @@ describe('PrinterQueueWidget: the spool the next job still needs (fork)', () => 
     expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
   });
 
+  it('says the spool loaded for the next job is too light, while the plate waits', async () => {
+    const next = {
+      ...mockQueueItems[0],
+      manual_start: false,
+      waiting_reason: 'Waiting for plate confirmation: X1 Carbon | Short of filament: PETG #408002 (112 g needed, 83 g left)',
+    };
+    server.use(http.get('/api/v1/queue/', () => HttpResponse.json([next, mockQueueItems[1]])));
+    render(<PrinterQueueWidget printerId={1} />);
+    const line = await screen.findByTestId('printer-queue-widget-to-load');
+    expect(line).toHaveTextContent('Short of filament: PETG');
+    expect(line).toHaveTextContent('112 g needed, 83 g left');
+    expect(screen.getByTestId('printer-queue-widget')).toHaveAttribute('data-filament', 'missing');
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+  });
+
   it('says a held job whose spool is loaded waits for Start, not that something is missing', async () => {
     const held = {
       ...mockQueueItems[0],

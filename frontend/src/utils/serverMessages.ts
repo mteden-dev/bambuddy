@@ -67,6 +67,9 @@ const nozzleSides: Fix = (v, t) =>
   v.replace(/\(left nozzle\)/g, t(`${W}.leftNozzle`)).replace(/\(right nozzle\)/g, t(`${W}.rightNozzle`));
 const drying: Fix = (v, t) => v.replace(/\(drying\)/g, t(`${W}.drying`));
 const needs: Fix = (v, t) => nozzleSides(v.replace(/\(needs /g, `(${t(`${W}.needsWord`)} `), t);
+// Fork: "(112 g needed, 83 g left)" after each filament a spool is too light for.
+const shortAmounts: Fix = (v, t) =>
+  nozzleSides(v.replace(/\((\d+) g needed, (\d+) g left\)/g, (_m, need: string, left: string) => t(`${W}.shortAmounts`, { need, left })), t);
 const nozzles: Fix = (v, t) =>
   v.replace(/no nozzle mounted/g, t(`${W}.noNozzleMounted`)).replace(/, rack /g, `, ${t(`${W}.rack`)} `);
 
@@ -87,6 +90,8 @@ const SHAPES: Shape[] = [
   { re: /^Waiting for filament: (?<printers>.+)$/, key: 'filament', fix: { printers: needs } },
   { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: nozzleSides } },
   { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: nozzleSides } },
+  // Fork: the next job's spool is loaded but too light for it (print_scheduler ``_SHORT_AHEAD_PREFIX``).
+  { re: /^Short of filament: (?<filaments>.+)$/, key: 'short', fix: { filaments: shortAmounts } },
   // Fork: a filament hold whose spool is now loaded, on a printer that could start it (print_scheduler).
   { re: /^Filament loaded — press Start$/, key: 'filamentLoaded' },
   { re: /^Waiting on (?<sensor>.+)$/, key: 'sensor' },

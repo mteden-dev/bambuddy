@@ -46,6 +46,15 @@ describe('filamentToLoad (fork)', () => {
     );
   });
 
+  it('finds a spool too light for the next job', () => {
+    expect(
+      filamentToLoad(
+        next({ waiting_reason: 'Waiting for plate confirmation: 005 | Short of filament: PETG #408002 (112 g needed, 83 g left)' }),
+        t,
+      ),
+    ).toBe('serverMessages.waiting.short');
+  });
+
   it('has nothing to say when nothing is missing, or for a held job (queueHold says that)', () => {
     expect(filamentToLoad(next({ waiting_reason: 'Busy: 003' }), t)).toBeNull();
     expect(filamentToLoad(next({}), t)).toBeNull();

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 import zipfile
@@ -770,6 +771,35 @@ def _needs_clause(reason: str | None) -> str | None:
         if part.startswith(_UNMATCHED_HOLD_PREFIX):
             return part
     return None
+
+
+# Fork: the job next in line on a busy printer has its filament loaded, but the
+# spool holds less than the plate takes ("Short of filament: PETG #408002 (112 g
+# needed, 83 g left)"). Said while the printer prints or waits for its plate, so
+# a fuller spool goes in before the deficit gate stages the job (CUSTOM_FORK.md).
+_SHORT_AHEAD_PREFIX = "Short of filament: "
+_SHORT_AMOUNTS = re.compile(r" \(\d+ g needed, \d+ g left\)")
+
+
+def _short_clause(reason: str | None) -> str | None:
+    """The "Short of filament: …" part of a waiting reason, or None."""
+    for part in (reason or "").split(" | "):
+        if part.startswith(_SHORT_AHEAD_PREFIX):
+            return part
+    return None
+
+
+def _filament_asks(reason: str | None) -> set[str]:
+    """Fork: the filament a waiting reason asks someone to load, by filament, not by grams.
+
+    A spool's grams on record change while it waits (usage is booked at the
+    end of a print), and a notification per changed gram would be noise.
+    """
+    asks: set[str] = set()
+    for part in (reason or "").split(" | "):
+        if part.startswith((_UNMATCHED_HOLD_PREFIX, _SHORT_AHEAD_PREFIX)):
+            asks.add(_SHORT_AMOUNTS.sub("", part))
+    return asks
 
 
 @dataclass(frozen=True)
@@ -2102,9 +2132,13 @@ class PrintScheduler:
                 # Busy-only and empty are the same thing here: neither is the
                 # queue asking the user for anything.
                 was_asking = bool(item.waiting_reason) and not self._is_busy_only(item.waiting_reason)
+                # Fork: a filament to load (a spool missing or too light) that the
+                # old reason did not ask for is a new ask, even on a job already
+                # waiting for its plate: that is when it must be said.
+                newly_wanted = _filament_asks(reason) - _filament_asks(item.waiting_reason)
                 item.waiting_reason = reason
                 await db.commit()
-                if not notify or not reason or was_asking or self._is_busy_only(reason):
+                if not notify or not reason or (was_asking and not newly_wanted) or self._is_busy_only(reason):
                     return
                 try:
                     job_name = await self._get_job_name(db, item)
@@ -2145,6 +2179,12 @@ class PrintScheduler:
                 added to the reason (" | Needs PETG #408002"), in time to load
                 it while the printer finishes. Only the first: the jobs behind
                 it wait for that one, and a spool may be swapped in between.
+
+                With every slot loaded, the spools are weighed as the deficit
+                gate will weigh them, and a spool too light for the plate is
+                added the same way (" | Short of filament: PETG #408002 (112 g
+                needed, 83 g left)"): the gate would otherwise stage the job
+                only once the plate was confirmed.
                 """
                 pid = item.printer_id
                 if pid is None or pid in filament_looked:
@@ -2155,10 +2195,20 @@ class PrintScheduler:
                 except Exception as e:
                     logger.debug("Queue item %s: filament look-ahead failed: %s", item.id, e)
                     return reason
-                if not missing:
+                if missing:
+                    dpass.current.note(needs_loading=missing)  # fork: decision trace
+                    return f"{reason} | {_UNMATCHED_HOLD_PREFIX}{', '.join(missing)}"
+                if missing is None:
                     return reason
-                dpass.current.note(needs_loading=missing)  # fork: decision trace
-                return f"{reason} | {_UNMATCHED_HOLD_PREFIX}{', '.join(missing)}"
+                try:
+                    short = await self._short_filament(db, item)
+                except Exception as e:
+                    logger.debug("Queue item %s: filament weight look-ahead failed: %s", item.id, e)
+                    return reason
+                if not short:
+                    return reason
+                dpass.current.note(short_ahead=short)  # fork: decision trace
+                return f"{reason} | {_SHORT_AHEAD_PREFIX}{', '.join(short)}"
 
             # Defense-in-depth (#1157): augment busy_printers with any printer
             # still in its post-dispatch hold window. Empirically, the DB seed
@@ -4842,6 +4892,44 @@ class PrintScheduler:
         every slot the plate prints has one), and None is no evidence: no
         printer, no status, no trays reported, no readable 3MF.
         """
+        found = await self._filament_on_printer_now(db, item)
+        if found is None:
+            return None
+        mapping, required = found
+        missing = _unresolved_required(required, mapping)
+        return [_describe_filament(req, "nozzle_id") for req in missing]
+
+    async def _short_filament(self, db: AsyncSession, item: PrintQueueItem) -> list[str] | None:
+        """Fork: the loaded spools too light for ``item`` on its printer now, or None when there is no saying.
+
+        The deficit gate's answer (same margin, every slot on its own spool when
+        the farm checks per slot), asked ahead of it by the queue pass about the
+        job next in line on a busy printer. Each entry reads "PETG #408002 (112
+        g needed, 83 g left)", the needed grams with the margin. A slot whose
+        spool weight is not on record says nothing, as at the gate.
+        """
+        found = await self._filament_on_printer_now(db, item)
+        if found is None:
+            return None
+        mapping, required = found
+        deficits = await compute_deficit_for_queue_item(db, item, ams_mapping=mapping)
+        by_slot = {req.get("slot_id"): req for req in required}
+        short: list[str] = []
+        for d in deficits:
+            if d.remaining_grams is None:
+                continue
+            what = _describe_filament(by_slot.get(d.slot_id) or {"type": d.filament_type}, "nozzle_id")
+            line = f"{what} ({round(d.required_grams)} g needed, {round(d.remaining_grams)} g left)"
+            if line not in short:  # two of the file's slots on one spool
+                short.append(line)
+        return short
+
+    async def _filament_on_printer_now(self, db: AsyncSession, item: PrintQueueItem) -> tuple[list, list[dict]] | None:
+        """Fork: the tray mapping ``item`` would get on its printer now and the filament it prints.
+
+        What :meth:`_missing_filament` and :meth:`_short_filament` judge. None
+        is no evidence: no printer, no status, no trays reported, no readable 3MF.
+        """
         if item.skip_filament_check or not item.printer_id:
             return None
         status = printer_manager.get_status(item.printer_id)
@@ -4873,8 +4961,7 @@ class PrintScheduler:
             required = _forced_override_requirements(item)
             if not required:
                 return None
-        missing = _unresolved_required(required, mapping)
-        return [_describe_filament(req, "nozzle_id") for req in missing]
+        return mapping, required
 
     async def _force_file_colors(self) -> None:
         """Fork: with ``require_file_colors`` on, every pending job asks for its file's colours.
@@ -9568,6 +9655,8 @@ class PrintScheduler:
 
         if deficit:
             dec.finish("blocked", "filament_short", f"{len(deficit)} slot(s) short: staged for a manual start")
+            # Fork: said already while the job waited for its printer (with_filament_need).
+            already_said = _short_clause(item.waiting_reason) is not None
             item.filament_short = True
             item.manual_start = True
             await db.commit()
@@ -9578,6 +9667,8 @@ class PrintScheduler:
                 item.id,
                 len(deficit),
             )
+            if already_said:
+                return True
             try:
                 await notification_service.on_queue_job_waiting(
                     job_name=job_name,

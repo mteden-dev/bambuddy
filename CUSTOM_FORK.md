@@ -273,6 +273,20 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     Blokady za krótką szpulę (`filament_short`), zadań wstrzymanych celowo i „Dowolna” bez
     drukarki to nie dotyczy. W śladzie decyzji fakty `needs_loading` i `filament_hold`. Toast po
     Starcie mówi, że kolejka wyśle wydruk, gdy drukarka będzie wolna (sprawdza co 30 s),
+  - **za lekka szpula powiedziana z wyprzedzeniem**: gramy liczyła tylko blokada `filament_short`
+    przy wysyłce, czyli po potwierdzeniu płyty: 30.11.2026 na 005 następne zadanie (9mm Bottom,
+    106 g zielonego PETG) czekało na płytę przy zielonej szpuli z 83 g i nic tego nie mówiło
+    (planer wiedział, `spool=change`). Teraz, gdy przy tym samym pierwszym przypiętym zadaniu
+    drukarki, która drukuje albo czeka na płytę, wszystkie sloty mają tray, szpule są ważone jak
+    przy blokadzie (`_short_filament` → `compute_deficit_for_queue_item` z mapowaniem z wyprzedzenia,
+    ten sam zapas % i „każdy slot na swojej szpuli”), a za lekka dopisuje się do powodu:
+    `… | Short of filament: PETG #408002 (112 g needed, 83 g left)` („Za mało filamentu na
+    szpuli: … (potrzeba 112 g, zostało 83 g)”, gramy z zapasem). Karta drukarki pokazuje to na
+    czerwono, toast po „płyta pusta” ostrzega, że zadanie samo nie ruszy. Powiadomienie idzie
+    raz, także gdy zadanie już czekało na płytę (nowa prośba o filament w powodzie, porównywana
+    bez gramów: `_filament_asks`), a blokada, która potem wstrzyma zadanie, drugiego nie wysyła.
+    Ważone jest tylko to pierwsze zadanie, ze stanem szpul na teraz (zużycie trwającego druku
+    księguje się po jego końcu). Fakt w śladzie decyzji: `short_ahead`.
   - **szpule slotów** (licznik filamentu bez numerów, tagów i QR): rolka w slocie AMS bez
     przypisanej szpuli świeci się na karcie drukarki (niebieski pierścień i plakietka „NOWA”);
     nic nie świeci, dopóki karta nie zna trybu magazynu i przypisań slotów. Pod rzędem AMS jedna

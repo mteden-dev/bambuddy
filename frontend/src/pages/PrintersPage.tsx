@@ -187,7 +187,7 @@ import { AMSHistoryModal } from '../components/AMSHistoryModal';
 import { AmsBackupModal } from '../components/AmsBackupModal';
 import { HeaterHistoryModal } from '../components/HeaterHistoryModal';
 import type { HeaterSensorKind, PrintQueueItem, QueueForecast } from '../api/client';
-import { queueHold } from '../utils/queueHold';
+import { filamentToLoad, queueHold } from '../utils/queueHold';
 import { queueItemDisplayName } from '../utils/queueItemName';
 import { nextQueueItemFor, takesIfClearedNow } from '../utils/queueOnClear';
 import { SHARED_FORECAST_KEY } from '../hooks/useSharedQueueForecast';
@@ -3057,8 +3057,11 @@ function PrinterCard({
       const next = (takes && queued?.find((item) => item.id === takes.itemId && item.status === 'pending'))
         || nextQueueItemFor(fitting, forecast, printer.id);
       const hold = next ? queueHold(next, t) : null;
-      if (next && hold) {
-        showToast(t('queue.hold.afterClear', { name: queueItemDisplayName(next), reason: hold.text }), 'warning');
+      // Fork: a spool missing or too light for it, which the queue holds it for
+      // once it is its turn (the card says so in red while the plate waits).
+      const toLoad = next && !hold ? filamentToLoad(next, t) : null;
+      if (next && (hold || toLoad)) {
+        showToast(t('queue.hold.afterClear', { name: queueItemDisplayName(next), reason: hold?.text ?? toLoad }), 'warning');
       } else if (next) {
         // Fork: say what starts now, so nothing prints that nobody expected.
         showToast(t('queue.nextCard.clearedNext', { name: queueItemDisplayName(next) }));

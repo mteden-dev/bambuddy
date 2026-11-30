@@ -110,6 +110,12 @@ describe('translateWaitingReason', () => {
     ['Waiting for filament: Lewa (needs PLA (Red)); Prawa (needs PETG)', 'Czeka na filament: Lewa (potrzebuje PLA (Red)); Prawa (potrzebuje PETG)'],
     ['No matching material/color. Waiting on PETG #408002', 'Brak pasującego materiału/koloru. Czeka na PETG #408002'],
     ['Needs PETG #408002 (left nozzle)', 'Potrzebny filament: PETG #408002 (lewa dysza)'],
+    // Fork: the next job's spool is loaded but too light for it (print_scheduler).
+    ['Short of filament: PETG #408002 (112 g needed, 83 g left)', 'Za mało filamentu na szpuli: PETG #408002 (potrzeba 112 g, zostało 83 g)'],
+    [
+      'Waiting for plate confirmation: 005 | Short of filament: PETG #408002 (left nozzle) (112 g needed, 83 g left)',
+      'Czeka na potwierdzenie pustej płyty: 005 | Za mało filamentu na szpuli: PETG #408002 (lewa dysza) (potrzeba 112 g, zostało 83 g)',
+    ],
     ['Waiting on Enclosure Door', 'Czeka na: Enclosure Door'],
     ['Its owner no longer has access to this printer — move it to another printer', 'Właściciel nie ma już dostępu do tej drukarki — przenieś zadanie na inną drukarkę'],
     ['Every file for this job has been deleted — add a file back or remove the item', 'Wszystkie pliki tego zadania usunięto — dodaj plik z powrotem albo usuń zadanie'],
