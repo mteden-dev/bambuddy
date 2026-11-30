@@ -42,6 +42,7 @@ from backend.app.schemas.maintenance import (
     PrinterMaintenanceResponse,
     PrinterMaintenanceUpdate,
 )
+from backend.app.services import printer_hours  # fork: hours copied from the printer
 from backend.app.services.export import ExportService
 from backend.app.services.notification_service import notification_service
 from backend.app.utils.http import build_content_disposition
@@ -317,7 +318,8 @@ async def get_printer_total_hours(db: AsyncSession, printer_id: int) -> float:
     offset = row[1] or 0.0
 
     runtime_hours = runtime_seconds / 3600.0
-    return runtime_hours + offset
+    # fork: the offset may be negative (hours set below Bambuddy's own count), never the total
+    return max(0.0, runtime_hours + offset)
 
 
 async def _printer_models_present(db: AsyncSession) -> set[str]:
@@ -668,11 +670,15 @@ async def _get_printer_maintenance_internal(
     if commit:
         await db.commit()
 
+    hours_set = (await printer_hours.read_hours_set(db)).get(printer_id)  # fork: hours copied from the printer
+
     return PrinterMaintenanceOverview(
         printer_id=printer_id,
         printer_name=printer.name,
         printer_model=printer.model,
         total_print_hours=total_hours,
+        hours_set_at=hours_set.at if hours_set else None,  # fork
+        hours_set_total=hours_set.total if hours_set else None,  # fork
         maintenance_items=maintenance_items,
         due_count=due_count,
         warning_count=warning_count,
@@ -1172,7 +1178,7 @@ async def get_maintenance_summary(
 @router.patch("/printers/{printer_id}/hours")
 async def set_printer_hours(
     printer_id: int,
-    total_hours: float,
+    total_hours: float = Query(ge=0, le=1_000_000),  # fork: was any float, a negative one gave offset 0
     db: AsyncSession = Depends(get_db, scope="function"),
     _: User | None = RequirePrinterPermissionIfAuthEnabled(Permission.MAINTENANCE_UPDATE),
 ):
@@ -1181,6 +1187,11 @@ async def set_printer_hours(
     The offset is calculated as: offset = total_hours - runtime_hours
     Where runtime_hours comes from the runtime_seconds counter that tracks
     actual machine active time (RUNNING state only — paused time excluded, #1521).
+
+    Fork: the offset may go below zero, so the hours copied from the printer's
+    own counter hold even when Bambuddy counted more (heating and calibration
+    count as RUNNING). When it happened is kept for the card and the queue's
+    "Why?" (services/printer_hours).
     """
     # Get printer
     result = await db.execute(select(Printer).where(Printer.id == printer_id))
@@ -1192,7 +1203,8 @@ async def set_printer_hours(
     runtime_hours = (printer.runtime_seconds or 0) / 3600.0
 
     # Calculate needed offset
-    printer.print_hours_offset = max(0, total_hours - runtime_hours)
+    printer.print_hours_offset = total_hours - runtime_hours  # fork: no max(0, ...), see above
+    hours_set = await printer_hours.record_hours_set(db, printer_id, total_hours)  # fork
 
     await db.commit()
 
@@ -1225,4 +1237,5 @@ async def set_printer_hours(
         "total_hours": total_hours,
         "runtime_hours": runtime_hours,
         "offset_hours": printer.print_hours_offset,
+        "hours_set_at": hours_set.at,  # fork
     }

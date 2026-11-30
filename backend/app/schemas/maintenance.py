@@ -123,6 +123,10 @@ class PrinterMaintenanceOverview(BaseModel):
     printer_name: str
     printer_model: str | None  # For model-specific documentation links
     total_print_hours: float
+    # Fork: when the hours were last set by hand (copied from the printer's own
+    # counter) and the total they were set to; null while Bambuddy's count stands.
+    hours_set_at: datetime | None = None
+    hours_set_total: float | None = None
     maintenance_items: list[MaintenanceStatus]
     due_count: int
     warning_count: int

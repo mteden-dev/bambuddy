@@ -30,9 +30,27 @@ function list(value: unknown): string {
 }
 
 /** The few details worth a line on a phone, in the user's words. */
-function details(t: T, c: DecisionCandidate, printerName: (id: number) => string): string[] {
+function details(
+  t: T,
+  c: DecisionCandidate,
+  printerName: (id: number) => string,
+  language: string,
+  byHours: boolean,
+): string[] {
   const d = c.detail ?? {};
   const out: string[] = [];
+  // The hours an "Any model" job orders printers by: copied from the printer on a day, or Bambuddy's own count.
+  if (byHours && typeof d.hours === 'number') {
+    const set = typeof d.hours_set_at === 'string' ? parseUTCDate(d.hours_set_at) : null;
+    out.push(
+      set
+        ? t(`${KEY}.details.hoursSet`, {
+            hours: Math.round(d.hours),
+            date: set.toLocaleDateString(language, { day: 'numeric', month: 'numeric' }),
+          })
+        : t(`${KEY}.details.hoursCounted`, { hours: Math.round(d.hours) }),
+    );
+  }
   if (typeof d.remaining_min === 'number') out.push(t(`${KEY}.details.remaining`, { min: d.remaining_min }));
   if (typeof d.by_item === 'number') out.push(t(`${KEY}.details.byItem`, { id: d.by_item }));
   if (d.missing != null) out.push(t(`${KEY}.details.missing`, { list: list(d.missing) }));
@@ -66,6 +84,9 @@ function VerdictIcon({ verdict }: { verdict: string }) {
 
 function Decision({ d, printers, t, language }: { d: QueueDecision; printers: Printer[]; t: T; language: string }) {
   const printerName = (id: number) => printers.find((p) => p.id === id)?.name ?? `#${id}`;
+  // Printer hours only say something where the printer order went by them.
+  const order = d.facts?.model_dispatch_order;
+  const byHours = order !== 'least_recently_used' && order !== 'priority';
   const nameOf = (c: DecisionCandidate) => (c.id != null && !c.name.includes('→') ? printerName(c.id) : c.name);
   // The server's own line only where it says more than the code: why a job waits, or what went wrong.
   const summary =
@@ -89,7 +110,7 @@ function Decision({ d, printers, t, language }: { d: QueueDecision; printers: Pr
       {d.candidates.length > 0 && (
         <ul className="mt-1 space-y-0.5">
           {d.candidates.map((c, i) => {
-            const extra = details(t, c, printerName);
+            const extra = details(t, c, printerName, language, byHours);
             return (
               <li key={i} className="flex items-start gap-1.5 text-xs min-w-0">
                 <VerdictIcon verdict={c.verdict} />

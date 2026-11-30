@@ -204,6 +204,9 @@ import { SkipObjectsModal, SkipObjectsIcon } from '../components/SkipObjectsModa
 import { PrintModal } from '../components/PrintModal';
 import { PrintFromLibraryModal } from '../components/PrintFromLibraryModal';
 import { PrinterInfoModal } from '../components/PrinterInfoModal';
+// Fork: copy a printer's hours from its own counter
+import { PrinterHoursDialog } from '../components/PrinterHoursDialog';
+import { hoursSetDay, hoursSinceSet } from '../utils/printerHours';
 import { FeedDirectionModal } from '../components/FeedDirectionModal';
 import { plateCheckFailureText } from '../utils/plateCheck';
 import { ams3hDryerGridColumns, ams3hSlotGridPlacement, amsUnitSlotCount, isAms3hUnit, rackExternalLabel, amsHasLoadedTray, getAmsLabel, getEmptySlotKind, getGlobalTrayId, getFillBarColor, getSpoolmanFillLevel, getFallbackSpoolTag, installedNozzleDiameters, isAmsHtUnit, isBambuLabSpool, trayForSlot, resolveSlotNozzleDiameter, resolveSlotExtruder, formatSlotLabel, slotPresetDescribesTray, FTS_INLET_SIDE } from '../utils/amsHelpers';
@@ -1249,6 +1252,9 @@ interface PrinterMaintenanceInfo {
   due_count: number;
   warning_count: number;
   total_print_hours: number;
+  // Fork: when the hours were copied from the printer, and to what
+  hours_set_at?: string | null;
+  hours_set_total?: number | null;
 }
 
 // Status summary bar component - uses queryClient to read cached statuses
@@ -2200,7 +2206,7 @@ function PrinterCard({
   aiLastError?: string | null;
   aiLastErrorCode?: string | null;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -2248,6 +2254,9 @@ function PrinterCard({
   const [showPrinterInfo, setShowPrinterInfo] = useState(false);
   const [showDiagnostic, setShowDiagnostic] = useState(false);
   const closePrinterInfo = useCallback(() => setShowPrinterInfo(false), []);
+  // Fork: the print hours dialog, opened from the hours on the card or in Printer info.
+  const [showHoursDialog, setShowHoursDialog] = useState(false);
+  const canSetHours = hasPermission('maintenance:update');
   const [printAfterUpload, setPrintAfterUpload] = useState<{ id: number; filename: string } | null>(null);
   // AMS drying popover state: which AMS unit has the popover open
   const [dryingPopoverAmsId, setDryingPopoverAmsId] = useState<number | null>(null);
@@ -4219,12 +4228,42 @@ function PrinterCard({
                       • {installedNozzleDiameters(status).join(' / ')}mm
                     </span>
                   )}
-                  {viewMode === 'expanded' && maintenanceInfo && maintenanceInfo.total_print_hours > 0 && (
-                    <span className="ml-2 text-bambu-gray">
-                      <Clock className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] inline-block mr-1" />
-                      {Math.round(maintenanceInfo.total_print_hours)}h
-                    </span>
-                  )}
+                  {/* Fork: the hours open the dialog that copies them from the
+                      printer's own counter, and say when that was. */}
+                  {viewMode === 'expanded' && maintenanceInfo && (maintenanceInfo.total_print_hours > 0 || canSetHours) && (() => {
+                    const setDay = hoursSetDay(maintenanceInfo.hours_set_at, i18n.language);
+                    const since = hoursSinceSet(maintenanceInfo.total_print_hours, maintenanceInfo.hours_set_total);
+                    const hours = (
+                      <>
+                        <Clock className="w-[var(--pc-i3,0.75rem)] h-[var(--pc-i3,0.75rem)] inline-block mr-1" />
+                        {Math.round(maintenanceInfo.total_print_hours)}h
+                      </>
+                    );
+                    return (
+                      <>
+                        {canSetHours ? (
+                          <button
+                            type="button"
+                            onClick={() => setShowHoursDialog(true)}
+                            className="ml-2 text-bambu-gray hover:text-white underline decoration-dotted underline-offset-2 rounded pointer-coarse:py-2"
+                            title={t('printers.hoursDialog.open')}
+                            data-testid="printer-card-hours"
+                          >
+                            {hours}
+                          </button>
+                        ) : (
+                          <span className="ml-2 text-bambu-gray" data-testid="printer-card-hours">{hours}</span>
+                        )}
+                        {setDay && (
+                          <span className="ml-1 text-xs text-bambu-gray whitespace-nowrap" data-testid="printer-card-hours-set">
+                            {since != null && since >= 0.5
+                              ? t('printers.hoursDialog.cardSet', { date: setDay, since: Math.round(since) })
+                              : t('printers.hoursDialog.cardSetToday', { date: setDay })}
+                          </span>
+                        )}
+                      </>
+                    );
+                  })()}
                 </p>
                 {/* Fork (products): finished prints of this printer waiting to be checked. */}
                 {plateQc.badge && <div className="mt-1">{plateQc.badge}</div>}
@@ -7211,6 +7250,25 @@ function PrinterCard({
           status={status}
           totalPrintHours={maintenanceInfo?.total_print_hours}
           onClose={closePrinterInfo}
+          onEditHours={
+            maintenanceInfo && canSetHours
+              ? () => {
+                  closePrinterInfo();
+                  setShowHoursDialog(true);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {showHoursDialog && maintenanceInfo && (
+        <PrinterHoursDialog
+          printerId={printer.id}
+          printerName={printer.name}
+          totalHours={maintenanceInfo.total_print_hours}
+          hoursSetAt={maintenanceInfo.hours_set_at}
+          hoursSetTotal={maintenanceInfo.hours_set_total}
+          onClose={() => setShowHoursDialog(false)}
         />
       )}
 
@@ -9677,6 +9735,8 @@ export function PrintersPage() {
         due_count: overview.due_count,
         warning_count: overview.warning_count,
         total_print_hours: overview.total_print_hours,
+        hours_set_at: overview.hours_set_at,
+        hours_set_total: overview.hours_set_total,
       };
       return acc;
     },

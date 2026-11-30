@@ -40,6 +40,7 @@ from backend.app.services import (
     file_colors,  # fork: every job asks for its file's colours
     kprofile_drift,
     print_dispatch_context,
+    printer_hours,  # fork: hours copied from the printer, named in the trace
     start_stagger,  # fork: the whole queue's staggered start
     stock_forecast,
 )
@@ -3996,6 +3997,7 @@ class PrintScheduler:
         # Fork: decision trace. Every printer of the model gets a verdict: the
         # ones this job may not use first, then each one weighed, in order.
         rank = {p.id: i + 1 for i, p in enumerate(printers)}
+        hours_set: dict[int, printer_hours.HoursSet] = {}  # filled below while tracing
 
         def trace(printer: Printer, code: str, verdict: str = "rejected", **detail: Any) -> None:
             decision.candidate(
@@ -4007,15 +4009,20 @@ class PrintScheduler:
                 return
             try:
                 for p in printers:
+                    source = printer_hours.trace_detail(hours_set, p.id)
                     if p.id == printer_id:
-                        trace(p, code, "chosen", hours=_hours_of(p))
+                        trace(p, code, "chosen", hours=_hours_of(p), **source)
                     elif f"{p.id}:{normalized_model}" not in decision.candidates:
-                        trace(p, "later_in_order", "not_reached", hours=_hours_of(p))
+                        trace(p, "later_in_order", "not_reached", hours=_hours_of(p), **source)
             except Exception as e:
                 logger.debug("decision trace: choice failed: %s", e)
 
         if decision.enabled:
             decision.note(model_dispatch_order=getattr(self, "_last_model_dispatch_order", None))
+            try:
+                hours_set.update(await printer_hours.read_hours_set(db))
+            except Exception as e:
+                logger.debug("decision trace: hours set not read: %s", e)
             await self._trace_unconsidered(db, decision, normalized_model, printers, target_location)
 
         location_suffix = f" in {target_location}" if target_location else ""

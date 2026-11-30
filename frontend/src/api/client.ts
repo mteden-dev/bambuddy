@@ -5383,6 +5383,9 @@ export interface PrinterMaintenanceOverview {
   printer_name: string;
   printer_model: string | null;
   total_print_hours: number;
+  /** Fork: when the hours were last set by hand (copied from the printer), and to what; null while never. */
+  hours_set_at?: string | null;
+  hours_set_total?: number | null;
   maintenance_items: MaintenanceStatus[];
   due_count: number;
   warning_count: number;
@@ -8835,7 +8838,7 @@ export const api = {
   deleteMaintenanceLogEntry: (entryId: number) =>
     request<{ status: string; id: number }>(`/maintenance/log/${entryId}`, { method: 'DELETE' }),
   setPrinterHours: (printerId: number, totalHours: number) =>
-    request<{ printer_id: number; total_hours: number; archive_hours: number; offset_hours: number }>(
+    request<{ printer_id: number; total_hours: number; runtime_hours: number; offset_hours: number; hours_set_at?: string }>(
       `/maintenance/printers/${printerId}/hours?total_hours=${totalHours}`,
       { method: 'PATCH' }
     ),
