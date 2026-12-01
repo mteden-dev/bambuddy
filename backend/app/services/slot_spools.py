@@ -20,6 +20,10 @@ What this module adds around that:
   value both behave as upstream does (pooling, no margin), which keeps
   upstream's own tests meaningful; ``seed_settings`` stores the fork's values
   (on, 5 %) once, at startup, on an install that has none yet.
+  A printer carrying the ``Tray`` printer tag (``POOLED_PRINTER_TAG``, any
+  case) is the exception: trays may show the switch, and there a print is
+  meant to run on into the next spool of the same filament, so its spools are
+  pooled as upstream pools them (with the printer's backup on).
 * **Archive on unlink.** When a slot spool's assignment goes (the slot stayed
   empty for the unlink grace, the slot was reconfigured to another filament, or
   the user unassigned it), the spool is archived with what is left on it, so the
@@ -74,6 +78,11 @@ MAX_SLOT_SPOOL_GRAMS = 5000.0
 
 # ---------------------------------------------------------------- check settings
 
+# Printers carrying a printer tag of this name (any case) print trays, where the
+# AMS backup switching to the next spool mid-print is wanted: their spools are
+# pooled even with ``filament_check_per_slot`` on.
+POOLED_PRINTER_TAG = "tray"
+
 
 @dataclass(frozen=True)
 class CheckSettings:
@@ -84,9 +93,27 @@ class CheckSettings:
 
     per_slot: bool = False
     margin_pct: float = 0.0
+    # Printers that pool their spools all the same (the ``Tray`` printer tag).
+    pooled_printers: frozenset[int] = frozenset()
 
     def with_margin(self, grams: float) -> float:
         return grams * (1 + self.margin_pct / 100)
+
+    def per_slot_on(self, printer_id: int | None) -> bool:
+        """Whether ``printer_id`` weighs every slot on its own spool."""
+        return self.per_slot and printer_id not in self.pooled_printers
+
+
+async def pooled_printer_ids(db: AsyncSession) -> frozenset[int]:
+    """The printers carrying the ``Tray`` printer tag (services/printer_tags)."""
+    from backend.app.services.printer_tags import read_printer_tags, tag_names
+
+    names = await tag_names(db)
+    wanted = {tag_id for tag_id, name in names.items() if name.strip().lower() == POOLED_PRINTER_TAG}
+    if not wanted:
+        return frozenset()
+    tags = await read_printer_tags(db, names)
+    return frozenset(pid for pid, t in tags.items() if t.tag_ids & wanted)
 
 
 def parse_margin_pct(raw: str | None) -> float:
@@ -113,7 +140,13 @@ async def load_check_settings(db: AsyncSession) -> CheckSettings:
         logger.debug("Could not read filament check settings, using defaults: %s", exc)
         return CheckSettings()
     per_slot = (per_slot_raw or "").strip().lower() == "true"
-    return CheckSettings(per_slot=per_slot, margin_pct=parse_margin_pct(margin_raw))
+    pooled: frozenset[int] = frozenset()
+    if per_slot:
+        try:
+            pooled = await pooled_printer_ids(db)
+        except Exception as exc:  # noqa: BLE001 - per slot everywhere is the safe side
+            logger.debug("Could not read the printers that pool their spools: %s", exc)
+    return CheckSettings(per_slot=per_slot, margin_pct=parse_margin_pct(margin_raw), pooled_printers=pooled)
 
 
 async def seed_settings() -> None:

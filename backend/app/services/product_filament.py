@@ -12,6 +12,9 @@ the dispatch agree:
 * how much is left on a tray is the inventory's (slot spools, Spoolman), as
   the filament check reads it. A tray without a known amount is not counted,
   and none is with the filament warnings switched off;
+* a printer whose spools the filament check pools (AMS backup on, and the
+  per-slot check off or the printer carrying the Tray tag) has its trays
+  grouped as the check groups them (``PrinterSpools.pools``);
 * the queue's work takes its share first: the print running now in full (its
   usage is charged when it ends) and every job forecast onto the printer
   before the product's own, each with the trays the scheduler would give it.
@@ -51,6 +54,10 @@ class PrinterSpools:
     fts: bool = False
     # Global tray id -> grams left, where the inventory knows it.
     left: dict[int, float] = field(default_factory=dict)
+    # Global tray id -> pool, on a printer whose backup draws on the trays of one
+    # pool together (filament_deficit's material key and extruder side); empty
+    # where every tray is weighed on its own.
+    pools: dict[int, str] = field(default_factory=dict)
 
 
 @contextmanager
@@ -152,11 +159,23 @@ def item_uses(item: PrintQueueItem, printer_id: int, spools: PrinterSpools) -> t
     return match(reqs, spools, force=False)
 
 
-def take(left: dict[int, float], uses: Iterable[planner.FilamentUse]) -> None:
-    """Take what ``uses`` print from the known amounts."""
+def take(left: dict[int, float], uses: Iterable[planner.FilamentUse], pools: dict[int, str] | None = None) -> None:
+    """Take what ``uses`` print from the known amounts: the tray first, then the rest of its pool."""
+    pools = pools or {}
     for use in uses:
-        if use.tray is not None and use.tray in left:
-            left[use.tray] = max(0.0, left[use.tray] - use.grams)
+        if use.tray is None or use.tray not in left:
+            continue
+        pool = pools.get(use.tray)
+        trays = [use.tray] + sorted(
+            t for t, p in pools.items() if pool is not None and p == pool and t != use.tray and t in left
+        )
+        grams = use.grams
+        for tray in trays:
+            drawn = min(grams, left[tray])
+            left[tray] -= drawn
+            grams -= drawn
+            if grams <= 0:
+                break
 
 
 async def load_spools(db: AsyncSession, printer_ids: Iterable[int]) -> dict[int, PrinterSpools]:
@@ -164,8 +183,10 @@ async def load_spools(db: AsyncSession, printer_ids: Iterable[int]) -> dict[int,
     from backend.app.services import print_scheduler
     from backend.app.services.filament_deficit import _warnings_disabled, build_slot_materials
     from backend.app.services.printer_manager import printer_manager
+    from backend.app.services.slot_spools import load_check_settings
 
     amounts = not await _warnings_disabled(db)
+    check = await load_check_settings(db)
     result: dict[int, PrinterSpools] = {}
     for printer_id in printer_ids:
         status = printer_manager.get_status(printer_id)
@@ -177,14 +198,19 @@ async def load_spools(db: AsyncSession, printer_ids: Iterable[int]) -> dict[int,
             logger.debug("[PRODUCTS] Could not read the spools of printer %s: %s", printer_id, e)
             continue
         left: dict[int, float] = {}
+        pools: dict[int, str] = {}
+        # As the filament check pools: the printer's backup on, and not weighed slot by slot.
+        pooled = getattr(status, "ams_filament_backup", False) is True and not check.per_slot_on(printer_id)
         if amounts:
             try:
                 for slot in await build_slot_materials(db, printer_id):
                     left[slot.global_tray_id] = slot.remaining_grams
+                    if pooled:
+                        pools[slot.global_tray_id] = f"{slot.material_key}#{slot.extruder}"
             except Exception as e:  # amounts are a nicety; types and colours still count
                 logger.debug("[PRODUCTS] Could not read what is left on printer %s's spools: %s", printer_id, e)
         fts = bool(getattr(getattr(status, "fila_switch", None), "installed", False))
-        result[printer_id] = PrinterSpools(loaded=loaded, fts=fts, left=left)
+        result[printer_id] = PrinterSpools(loaded=loaded, fts=fts, left=left, pools=pools)
     return result
 
 

@@ -279,7 +279,8 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (planer wiedział, `spool=change`). Teraz, gdy przy tym samym pierwszym przypiętym zadaniu
     drukarki, która drukuje albo czeka na płytę, wszystkie sloty mają tray, szpule są ważone jak
     przy blokadzie (`_short_filament` → `compute_deficit_for_queue_item` z mapowaniem z wyprzedzenia,
-    ten sam zapas % i „każdy slot na swojej szpuli”), a za lekka dopisuje się do powodu:
+    ten sam zapas % i „każdy slot na swojej szpuli”, poza drukarkami z tagiem Tray, które sumują),
+    a za lekka dopisuje się do powodu:
     `… | Short of filament: PETG #408002 (112 g needed, 83 g left)` („Za mało filamentu na
     szpuli: … (potrzeba 112 g, zostało 83 g)”, gramy z zapasem). Karta drukarki pokazuje to na
     czerwono, toast po „płyta pusta” ostrzega, że zadanie samo nie ruszy. Powiadomienie idzie
@@ -322,7 +323,11 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     osobno** (nie liczy szpul, na które przełączyłby AMS Filament Backup, bo przełączenie zostawia
     ślad na wydruku; sam backup na drukarce zostaje) i **zapas** w procentach ponad gramy z pliku
     (domyślnie 5 %). Obie działają w schedulerze, przy Start w kolejce i w oknie druku; okno druku
-    pyta też o slot AMS, którego ilości nikt nie liczy. Dwa filamenty pliku zmapowane na jeden slot
+    pyta też o slot AMS, którego ilości nikt nie liczy. Wyjątek: drukarka z tagiem drukarki
+    **Tray** (nazwa bez względu na wielkość liter, `POOLED_PRINTER_TAG`) sumuje szpule tego samego
+    filamentu jak upstream przy włączonym backupie, bo na tackach przejście na kolejną szpulę w
+    trakcie druku jest chciane (`CheckSettings.per_slot_on(printer_id)`; okno druku dostaje to per
+    drukarka w `per_slot` z `/printers/{id}/inventory-remain`, planer w `filament_pools`). Dwa filamenty pliku zmapowane na jeden slot
     są ważone razem. Tylko wbudowany magazyn (nie Spoolman; karta ustawień to mówi). Ukrycie
     presetu w oknie konfiguracji slotu ma „Cofnij” w toaście. Logika: `services/slot_spools.py`,
     API `/slot-spools`,
@@ -442,7 +447,9 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (status AMS, magazyn: szpule slotów, Spoolman), odejmuje to, co zużyje kolejka przed produktem
     (bieżący wydruk w całości i zadania z prognozy na tej drukarce), i dopasowuje filamenty płyty
     do slotów jak scheduler. Płyta, której filamentu/koloru nie ma na drukarce albo której szpula
-    by nie starczyła (sprawdzenie per slot z marginesem), rusza dopiero, gdy ktoś jest przy
+    by nie starczyła (sprawdzenie per slot z marginesem; na drukarce, która sumuje szpule — backup
+    włączony, a „każdy slot osobno” wyłączone albo tag Tray — liczy się cała pula tego filamentu,
+    a płyta zużywa najpierw swój slot, potem resztę puli), rusza dopiero, gdy ktoś jest przy
     drukarkach (godziny obsady), plus czas wymiany (domyślnie 10 min); potem plan liczy pełną
     szpulę 1 kg. Zadania w kolejce czekające na filament, który ktoś musi założyć, też zajmują pas
     w planie od chwili, gdy ktoś będzie na miejscu, plus czas wymiany, więc nowe płyty idą za nimi
