@@ -33,17 +33,17 @@ class TestPrinterTags:
         p1, p2, tray, left, _ = tagged
         put = await async_client.put(f"/api/v1/printer-tags/{p1.id}", json={"tag_ids": [tray], "exclusive": True})
         assert put.status_code == 200, put.text
-        assert put.json() == {"printer_id": p1.id, "tag_ids": [tray], "exclusive": True}
+        assert put.json() == {"printer_id": p1.id, "tag_ids": [tray], "exclusive": True, "priority": False}
         await async_client.put(f"/api/v1/printer-tags/{p2.id}", json={"tag_ids": [left, tray]})
 
         listed = (await async_client.get("/api/v1/printer-tags")).json()
         assert listed == [
-            {"printer_id": p1.id, "tag_ids": [tray], "exclusive": True},
-            {"printer_id": p2.id, "tag_ids": sorted([tray, left]), "exclusive": False},
+            {"printer_id": p1.id, "tag_ids": [tray], "exclusive": True, "priority": False},
+            {"printer_id": p2.id, "tag_ids": sorted([tray, left]), "exclusive": False, "priority": False},
         ]
 
         cleared = await async_client.put(f"/api/v1/printer-tags/{p1.id}", json={"tag_ids": [], "exclusive": True})
-        assert cleared.json() == {"printer_id": p1.id, "tag_ids": [], "exclusive": False}
+        assert cleared.json() == {"printer_id": p1.id, "tag_ids": [], "exclusive": False, "priority": False}
         assert [r["printer_id"] for r in (await async_client.get("/api/v1/printer-tags")).json()] == [p2.id]
 
     async def test_unknown_tag_and_printer_are_refused(self, async_client: AsyncClient, tagged):
@@ -55,11 +55,23 @@ class TestPrinterTags:
         p1, _, tray, _, _ = tagged
         put = await async_client.put(f"/api/v1/printer-tags/{p1.id}", json={"tag_ids": [tray], "exclusive": None})
         assert put.status_code == 200, put.text
-        assert put.json() == {"printer_id": p1.id, "tag_ids": [tray], "exclusive": False}
+        assert put.json() == {"printer_id": p1.id, "tag_ids": [tray], "exclusive": False, "priority": False}
         # Like leaving tag_ids out of this PUT: the printer is untagged.
         cleared = await async_client.put(f"/api/v1/printer-tags/{p1.id}", json={"tag_ids": None, "exclusive": True})
         assert cleared.status_code == 200, cleared.text
-        assert cleared.json() == {"printer_id": p1.id, "tag_ids": [], "exclusive": False}
+        assert cleared.json() == {"printer_id": p1.id, "tag_ids": [], "exclusive": False, "priority": False}
+
+    async def test_priority_is_set_and_kept_by_a_client_that_does_not_send_it(self, async_client: AsyncClient, tagged):
+        p1, _, tray, _, _ = tagged
+        url = f"/api/v1/printer-tags/{p1.id}"
+        put = await async_client.put(url, json={"tag_ids": [tray], "exclusive": True, "priority": True})
+        assert put.json() == {"printer_id": p1.id, "tag_ids": [tray], "exclusive": True, "priority": True}
+        # An older client (no priority field) leaves it as it was.
+        kept = await async_client.put(url, json={"tag_ids": [tray], "exclusive": True})
+        assert kept.json()["priority"] is True
+        assert (await async_client.get("/api/v1/printer-tags")).json()[0]["priority"] is True
+        off = await async_client.put(url, json={"tag_ids": [tray], "exclusive": True, "priority": False})
+        assert off.json()["priority"] is False
 
 
 class TestQueueJobTags:

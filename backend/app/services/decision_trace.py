@@ -297,11 +297,13 @@ class Decision:
                 facts["creator_scope"] = sorted(creator_scope.printer_ids or ())
             if tag_routing is not None and (wanted := tag_routing.wanted(item)):
                 facts["tags_wanted"] = tag_routing.label(wanted)
+            scope = creator_scope
+            if tag_routing is not None and scope is not None:
+                scope = scope.intersect(tag_routing.scope(item))
             if reservations is not None and (reserved_for := reservations.stored_printer(item)) is not None:
-                scope = creator_scope
-                if tag_routing is not None and scope is not None:
-                    scope = scope.intersect(tag_routing.scope(item))
                 facts["reservation"] = reservation_facts(item, reservations, reserved_for, scope)
+            elif reservations is not None and (priority := priority_facts(item, reservations, scope)):
+                facts["tag_priority"] = priority
             self.note(**facts)
         except Exception as e:
             logger.debug("decision trace: scope facts failed: %s", e)
@@ -744,6 +746,18 @@ def scope_refusal(
                 "source": reservations.source(item),
                 "soft": reservations.is_soft(item),
             }
+        scope = creator_scope
+        if tag_routing is not None and scope is not None:
+            scope = scope.intersect(tag_routing.scope(item))
+        preferred = (
+            reservations.priority_printers(item, scope) if scope is not None else reservations.priority_printers(item)
+        )
+        if reserved_for is None and preferred and printer_id not in preferred:
+            # Fork: printer tags with priority; out of scope only while the job waits for those.
+            return "tag_priority_elsewhere", {
+                "preferred": sorted(preferred),
+                "margin_min": round(reservations.yield_margin_s(item) / 60),
+            }
     if attempt_scope is not None and not attempt_scope.allows(printer_id):
         return "out_of_scope", {}
     return "out_of_scope", {}
@@ -853,6 +867,28 @@ def reservation_facts(item: Any, reservations: Any, reserved_for: int, scope: An
     return facts
 
 
+def priority_facts(item: Any, reservations: Any, scope: Any) -> dict[str, Any] | None:
+    """The printers ``item``'s printer tags give it priority on, as the scheduler weighs them; None for none."""
+    try:
+        preferred = (
+            reservations.priority_printers(item, scope) if scope is not None else reservations.priority_printers(item)
+        )
+        if not preferred:
+            return None
+        from backend.app.services.queue_reservations import known_remaining_s
+
+        remaining = {str(pid): known_remaining_s(pid) for pid in sorted(preferred)}
+        return {
+            "printers": sorted(preferred),
+            "margin_min": round(reservations.yield_margin_s(item) / 60),
+            "remaining_min": {pid: round(r / 60) if r is not None else None for pid, r in remaining.items()},
+            "may_yield": reservations.priority_may_yield(item, preferred),
+        }
+    except Exception as e:
+        logger.debug("decision trace: tag priority facts failed: %s", e)
+        return None
+
+
 # --- the product planner -------------------------------------------------------
 
 _planner_run: ContextVar[str | None] = ContextVar("planner_run", default=None)
@@ -891,6 +927,10 @@ def _plate_code(plate: Any) -> str:
         return f"overruled_{plate.overruled}"
     if getattr(plate, "preferred", None) is not None and plate.preferred == plate.printer_id:
         return "preferred"
+    # Fork: printer tags with priority (PlateOption.prefer).
+    prefer = getattr(getattr(plate, "option", None), "prefer", None)
+    if prefer:
+        return "tag_priority" if plate.printer_id in prefer else "tag_priority_overruled"
     return "first_free"
 
 
@@ -1021,6 +1061,11 @@ def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int
             "pinned": "prints matched parts, stays on this printer",
             "preferred": "the printer someone prefers for it",
             "first_free": "free first for this work in the plan",
+            "tag_priority": "the printer its printer tags give priority",
+            "tag_priority_overruled": (
+                f"done sooner here than on its priority printer (#{', #'.join(map(str, sorted(plate.option.prefer)))})"
+                " by more than the margin"
+            ),
         }.get(code)
         if why is None and plate.overruled:
             why = f"preferred printer #{plate.preferred} overruled ({plate.overruled})"

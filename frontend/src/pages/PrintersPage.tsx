@@ -4958,6 +4958,14 @@ function PrinterCard({
                         {t('printerTags.exclusiveBadge')}
                       </span>
                     )}
+                    {cardTags.priority && (
+                      <span
+                        className="text-[10px] text-sky-600 dark:text-sky-400"
+                        title={t('printerTags.priorityHelp')}
+                      >
+                        {t('printerTags.priorityBadge')}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -10102,8 +10110,10 @@ function EditPrinterModal({
   const savedTags = printerTags.byPrinter.get(printer.id);
   const [tagIds, setTagIds] = useState<number[] | null>(null);
   const [tagsExclusive, setTagsExclusive] = useState<boolean | null>(null);
+  const [tagsPriority, setTagsPriority] = useState<boolean | null>(null);
   const shownTagIds = tagIds ?? savedTags?.tag_ids ?? [];
   const shownExclusive = tagsExclusive ?? savedTags?.exclusive ?? false;
+  const shownPriority = tagsPriority ?? savedTags?.priority ?? false;
   const [form, setForm] = useState({
     name: printer.name,
     ip_address: printer.ip_address,
@@ -10214,13 +10224,13 @@ function EditPrinterModal({
       data.access_code = form.access_code;
     }
     tagsSavedRef.current = false;
-    if (tagIds === null && tagsExclusive === null) {
+    if (tagIds === null && tagsExclusive === null && tagsPriority === null) {
       updateMutation.mutate(data);
       return;
     }
     // Fork: printer tags have their own endpoint; saved first so a failure
     // keeps the dialog open with the edit.
-    api.setPrinterTags(printer.id, shownTagIds, shownExclusive).then(
+    api.setPrinterTags(printer.id, shownTagIds, shownExclusive, shownPriority).then(
       () => {
         queryClient.invalidateQueries({ queryKey: printerTagsQueryKey });
         // Each card's queue list leaves out the jobs its tags refuse.
@@ -10488,6 +10498,19 @@ function EditPrinterModal({
                     </label>
                   </div>
                   <p className="text-xs text-bambu-gray/70 mt-1 ml-6">{t('printerTags.exclusiveHelp')}</p>
+                  <div className="flex items-center gap-2 mt-2">
+                    <input
+                      type="checkbox"
+                      id="edit_tags_priority"
+                      checked={shownPriority}
+                      onChange={(e) => setTagsPriority(e.target.checked)}
+                      className="rounded border-bambu-dark-tertiary bg-bambu-dark text-bambu-green focus:ring-bambu-green"
+                    />
+                    <label htmlFor="edit_tags_priority" className="text-sm text-bambu-gray">
+                      {t('printerTags.priority')}
+                    </label>
+                  </div>
+                  <p className="text-xs text-bambu-gray/70 mt-1 ml-6">{t('printerTags.priorityHelp')}</p>
                 </>
               )}
             </div>

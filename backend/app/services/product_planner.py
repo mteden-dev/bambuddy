@@ -66,6 +66,10 @@ counts as done ``max(prefer_min_s, prefer_pct % of the package's print time)``
 sooner, and a plan that puts the plate elsewhere costs that much more. Another
 printer wins only when it is done sooner by more than that, or when the
 preferred one needs a spool loaded or changed for the plate and it does not.
+Printer tags with priority (``PlateOption.prefer``: trays to the printer kept
+for trays) are the same nudge for every plate of the file, in every plan: each
+such plate off those printers costs its margin (``_fixed_cost``), so moving it
+there or away has to pay for itself.
 
 Several products at once (a *family*: products sharing a mixed plate, such as
 two single and two double magazine holders on one plate): each part and order
@@ -168,6 +172,9 @@ class PlateOption:
     # The chance (0..1) that a print of it fails: its time and plate cost
     # count ``1 + risk`` times wherever plates are costed.
     risk: float = 0.0
+    # The printers its printer tags give priority (a tray to the printer kept
+    # for trays): a preference as someone's is, held by every plan.
+    prefer: frozenset[int] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_counts", dict(self.pieces))
@@ -1027,19 +1034,27 @@ def _run(
     return at, swapped
 
 
+def _prefer_margin_s(inputs: PlanInputs, chosen: Sequence[PlateOption]) -> float:
+    """How much sooner another printer must be done to beat a preferred one for ``chosen``."""
+    return max(inputs.prefer_min_s, inputs.prefer_pct / 100 * sum(o.duration_s for o in chosen))
+
+
 def _fixed_cost(
     inputs: PlanInputs, plates: Sequence[PlannedPlate], to_make: Mapping[int, int], piece_time: Mapping[int, float]
 ) -> tuple[float, dict[int, int]]:
-    """The cost of a plan that does not depend on time (preferences aside), and its extra pieces.
+    """The cost of a plan that does not depend on time (someone's preferences aside), and its extra pieces.
 
-    A cost per plate, pieces made beyond the orders, and the print time and
-    plate cost a failing plate is expected to waste (``risk`` of them).
+    A cost per plate, pieces made beyond the orders, the print time and plate
+    cost a failing plate is expected to waste (``risk`` of them), and the margin
+    of each plate off the printers its printer tags give priority (``prefer``).
     """
     made: dict[int, int] = {}
     cost = 0.0
     for planned in plates:
         option = planned.option
         cost += inputs.plate_cost_s + option.risk * (option.duration_s + inputs.plate_cost_s)
+        if option.prefer and planned.printer_id not in option.prefer:
+            cost += _prefer_margin_s(inputs, (option,))
         for part_id, n in option.pieces:
             made[part_id] = made.get(part_id, 0) + n
     extra = {part_id: n - to_make.get(part_id, 0) for part_id, n in made.items() if n - to_make.get(part_id, 0) > 0}
@@ -1213,7 +1228,7 @@ def _build(
 
     def margin_s(chosen: Sequence[PlateOption]) -> float:
         """How much sooner another printer must be done to beat the preferred one."""
-        return max(inputs.prefer_min_s, inputs.prefer_pct / 100 * sum(o.duration_s for o in chosen))
+        return _prefer_margin_s(inputs, chosen)
 
     def settle(relevant: list[Preference], placed: list[PlannedPlate], best: tuple, candidates: dict) -> float:
         """Hand a placed package's preferences to its plates; returns the cost of those it overrules."""
@@ -1296,8 +1311,11 @@ def _build(
             for candidate in candidates.values():
                 printer, _, chosen, products, done_at, swapped = candidate
                 wait = (done_at - now).total_seconds()
-                if printer.id in preferred_ids and not (swapped and clean):
-                    wait -= margin_s(chosen)
+                # Someone's preference for the group, else the plates' printer tags.
+                nudged = printer.id in preferred_ids
+                tagged = [o for o in chosen if printer.id in o.prefer]
+                if (nudged or tagged) and not (swapped and clean):
+                    wait -= margin_s(chosen if nudged else tagged)
                 key = (wait / products, done_at, rank[printer.id])
                 if best_key is None or key < best_key:
                     best_key, best = key, candidate

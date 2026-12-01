@@ -13,6 +13,16 @@ A printer takes a job when it has every tag the job asks for. A printer set to
 take only tagged jobs (``exclusive``) also refuses a job that asks for none of
 its tags, so a printer kept for trays prints nothing but trays.
 
+A printer can give its tags *priority* instead (``priority``): a job asking for
+a tag only such printers carry (a *soft* tag) goes to them first, but is not
+kept off the others. While none of them can start it, the job waits for one of
+them only as long as one prints with less than the margin a preferred printer
+gets in the product planner left; past that, another printer it fits takes it
+(services/queue_reservations: the same rule as the planner's yielding holds).
+So the printer kept for trays prints only trays, and trays go there unless
+another printer gets them done sooner. A tag also carried by a printer without
+priority stays a requirement, as before.
+
 Only jobs for any printer of a model are routed. A job sent to one printer went
 where the user put it.
 
@@ -23,7 +33,7 @@ image ignores.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from sqlalchemy import inspect as sa_inspect, select
@@ -45,19 +55,46 @@ REFUSAL_CODE = "tags"
 
 @dataclass(frozen=True)
 class PrinterTags:
-    """One printer's tags, and whether it takes only jobs asking for one of them."""
+    """One printer's tags, whether it takes only jobs asking for one of them,
+    and whether its tags are a priority rather than a requirement."""
 
     tag_ids: frozenset[int] = frozenset()
     exclusive: bool = False
+    priority: bool = False
 
-    def accepts(self, wanted: frozenset[int]) -> bool:
-        if not wanted <= self.tag_ids:
+    def accepts(self, wanted: frozenset[int], soft: frozenset[int] = frozenset()) -> bool:
+        """Whether a job asking for ``wanted`` may run here; ``soft`` tags it need not carry."""
+        if not (wanted - soft) <= self.tag_ids:
             return False
         # Exclusive only means something with tags to be exclusive about.
         return not (self.exclusive and self.tag_ids and not wanted & self.tag_ids)
 
 
 NO_TAGS = PrinterTags()
+
+
+def soft_tags(printers: Mapping[int, PrinterTags]) -> frozenset[int]:
+    """The tags only printers with ``priority`` carry: a job asking for one prefers
+    them but may run elsewhere. A tag a printer without priority carries too is
+    still a requirement."""
+    soft: set[int] = set()
+    hard: set[int] = set()
+    for tags in printers.values():
+        (soft if tags.priority else hard).update(tags.tag_ids)
+    return frozenset(soft - hard)
+
+
+def preferred_printers(
+    printers: Mapping[int, PrinterTags], wanted: frozenset[int], soft: frozenset[int]
+) -> frozenset[int]:
+    """The printers a job asking for ``wanted`` goes to first: those that carry
+    every soft tag it asks for (and take it). Empty when it asks for none."""
+    wanted_soft = wanted & soft
+    if not wanted_soft:
+        return frozenset()
+    return frozenset(
+        pid for pid, tags in printers.items() if wanted_soft <= tags.tag_ids and tags.accepts(wanted, soft)
+    )
 
 
 def _int_ids(values: object) -> frozenset[int]:
@@ -80,7 +117,9 @@ def _parse(raw: str | None) -> dict[int, PrinterTags]:
         except (TypeError, ValueError):
             continue
         if isinstance(value, dict):
-            parsed[printer_id] = PrinterTags(_int_ids(value.get("tag_ids")), bool(value.get("exclusive")))
+            parsed[printer_id] = PrinterTags(
+                _int_ids(value.get("tag_ids")), bool(value.get("exclusive")), value.get("priority") is True
+            )
     return parsed
 
 
@@ -98,21 +137,26 @@ async def read_printer_tags(db: AsyncSession, names: dict[int, str] | None = Non
         return {}
     known = (names if names is not None else await tag_names(db)).keys()
     return {
-        printer_id: PrinterTags(frozenset(t for t in tags.tag_ids if t in known), tags.exclusive)
+        printer_id: PrinterTags(frozenset(t for t in tags.tag_ids if t in known), tags.exclusive, tags.priority)
         for printer_id, tags in parsed.items()
     }
 
 
-async def write_printer_tags(db: AsyncSession, printer_id: int, tag_ids: Iterable[int], exclusive: bool) -> PrinterTags:
+async def write_printer_tags(
+    db: AsyncSession, printer_id: int, tag_ids: Iterable[int], exclusive: bool, priority: bool = False
+) -> PrinterTags:
     """Store one printer's tags. The caller checks the ids and commits."""
     raw = (await db.execute(select(Settings.value).where(Settings.key == PRINTER_TAGS_KEY))).scalar()
     existing = set((await db.execute(select(Printer.id))).scalars().all())
     stored = {pid: tags for pid, tags in _parse(raw).items() if pid in existing and pid != printer_id}
     ids = frozenset(tag_ids)
-    tags = PrinterTags(ids, bool(exclusive) and bool(ids))
+    tags = PrinterTags(ids, bool(exclusive) and bool(ids), bool(priority) and bool(ids))
     if ids:
         stored[printer_id] = tags
-    value = {str(pid): {"tag_ids": sorted(t.tag_ids), "exclusive": t.exclusive} for pid, t in sorted(stored.items())}
+    value = {
+        str(pid): {"tag_ids": sorted(t.tag_ids), "exclusive": t.exclusive, **({"priority": True} if t.priority else {})}
+        for pid, t in sorted(stored.items())
+    }
     await upsert_setting(db, Settings, PRINTER_TAGS_KEY, json.dumps(value, separators=(",", ":")))
     return tags
 
@@ -192,13 +236,15 @@ async def printer_queue_filter(
     out, as the scheduler and the queue timeline leave it out; so is one the
     timeline's plan holds for another printer, and it shows on that one's.
     The product planner's soft hold whose printer cannot take the job soon
-    gives way (QueueReservations.gives_way), so it shows on the others too.
+    gives way (QueueReservations.gives_way), so it shows on the others too. So
+    does a job whose printer tags give it priority on a printer (``priority``):
+    on that printer's list, and on the others' once it would go elsewhere.
     """
     from backend.app.services.queue_reservations import QueueReservations
 
     unassigned = [item for item in items if item.printer_id is None]
     routing = await TagRouting.load(db, unassigned) if unassigned else TagRouting()
-    reservations = await QueueReservations.load(db, unassigned) if unassigned else QueueReservations()
+    reservations = await QueueReservations.load(db, unassigned, routing=routing) if unassigned else QueueReservations()
 
     def allows(item: PrintQueueItem, printer_id: int) -> bool:
         if item.printer_id is not None:
@@ -208,6 +254,9 @@ async def printer_queue_filter(
         if reserved_for == printer_id:
             return True
         if reserved_for is not None and not reservations.gives_way(item, scope):
+            return False
+        preferred = reservations.priority_printers(item, scope)
+        if preferred and printer_id not in preferred and not reservations.priority_may_yield(item, preferred):
             return False
         return routing.accepts(item, printer_id)
 
@@ -227,6 +276,8 @@ class TagRouting:
     def __post_init__(self) -> None:
         self.used: frozenset[int] = frozenset().union(*(t.tag_ids for t in self.printers.values()))
         self.has_exclusive = any(t.exclusive and t.tag_ids for t in self.printers.values())
+        # Tags that are a priority, not a requirement (``soft_tags``).
+        self.soft: frozenset[int] = soft_tags(self.printers)
 
     @classmethod
     async def load(cls, db: AsyncSession, items: Iterable[PrintQueueItem]) -> TagRouting:
@@ -264,7 +315,7 @@ class TagRouting:
         return frozenset(tags) & self.used
 
     def accepts(self, item: PrintQueueItem, printer_id: int) -> bool:
-        return self.printers.get(printer_id, NO_TAGS).accepts(self.wanted(item))
+        return self.printers.get(printer_id, NO_TAGS).accepts(self.wanted(item), self.soft)
 
     def scope(self, item: PrintQueueItem) -> PrinterScope:
         """The printers ``item`` may run on, to intersect with its creator's scope."""
@@ -272,8 +323,12 @@ class TagRouting:
         if not wanted and not self.has_exclusive:
             return ALL_PRINTERS
         return PrinterScope(
-            frozenset(pid for pid in self.printer_ids if self.printers.get(pid, NO_TAGS).accepts(wanted))
+            frozenset(pid for pid in self.printer_ids if self.printers.get(pid, NO_TAGS).accepts(wanted, self.soft))
         )
+
+    def preferred(self, item: PrintQueueItem) -> frozenset[int]:
+        """The printers ``item``'s soft tags send it to first (``preferred_printers``); empty for none."""
+        return preferred_printers(self.printers, self.wanted(item), self.soft) & self.printer_ids
 
     def label(self, tag_ids: Iterable[int]) -> str:
         return ", ".join(sorted((self.names.get(t, f"#{t}") for t in tag_ids), key=str.lower))
@@ -282,9 +337,9 @@ class TagRouting:
         """Why tags keep ``item`` off ``printer_id``, or None when they don't."""
         printer = self.printers.get(printer_id, NO_TAGS)
         wanted = self.wanted(item)
-        if printer.accepts(wanted):
+        if printer.accepts(wanted, self.soft):
             return None
-        missing = wanted - printer.tag_ids
+        missing = (wanted - self.soft) - printer.tag_ids
         if missing:
             return {"code": REFUSAL_CODE, "detail": f"The printer has no printer tag {self.label(missing)}"}
         return {
@@ -294,7 +349,7 @@ class TagRouting:
 
     def wait_reason(self, item: PrintQueueItem, model: str) -> str:
         """The waiting reason of a job whose tags leave it no printer of ``model``."""
-        wanted = self.wanted(item)
+        wanted = self.wanted(item) - self.soft
         if wanted:
             return (
                 f"No {model} printer has the printer tags {self.label(wanted)} — tag a printer or edit the job's tags"

@@ -41,6 +41,9 @@ class PrinterTagsResponse(BaseModel):
     tag_ids: list[int]
     # Takes only jobs that ask for one of its tags.
     exclusive: bool
+    # Its tags are a priority, not a requirement: a job asking for one goes here
+    # first and elsewhere once this printer cannot take it soon (fork).
+    priority: bool = False
 
 
 class PrinterTagsUpdate(IgnoresNullForRequiredColumns):
@@ -50,6 +53,8 @@ class PrinterTagsUpdate(IgnoresNullForRequiredColumns):
 
     tag_ids: list[int] = Field(default_factory=list, max_length=MAX_TAGS_PER_PRINTER)
     exclusive: bool = False
+    # Not sent: kept as stored, so a client that does not know it leaves it be.
+    priority: bool | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -81,7 +86,9 @@ async def list_printer_tags(
 ):
     """Every tagged printer the caller can see."""
     return [
-        PrinterTagsResponse(printer_id=pid, tag_ids=sorted(tags.tag_ids), exclusive=tags.exclusive)
+        PrinterTagsResponse(
+            printer_id=pid, tag_ids=sorted(tags.tag_ids), exclusive=tags.exclusive, priority=tags.priority
+        )
         for pid, tags in sorted((await read_printer_tags(db)).items())
         if tags.tag_ids and printer_scope.allows(pid)
     ]
@@ -99,9 +106,15 @@ async def set_printer_tags(
         raise HTTPException(404, "Printer not found")
     if missing := await check_tag_ids(db, data.tag_ids):
         raise HTTPException(400, f"Unknown tag: {', '.join(map(str, missing))}")
-    tags = await write_printer_tags(db, printer_id, data.tag_ids, data.exclusive)
+    priority = data.priority
+    if priority is None:
+        stored = (await read_printer_tags(db)).get(printer_id)
+        priority = stored.priority if stored is not None else False
+    tags = await write_printer_tags(db, printer_id, data.tag_ids, data.exclusive, priority)
     await db.commit()
-    return PrinterTagsResponse(printer_id=printer_id, tag_ids=sorted(tags.tag_ids), exclusive=tags.exclusive)
+    return PrinterTagsResponse(
+        printer_id=printer_id, tag_ids=sorted(tags.tag_ids), exclusive=tags.exclusive, priority=tags.priority
+    )
 
 
 @router.get("/queue", response_model=list[QueueItemTagsResponse])
