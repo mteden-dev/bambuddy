@@ -4618,6 +4618,9 @@ export interface InventoryRemainResponse {
   inventory_remain_g: Record<string, number>;
   /** Every inventory binding on the printer, with identity + extruder side. */
   slot_materials: SlotMaterial[];
+  /** Fork: this printer weighs every slot on its own spool (the per-slot setting,
+   *  except on printers with the Tray tag, which pool). Absent on an older backend. */
+  per_slot?: boolean;
 }
 
 /** Fork (slot spools): a slot emptied and refilled under its slot spool, asking "same roll?". */

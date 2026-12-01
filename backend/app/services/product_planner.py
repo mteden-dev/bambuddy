@@ -55,7 +55,10 @@ its queued work leaves on them. A plate whose filament (type and colour) no
 spool on the printer holds, or whose spool would run out first (the check's
 margin included), starts only once someone is there to load or change it, and
 that takes ``swap_s``; the spool is then a full one. So a printer with the
-right filament wins unless another is done much sooner all the same.
+right filament wins unless another is done much sooner all the same. On a
+printer that pools (``filament_pools``: the Tray printer tag, where the AMS
+backup runs a print on into the next spool of the same filament) a spool runs
+out only when its pool does.
 
 A *preference* (someone would rather a plate printed on a given printer) is a
 nudge, not a pin: in the "who is done first" comparison the preferred printer
@@ -316,6 +319,11 @@ class PlanInputs:
     # Printer id -> tray -> grams left once the work queued before this
     # product is done; a tray missing from it holds an unknown amount.
     filament_left: Mapping[int, Mapping[int, float]] = field(default_factory=dict)
+    # Printer id -> tray -> pool: on a printer whose AMS backup is meant to run a
+    # print on into the next spool of the same filament (the Tray printer tag,
+    # services/slot_spools), trays of one pool are drawn on together. A printer
+    # missing from it weighs every tray on its own.
+    filament_pools: Mapping[int, Mapping[int, str]] = field(default_factory=dict)
     # A spool must hold this much more than a plate takes (the check's margin).
     filament_margin_pct: float = 0.0
     # Loading or changing a spool takes this long, once someone is there.
@@ -839,17 +847,25 @@ Caps = dict[tuple[str, str], int]
 
 
 class _Spools:
-    """One printer's spools as a plan goes on: its trays' known amounts, and spools loaded for its plates."""
+    """One printer's spools as a plan goes on: its trays' known amounts, and spools loaded for its plates.
 
-    def __init__(self, left: Mapping[int, float], margin_pct: float, full_g: float):
+    With ``pools`` (tray -> pool), the printer's backup runs a plate on into the
+    other trays of its tray's pool: a tray is short only when the pool is, and
+    a plate draws on its tray first, then on the others.
+    """
+
+    def __init__(
+        self, left: Mapping[int, float], margin_pct: float, full_g: float, pools: Mapping[int, str] | None = None
+    ):
         self.left = dict(left)
+        self.pools: Mapping[int, str] = pools or {}
         # Filament (FilamentUse.key) loaded for a plate no tray held -> grams left.
         self.loaded: dict[str, float] = {}
         self._factor = 1 + max(0.0, margin_pct) / 100
         self._full = full_g
 
     def copy(self) -> _Spools:
-        other = _Spools(self.left, 0.0, self._full)
+        other = _Spools(self.left, 0.0, self._full, self.pools)
         other._factor = self._factor
         other.loaded = dict(self.loaded)
         return other
@@ -866,13 +882,24 @@ class _Spools:
                 trays[use.tray] = trays.get(use.tray, 0.0) + use.grams
         return trays, unheld
 
+    def _pool_of(self, tray: int) -> list[int]:
+        """The trays with known amounts a plate on ``tray`` may draw on, ``tray`` first."""
+        pool = self.pools.get(tray)
+        if pool is None:
+            return [tray]
+        return [tray] + sorted(t for t, p in self.pools.items() if p == pool and t != tray and t in self.left)
+
     def _swaps(self, uses: Sequence[FilamentUse]) -> tuple[dict[int, str], dict[str, str]]:
         trays, unheld = self._needs(uses)
-        by_tray = {
-            tray: SWAP_CHANGE
-            for tray, grams in trays.items()
-            if tray in self.left and self.left[tray] < grams * self._factor
-        }
+        by_tray = {}
+        for tray in trays:
+            if tray not in self.left:
+                continue
+            pool = self._pool_of(tray)
+            # Two of the file's trays in one pool draw on the same spools.
+            need = sum(g for t, g in trays.items() if t in pool)
+            if sum(self.left[t] for t in pool) < need * self._factor:
+                by_tray[tray] = SWAP_CHANGE
         by_key = {}
         for key, grams in unheld.items():
             have = self.loaded.get(key)
@@ -893,9 +920,17 @@ class _Spools:
         by_tray, by_key = self._swaps(uses)
         trays, unheld = self._needs(uses)
         for tray, grams in trays.items():
-            if tray in self.left:
-                start = self._full if tray in by_tray else self.left[tray]
-                self.left[tray] = max(0.0, start - grams)
+            if tray not in self.left:
+                continue
+            if tray in by_tray:
+                self.left[tray] = max(0.0, self._full - grams)
+                continue
+            for t in self._pool_of(tray):
+                drawn = min(grams, self.left[t])
+                self.left[t] -= drawn
+                grams -= drawn
+                if grams <= 0:
+                    break
         for key, grams in unheld.items():
             start = self._full if key in by_key else self.loaded[key]
             self.loaded[key] = max(0.0, start - grams)
@@ -952,7 +987,12 @@ def _to_make(inputs: PlanInputs, have: Pool) -> dict[int, int]:
 
 
 def _fresh_spools(inputs: PlanInputs, printer_id: int) -> _Spools:
-    return _Spools(inputs.filament_left.get(printer_id, {}), inputs.filament_margin_pct, inputs.full_spool_g)
+    return _Spools(
+        inputs.filament_left.get(printer_id, {}),
+        inputs.filament_margin_pct,
+        inputs.full_spool_g,
+        inputs.filament_pools.get(printer_id),
+    )
 
 
 def _run(

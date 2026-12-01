@@ -7969,7 +7969,7 @@ export default {
     unknownAmountLine: '{{printer}} - {{slot}}: needs {{required}}g, amount on the roll unknown (set the roll up on the printer card)',
     settings: {
       perSlot: 'Check each slot on its own',
-      perSlotDesc: 'Warn when the roll in a slot is too short for the print even if AMS Filament Backup could switch to another roll – the switch leaves a mark on the print.',
+      perSlotDesc: 'Warn when the roll in a slot is too short for the print even if AMS Filament Backup could switch to another roll – the switch leaves a mark on the print. Not on printers with the Tray tag: there rolls of the same filament add up and the print runs on into the next one.',
       margin: 'Filament margin',
       marginDesc: 'Ask for this many percent more filament than the sliced file needs; the estimate and the label weight are approximate.',
       builtinOnly: 'Built-in inventory only (not Spoolman).',

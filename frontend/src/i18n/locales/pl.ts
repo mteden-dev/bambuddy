@@ -8042,7 +8042,7 @@ export default {
     unknownAmountLine: '{{printer}} - {{slot}}: potrzeba {{required}} g, ilość na szpuli nieznana (ustaw szpulę na karcie drukarki)',
     settings: {
       perSlot: 'Sprawdzaj każdy slot osobno',
-      perSlotDesc: 'Ostrzegaj, gdy szpuli w slocie nie wystarczy na wydruk, nawet jeśli AMS Filament Backup mógłby przełączyć na inną szpulę – przełączenie zostawia ślad na wydruku.',
+      perSlotDesc: 'Ostrzegaj, gdy szpuli w slocie nie wystarczy na wydruk, nawet jeśli AMS Filament Backup mógłby przełączyć na inną szpulę – przełączenie zostawia ślad na wydruku. Nie dotyczy drukarek z tagiem Tray: tam szpule tego samego filamentu się sumują, a wydruk ma przejść na kolejną.',
       margin: 'Zapas filamentu',
       marginDesc: 'Wymagaj o tyle procent więcej filamentu, niż podaje pocięty plik; szacunek i waga z etykiety są przybliżone.',
       builtinOnly: 'Tylko wbudowany magazyn (nie Spoolman).',

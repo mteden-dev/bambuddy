@@ -567,6 +567,18 @@ export function PrintModal({
   // pre-flight filament check groups on these instead of resolving spools
   // itself, which is what makes it agree with the dispatcher and work in
   // Spoolman mode (where the modal has no assignment rows of its own).
+  // Fork (slot spools): which printers weigh every slot on its own spool. The
+  // backend answers per printer (a printer with the Tray tag pools); the global
+  // setting stands in where it does not say.
+  const perSlotPerPrinter = useMemo(() => {
+    const result = new Map<number, boolean>();
+    selectedPrinters.forEach((printerId, idx) => {
+      const perSlot = inventoryRemainQueries[idx]?.data?.per_slot;
+      if (typeof perSlot === 'boolean') result.set(printerId, perSlot);
+    });
+    return result;
+  }, [selectedPrinters, inventoryRemainQueries]);
+
   const slotMaterialsPerPrinter = useMemo(() => {
     const result = new Map<number, Map<number, SlotMaterial>>();
     selectedPrinters.forEach((printerId, idx) => {
@@ -1533,8 +1545,9 @@ export function PrintModal({
           const slotLabelByTray = new Map(loadedFilaments.map((f) => [f.globalTrayId, f.label]));
           const loadedByTray = new Map(loadedFilaments.map((f) => [f.globalTrayId, f]));
           // Fork (slot spools): weigh each slot on its own spool, never the pool
-          // a backup switch would draw on, with the dispatcher's margin on top.
-          const perSlot = settings?.filament_check_per_slot === true;
+          // a backup switch would draw on, with the dispatcher's margin on top
+          // (not on a printer with the Tray tag, where the switch is wanted).
+          const perSlot = perSlotPerPrinter.get(printerId) ?? settings?.filament_check_per_slot === true;
           const marginPct = settings?.filament_check_margin_pct;
           // Slots the backend could price. A slot missing here is one with no
           // inventory binding, or one whose Spoolman spool it could not read —

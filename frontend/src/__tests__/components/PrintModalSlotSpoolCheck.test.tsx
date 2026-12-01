@@ -1,8 +1,9 @@
 /**
  * Fork (slot spools): the print dialog weighs filament the way the dispatcher
  * does with `filament_check_per_slot` and `filament_check_margin_pct` — every
- * slot on its own spool even with AMS Filament Backup on, the margin on top,
- * and a roll nothing counts reported as unknown.
+ * slot on its own spool even with AMS Filament Backup on (not on a printer with
+ * the Tray tag, which the backend reports per printer), the margin on top, and
+ * a roll nothing counts reported as unknown.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type React from 'react';
@@ -71,9 +72,11 @@ const twoRedTrays = (remain = 50) =>
     }),
   );
 
-const redPool = (trayZeroGrams: number, trayOneGrams: number) =>
+// ``perSlot``: the backend's per-printer answer (absent from an older backend).
+const redPool = (trayZeroGrams: number, trayOneGrams: number, perSlot?: boolean) =>
   http.get('/api/v1/printers/:id/inventory-remain', () =>
     HttpResponse.json({
+      ...(perSlot === undefined ? {} : { per_slot: perSlot }),
       inventory_remain_g: { '0': trayZeroGrams, '1': trayOneGrams },
       slot_materials: [
         { ams_id: 0, tray_id: 0, global_tray_id: 0, material_key: 'preset:GFA00|color:FF0000', remaining_g: trayZeroGrams, extruder: 0 },
@@ -132,6 +135,23 @@ describe('PrintModal filament check with slot spools (fork)', () => {
 
     await waitFor(() => expect(queued).toHaveLength(2));
     expect(screen.queryByText(/Not enough filament/i)).not.toBeInTheDocument();
+  });
+
+  it('pools the backup spool on a printer with the Tray tag, the per-slot check on', async () => {
+    // The backend says this printer does not weigh slot by slot: trays may show the switch.
+    server.use(...settings(true, 0), twoRedTrays(), redPool(60, 1000, false));
+    await submitBothPlates();
+
+    await waitFor(() => expect(queued).toHaveLength(2));
+    expect(screen.queryByText(/Not enough filament/i)).not.toBeInTheDocument();
+  });
+
+  it("goes by the backend's per-printer answer over the setting", async () => {
+    server.use(...settings(false, 0), twoRedTrays(), redPool(60, 1000, true));
+    await submitBothPlates();
+
+    await waitFor(() => expect(screen.getByText(/Not enough filament/i)).toBeInTheDocument());
+    expect(queued).toHaveLength(0);
   });
 
   it('asks for the margin on top of the sliced grams', async () => {

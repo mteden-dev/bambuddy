@@ -726,9 +726,10 @@ async def compute_deficit_for_queue_item(
     spoolman_mode = await _is_spoolman_mode(db)
     backup_on, ams_extruder_map, is_dual = await _get_printer_backup_context(printer_id)
     # Fork (services/slot_spools): every slot on its own spool, never the pool
-    # a backup switch would draw on, and a margin over the sliced grams.
+    # a backup switch would draw on, and a margin over the sliced grams. A
+    # printer with the Tray tag pools all the same: there the switch is wanted.
     check = await load_check_settings(db)
-    if check.per_slot:
+    if check.per_slot_on(printer_id):
         backup_on = False
     live_keys = _live_tray_keys(printer_id) if backup_on else {}
     layout = printer_tray_layout(printer_id)

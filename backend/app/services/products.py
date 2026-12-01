@@ -1533,6 +1533,8 @@ class FilamentInputs:
     # printer id -> tray -> grams left after the queued work
     left: dict[int, dict[int, float]] = field(default_factory=dict)
     margin_pct: float = 0.0
+    # printer id -> tray -> pool, for printers whose backup draws on a pool (product_filament)
+    pools: dict[int, dict[int, str]] = field(default_factory=dict)
 
 
 async def _filament_inputs(
@@ -1570,7 +1572,9 @@ async def _filament_inputs(
             if item.printer_id is None:  # never: the query picks them by printer
                 continue
             product_filament.take(
-                left[item.printer_id], product_filament.item_uses(item, item.printer_id, spools[item.printer_id])
+                left[item.printer_id],
+                product_filament.item_uses(item, item.printer_id, spools[item.printer_id]),
+                spools[item.printer_id].pools,
             )
         pending = {item.id: item for item in inputs.pending}
         for placement in sorted(placements, key=lambda p: p.start):
@@ -1579,6 +1583,7 @@ async def _filament_inputs(
                 product_filament.take(
                     left[placement.printer_id],
                     product_filament.item_uses(item, placement.printer_id, spools[placement.printer_id]),
+                    spools[placement.printer_id].pools,
                 )
         use: dict[int, dict[int, tuple[planner.FilamentUse, ...]]] = {}
         for option in options:
@@ -1590,7 +1595,8 @@ async def _filament_inputs(
                     found = product_filament.match(reqs, spools[printer.id], force=settings.force_color)
                     if found:
                         use.setdefault(option.id, {})[printer.id] = found
-        return FilamentInputs(use=use, left=left, margin_pct=check.margin_pct)
+        pools = {pid: dict(s.pools) for pid, s in spools.items() if s.pools}
+        return FilamentInputs(use=use, left=left, margin_pct=check.margin_pct, pools=pools)
     except Exception as e:  # the plan goes on without filament rather than not at all
         logger.warning("[PRODUCTS] Could not weigh the filament for a plan: %s", e)
         return FilamentInputs()
@@ -2077,6 +2083,7 @@ async def _replan_once(
         filament_use=filament.use,
         filament_left=filament.left,
         filament_margin_pct=filament.margin_pct,
+        filament_pools=filament.pools,
         swap_s=settings.swap_minutes * 60,
         staffed_at=inputs.turnaround.next_staffed,
         preferences=preferences,

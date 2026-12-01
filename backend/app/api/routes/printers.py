@@ -2586,10 +2586,14 @@ async def get_inventory_remain(
     """
     from backend.app.services.filament_deficit import build_slot_materials
     from backend.app.services.print_scheduler import PrintScheduler
+    from backend.app.services.slot_spools import load_check_settings
 
+    # Fork (services/slot_spools): whether this printer weighs every slot on its
+    # own spool, the per-slot setting less the printers with the Tray tag.
+    per_slot = (await load_check_settings(db)).per_slot_on(printer_id)
     state = printer_manager.get_status(printer_id)
     if not state:
-        return {"inventory_remain_g": {}, "slot_materials": []}
+        return {"inventory_remain_g": {}, "slot_materials": [], "per_slot": per_slot}
 
     scheduler = PrintScheduler()
     loaded = scheduler._build_loaded_filaments(state)
@@ -2598,6 +2602,7 @@ async def get_inventory_remain(
     return {
         "inventory_remain_g": {str(k): v for k, v in overrides.items()},
         "slot_materials": [s.to_dict() for s in slot_materials],
+        "per_slot": per_slot,
     }
 
 

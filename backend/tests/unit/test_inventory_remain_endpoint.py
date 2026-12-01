@@ -38,7 +38,7 @@ class TestGetInventoryRemain:
             return_value=None,
         ):
             result = await _call_endpoint(db)
-        assert result == {"inventory_remain_g": {}, "slot_materials": []}
+        assert result == {"inventory_remain_g": {}, "slot_materials": [], "per_slot": False}
 
     @pytest.mark.asyncio
     async def test_serialises_globaltrayid_keys_as_strings(self, db):

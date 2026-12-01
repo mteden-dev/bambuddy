@@ -123,7 +123,8 @@ class AppSettings(BaseModel):
         default=False,
         description=(
             "Check every slot against its own spool, without counting the spools AMS Filament Backup "
-            "could switch to (the switch leaves a mark on the print)"
+            "could switch to (the switch leaves a mark on the print); printers with the Tray printer tag "
+            "pool their spools all the same"
         ),
     )
     filament_check_margin_pct: int = Field(
