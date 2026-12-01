@@ -19,13 +19,21 @@ export function QueueItemTagChips({ item }: { item: Pick<PrintQueueItem, 'id' | 
     staleTime: 15_000,
   });
   const entry = routed ? data?.find((e) => e.queue_item_id === item.id) : undefined;
-  const { names } = usePrinterTags(!!entry && entry.tag_ids.length > 0);
+  const { names, soft } = usePrinterTags(!!entry && entry.tag_ids.length > 0);
   if (!entry || entry.tag_ids.length === 0) return null;
+  // Tags only printers with priority carry send the job there first, not only.
+  const priority = entry.tag_ids.every((id) => soft.has(id));
   return (
     <PrinterTagChips
       tagIds={entry.tag_ids}
       names={names}
-      title={entry.overridden ? t('printerTags.queueChipEdited') : t('printerTags.queueChip')}
+      title={
+        priority
+          ? t('printerTags.queueChipPriority')
+          : entry.overridden
+            ? t('printerTags.queueChipEdited')
+            : t('printerTags.queueChip')
+      }
     />
   );
 }

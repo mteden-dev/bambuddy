@@ -92,7 +92,27 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     Tagi widać na karcie drukarki, w kolejce i na miniaturze pliku pod etykietą typu (tagi
     drukarek wypełnione, z ikoną drukarki). Reguła: `services/printer_tags.py`, API
     `/printer-tags`, scheduler zawęża nią drukarki twórcy (dopasowanie, wybudzanie gniazdkiem,
-    suszenie, przeniesienie przy braku filamentu),
+    suszenie, przeniesienie przy braku filamentu).
+    **Pierwszeństwo zamiast wymogu** (opcja „Zadania z tagiem mogą iść na inne drukarki, gdy ta
+    jest zajęta”, `priority` w `/printer-tags`; na karcie „pierwszeństwo dla tagu”): tag, który
+    mają tylko drukarki z tą opcją („miękki”, `soft_tags`), nie zamyka zadania na nich, tylko
+    kieruje je tam najpierw. Tak działa drukarka na tacki (002: tag Tray, „tylko zadania z tymi
+    tagami” i pierwszeństwo): drukuje tylko tacki, pudełka nigdy na nią nie idą, a tacka idzie na
+    nią, chyba że inna drukarka zrobi ją wcześniej. W schedulerze to miękka rezerwacja bez wiersza
+    (`QueueReservations.priority_printers`): najpierw drukarki z pierwszeństwem; gdy żadna nie
+    może zacząć, inna P1S bierze tackę tylko wtedy, gdy żadna z nich nie drukuje z czasem do końca
+    w marginesie preferencji planera (`max(prefer_minutes, prefer_pct % czasu tacki)`, domyślnie
+    30 min / 25 %; ta sama reguła co ustępowanie rezerwacji planera, ale zawsze włączona).
+    Drukarka z tagiem, która nie drukuje, a nie może wziąć tacki (płyta do zdjęcia, brak
+    filamentu, offline), więc nie trzyma tacki. Własna rezerwacja zadania (planer, plan osi
+    czasu) ma pierwszeństwo przed tagiem. Planer produktów: płyta z plikiem z takim tagiem może
+    iść na każdą drukarkę modelu z preferencją drukarek z tagiem (`PlateOption.prefer`, jak
+    preferencja ustawiona ręcznie, ale dla każdej płyty i w każdym planie: płyta poza nimi
+    kosztuje margines w `_fixed_cost`, więc ulepszanie planu nie przerzuca tacek dla drobnego
+    zysku). Oś czasu (`priority_printer_ids`), lista na karcie drukarki i „Dlaczego?”
+    (`tag_priority_elsewhere`, fakt `tag_priority`, w planerze `tag_priority` /
+    `tag_priority_overruled`) liczą to tak samo. Tag, który ma też drukarka bez tej opcji, zostaje
+    wymogiem jak dotąd,
   - oś czasu kolejki jest pierwszą i domyślną zakładką kolejki (wybrana zakładka jest
     zapamiętywana); jej tory wypełniają wolną wysokość ekranu (po równo na drukarkę, 40–160 px
     na kafelek), a kafelek pokazuje tyle, ile się zmieści: od 48 px nazwa w dwóch liniach, od

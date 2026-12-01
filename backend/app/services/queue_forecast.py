@@ -132,6 +132,9 @@ class ForecastJob:
     # own is further off than ``yield_margin_s``.
     reservation_soft: bool = False
     yield_margin_s: float = 0.0
+    # Fork: the printers its printer tags give it priority on, when no hold of
+    # its own does: held the same soft way, by ``yield_margin_s``.
+    priority_printer_ids: frozenset[int] = frozenset()
     # The printer standing with a finished plate that takes this "Any" job once
     # the waiting plates are cleared (``assign_on_clear``): the printer card shows
     # it as that printer's next job, so the forecast keeps it on that lane.
@@ -253,7 +256,9 @@ def place_jobs(
     timeline's plan reserved only its printer. One the product planner
     reserved (``reservation_soft``) may also go on any printer it fits, but
     only while its own is free more than ``yield_margin_s`` later than that
-    one. An "Any" job a printer standing with a finished plate takes once
+    one; so may one whose printer tags give printers priority
+    (``priority_printer_ids``), while each of those is. An "Any" job a
+    printer standing with a finished plate takes once
     cleared (``on_clear_printer_id``) waits for that printer, as the printer
     card shows it. ``ready_after`` says when a
     printer whose print ends at a given time can start the next one (someone
@@ -269,7 +274,7 @@ def place_jobs(
     behind = dict.fromkeys(rank, 0)
     takers: dict[int, set[int]] = {}
     unplaced: list[int] = []
-    soft: dict[int, int] = {}  # job id -> the printer its soft hold is for
+    soft: dict[int, frozenset[int]] = {}  # job id -> the printers its soft hold is for
     for job in jobs:
         reserved = job.reserved_printer_id if job.reserved_printer_id in rank else None
         if job.printer_id is not None:
@@ -282,7 +287,10 @@ def place_jobs(
             ids = {p.id for p in printers if p.available and placement_refusal(job, p, exact_model=True) is None}
             if reserved is not None:
                 ids.add(reserved)
-                soft[job.id] = reserved
+                soft[job.id] = frozenset({reserved})
+            elif own := frozenset(pid for pid in job.priority_printer_ids if pid in rank):
+                ids |= own
+                soft[job.id] = own
         if ids:
             takers[job.id] = ids
         elif job.printer_id is None:
@@ -293,10 +301,14 @@ def place_jobs(
     placements: list[Placement] = []
 
     def deferred(job: ForecastJob, printer_id: int, t: datetime) -> bool:
-        # A soft hold's job, on another printer than its own, while its own is
-        # due within the margin.
+        # A soft hold's job, on another printer than its own, while one of its
+        # own is due within the margin.
         own = soft.get(job.id)
-        return own is not None and own != printer_id and (free_at[own] - t).total_seconds() <= job.yield_margin_s
+        return (
+            own is not None
+            and printer_id not in own
+            and (min(free_at[pid] for pid in own) - t).total_seconds() <= job.yield_margin_s
+        )
 
     while waiting and open_printers:
         printer_id = min(open_printers, key=lambda pid: (free_at[pid], behind[pid], rank[pid]))
@@ -314,7 +326,7 @@ def place_jobs(
             # until that printer has had its turn (then it took the job, or is
             # further off).
             later = [s for job in fits if (s := earliest_start(job)) is not None and s > t]
-            owners = [soft[job.id] for job in fits if (earliest_start(job) or t) <= t]
+            owners = [own for job in fits if (earliest_start(job) or t) <= t for own in soft[job.id]]
             wake = min([*later, *(free_at[own] for own in owners)])
             if owners and wake == min(free_at[own] for own in owners):
                 behind[printer_id] = 1 + max(behind[own] for own in owners if free_at[own] == wake)
@@ -397,6 +409,8 @@ def assign_on_clear(
         candidates: list[ForecastPrinter] = []
         if job.reserved_printer_id is not None:
             candidates += [p for p in free if p.id == job.reserved_printer_id]
+        elif job.priority_printer_ids:
+            candidates += [p for p in free if p.id in job.priority_printer_ids]
         if job.reserved_printer_id is None or job.reservation_soft:
             models = [v.model for v in job.variants] or list(job.variant_models) or [job.target_model]
             for model in models:
@@ -686,7 +700,7 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
     printing = {item.printer_id: item for item in rows if item.status == "printing" and item.printer_id is not None}
     pending = sorted((item for item in rows if item.status == "pending"), key=_dispatch_order_key(sjf_enabled))
     routing = await TagRouting.load(db, pending)
-    stored_reservations = await QueueReservations.load(db, pending, wakeable=wakeable)
+    stored_reservations = await QueueReservations.load(db, pending, wakeable=wakeable, routing=routing)
 
     forecast_printers: list[ForecastPrinter] = []
     printer_states: list[PrinterForecast] = []
@@ -786,6 +800,12 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
                 if soft:
                     job.reservation_soft = True
                     job.yield_margin_s = stored_reservations.yield_margin_s(item)
+        if job.reserved_printer_id is None and item.printer_id is None:
+            # Fork: printer tags with priority, held as the scheduler holds them.
+            scope = creator_scopes[item.created_by_id].intersect(routing.scope(item))
+            if preferred := stored_reservations.priority_printers(item, scope):
+                job.priority_printer_ids = preferred
+                job.yield_margin_s = stored_reservations.yield_margin_s(item)
 
         if item.manual_start:
             # Whatever else it waits for (filament to load, #1496/#2799), someone

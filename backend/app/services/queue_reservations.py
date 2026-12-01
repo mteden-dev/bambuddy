@@ -31,13 +31,19 @@ Releasing the planner's hold keeps its row as "released": the planner re-holds
 every job it keeps at each replan and would undo the release otherwise. A
 released row holds nothing anywhere (``QueueReservations.load`` skips it);
 the planner leaves it alone, and only someone's hold replaces it.
+
+Printer tags with priority (services/printer_tags) hold a job the same soft
+way without a row: a job asking for a tag only priority printers carry goes to
+them first, and to the other printers it fits once none of them can start it
+and none is about to finish a print (the same margin). Always yielding, as the
+rule is the point of the tag; a reservation of the job's own comes first.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
-from typing import Generic, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, Literal, TypeVar, cast
 
 from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
@@ -49,6 +55,9 @@ from backend.app.models.printer import Printer
 from backend.app.models.queue_reservations import QueueReservation
 from backend.app.models.settings import Settings
 from backend.app.utils.printer_models import normalize_printer_model
+
+if TYPE_CHECKING:
+    from backend.app.services.printer_tags import TagRouting
 
 # Who reserved a job: the product planner, or someone (a row from before the
 # column, NULL, counts as someone's).
@@ -124,7 +133,8 @@ class ReservationAttempts(Generic[T]):
     First ``first`` (the printer it is held for, or its whole scope when no
     hold applies); then, for a soft hold, ``fallback`` (its whole scope) once
     every candidate failed on the first and ``may_yield`` says so. ``yielded``
-    tells the caller the second round ran.
+    tells the caller the second round ran. ``priority`` holds the printers
+    when the hold is the job's printer tags' priority rather than a reservation.
     """
 
     def __init__(
@@ -133,11 +143,13 @@ class ReservationAttempts(Generic[T]):
         candidates: list[T],
         fallback: PrinterScope | None = None,
         may_yield: Callable[[], bool] | None = None,
+        priority: frozenset[int] = frozenset(),
     ):
         self.first = first
         self.candidates = candidates
         self.fallback = fallback
         self.may_yield = may_yield
+        self.priority = priority
         self.yielded = False
 
     def __iter__(self) -> Iterator[tuple[PrinterScope, T]]:
@@ -161,16 +173,31 @@ class QueueReservations:
     usable: frozenset[int] = frozenset()
     # item id -> who reserved it (SOURCE_PLAN, SOURCE_USER or None)
     sources: dict[int, str | None] = field(default_factory=dict)
-    # Read when any job is the planner's: whether and when its hold yields.
+    # Read when any job is the planner's or has priority printers: whether and
+    # when its hold yields.
     rule: YieldRule | None = None
+    # item id -> the printers its printer tags give it priority on
+    # (TagRouting.preferred), for jobs that have any.
+    priority: dict[int, frozenset[int]] = field(default_factory=dict)
 
     @classmethod
     async def load(
-        cls, db: AsyncSession, items: Iterable[PrintQueueItem], *, wakeable: Iterable[int] | None = None
+        cls,
+        db: AsyncSession,
+        items: Iterable[PrintQueueItem],
+        *,
+        wakeable: Iterable[int] | None = None,
+        routing: TagRouting | None = None,
     ) -> QueueReservations:
+        """The stored reservations of ``items``, and with ``routing`` their printer tags' priority."""
         by_id = {item.id: item for item in items if item.status == "pending" and item.printer_id is None}
         if not by_id:
             return cls()
+        priority: dict[int, frozenset[int]] = {}
+        if routing is not None:
+            for item_id, item in by_id.items():
+                if preferred := routing.preferred(item):
+                    priority[item_id] = preferred
         stored = (
             (await db.execute(select(QueueReservation).where(QueueReservation.queue_item_id.in_(by_id))))
             .scalars()
@@ -186,11 +213,11 @@ class QueueReservations:
                 continue
             rows[row.queue_item_id] = row.printer_id
             sources[row.queue_item_id] = row.source
-        if not rows:
+        if not rows and not priority:
             return cls()
+        wanted_printers = set(rows.values()).union(*priority.values())
         printers = {
-            p.id: p
-            for p in (await db.execute(select(Printer).where(Printer.id.in_(set(rows.values()))))).scalars().all()
+            p.id: p for p in (await db.execute(select(Printer).where(Printer.id.in_(wanted_printers)))).scalars().all()
         }
         if wakeable is None:
             from backend.app.services.print_scheduler import scheduler
@@ -200,8 +227,8 @@ class QueueReservations:
 
         wakeable = set(wakeable)
         usable = frozenset(pid for pid in printers if printer_manager.is_connected(pid) or pid in wakeable)
-        rule = await read_yield_rule(db) if SOURCE_PLAN in sources.values() else None
-        return cls(rows=rows, printers=printers, usable=usable, sources=sources, rule=rule)
+        rule = await read_yield_rule(db) if SOURCE_PLAN in sources.values() or priority else None
+        return cls(rows=rows, printers=printers, usable=usable, sources=sources, rule=rule, priority=priority)
 
     def stored_printer(self, item: PrintQueueItem) -> int | None:
         """The printer ``item`` is reserved for, whether or not that holds now."""
@@ -215,14 +242,33 @@ class QueueReservations:
         leaving the job no printer at all.
         """
         printer_id = self.stored_printer(item)
-        printer = self.printers.get(printer_id) if printer_id is not None else None
+        return printer_id if printer_id is not None and self._can_hold(item, printer_id, scope) else None
+
+    def _can_hold(self, item: PrintQueueItem, printer_id: int, scope: PrinterScope) -> bool:
+        """Whether a hold of ``item`` for ``printer_id`` is kept to now (see the module docstring)."""
+        printer = self.printers.get(printer_id)
         if printer is None or not printer.is_active or printer_id not in self.usable:
-            return None
+            return False
         if model_key(printer.model) not in job_models(item):
-            return None
+            return False
         if item.target_location and (printer.location or "") != item.target_location:
-            return None
-        return printer_id if scope.allows(printer_id) else None
+            return False
+        return scope.allows(printer_id)
+
+    def priority_printers(self, item: PrintQueueItem, scope: PrinterScope = ALL_PRINTERS) -> frozenset[int]:
+        """The printers ``item``'s printer tags send it to first and that can take it
+        now; none while a reservation of its own holds, which comes first."""
+        if item.printer_id is not None or item.id not in self.priority:
+            return frozenset()
+        if self.active_printer(item, scope) is not None:
+            return frozenset()
+        return frozenset(pid for pid in self.priority[item.id] if self._can_hold(item, pid, scope))
+
+    def priority_may_yield(self, item: PrintQueueItem, printers: Iterable[int]) -> bool:
+        """Whether ``item`` may go to another printer now none of its priority ``printers``
+        started it: not while one of them prints with a known remaining time within the margin."""
+        margin = self.yield_margin_s(item)
+        return all((remaining := known_remaining_s(pid)) is None or remaining > margin for pid in printers)
 
     def narrow(self, item: PrintQueueItem, scope: PrinterScope) -> PrinterScope:
         """``scope`` cut down to the printer ``item`` is held for, when it is."""
@@ -262,7 +308,18 @@ class QueueReservations:
         """The scopes one queue pass offers ``item`` (``scope`` before its reservation)."""
         first = self.narrow(item, scope)
         printer_id = self.active_printer(item, scope)
-        if printer_id is None or not self.is_soft(item):
+        if printer_id is None:
+            preferred = self.priority_printers(item, scope)
+            if preferred:
+                return ReservationAttempts(
+                    PrinterScope(preferred),
+                    candidates,
+                    scope,
+                    lambda: self.priority_may_yield(item, preferred),
+                    priority=preferred,
+                )
+            return ReservationAttempts(first, candidates)
+        if not self.is_soft(item):
             return ReservationAttempts(first, candidates)
         return ReservationAttempts(first, candidates, scope, lambda: self.may_yield(item, printer_id))
 

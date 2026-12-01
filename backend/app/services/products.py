@@ -1509,20 +1509,32 @@ async def plate_printers(
     db: AsyncSession, plates: list[ProductPlate], printer_ids: list[int]
 ) -> dict[int, frozenset[int] | None]:
     """Plate id -> the printers of ``printer_ids`` its file's printer tags let it go on; None for any."""
-    from backend.app.services.printer_tags import NO_TAGS, read_printer_tags
+    return {plate_id: allowed for plate_id, (allowed, _) in (await plate_tag_routing(db, plates, printer_ids)).items()}
+
+
+async def plate_tag_routing(
+    db: AsyncSession, plates: list[ProductPlate], printer_ids: list[int]
+) -> dict[int, tuple[frozenset[int] | None, frozenset[int]]]:
+    """Plate id -> (the printers of ``printer_ids`` its file's printer tags let it go
+    on, None for any; the printers among them its tags give priority, as the
+    queue does: services/printer_tags)."""
+    from backend.app.services.printer_tags import NO_TAGS, preferred_printers, read_printer_tags, soft_tags
 
     tags = await read_printer_tags(db)
     used_tags = frozenset().union(*(t.tag_ids for t in tags.values())) if tags else frozenset()
+    soft = soft_tags(tags)
     file_tags = await _file_tag_ids(db, {plate.library_file_id for plate in plates})
     exclusive = any(t.exclusive and t.tag_ids for t in tags.values())
-    result: dict[int, frozenset[int] | None] = {}
+    candidates = frozenset(printer_ids)
+    result: dict[int, tuple[frozenset[int] | None, frozenset[int]]] = {}
     for plate in plates:
         wanted = file_tags.get(plate.library_file_id, frozenset()) & used_tags
-        result[plate.id] = (
-            frozenset(pid for pid in printer_ids if tags.get(pid, NO_TAGS).accepts(wanted))
+        allowed = (
+            frozenset(pid for pid in printer_ids if tags.get(pid, NO_TAGS).accepts(wanted, soft))
             if wanted or exclusive
             else None
         )
+        result[plate.id] = (allowed, preferred_printers(tags, wanted, soft) & candidates)
     return result
 
 
@@ -2024,7 +2036,7 @@ async def _replan_once(
 
     # Every plate of the family: a shared plate is held by one of its products.
     family_plates = [plate for product in products for plate in product.plates]
-    allowed_by_plate = await plate_printers(db, family_plates, [p.id for p in printers])
+    tag_routing_by_plate = await plate_tag_routing(db, family_plates, [p.id for p in printers])
     usable_plates = [plate for plate in family_plates if plate_usable(plate)]
     # The slicer's time per plate, and what the plate's history makes of it.
     estimates = {plate.id: est for plate in usable_plates if (est := plate_duration(plate)) is not None}
@@ -2051,7 +2063,8 @@ async def _replan_once(
                 model=model_key(model),
                 duration_s=(learned.duration_s if learned else None) or estimates.get(plate.id) or DEFAULT_DURATION_S,
                 pieces=pieces,
-                printers=allowed_by_plate.get(plate.id),
+                printers=tag_routing_by_plate.get(plate.id, (None, frozenset()))[0],
+                prefer=tag_routing_by_plate.get(plate.id, (None, frozenset()))[1],
                 risk=learned.risk if learned else 0.0,
             )
         )

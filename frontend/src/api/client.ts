@@ -9303,10 +9303,10 @@ export const api = {
   // with every tag it asks for (backend services/printer_tags.py).
   getPrinterTags: () =>
     request<PrinterTagsEntry[]>('/printer-tags'),
-  setPrinterTags: (printerId: number, tagIds: number[], exclusive: boolean) =>
+  setPrinterTags: (printerId: number, tagIds: number[], exclusive: boolean, priority?: boolean) =>
     request<PrinterTagsEntry>(`/printer-tags/${printerId}`, {
       method: 'PUT',
-      body: JSON.stringify({ tag_ids: tagIds, exclusive }),
+      body: JSON.stringify({ tag_ids: tagIds, exclusive, ...(priority === undefined ? {} : { priority }) }),
     }),
   getQueueItemTags: () =>
     request<QueueItemTags[]>('/printer-tags/queue'),
@@ -10213,6 +10213,10 @@ export interface PrinterTagsEntry {
   tag_ids: number[];
   /** Takes only jobs that ask for one of its tags. */
   exclusive: boolean;
+  /** Its tags are a priority, not a requirement: a job asking for one goes here
+   *  first, and to other printers once this one cannot take it soon. Absent on
+   *  an older backend. */
+  priority?: boolean;
 }
 
 // The tags a pending job asks for (jobs asking for none are left out).

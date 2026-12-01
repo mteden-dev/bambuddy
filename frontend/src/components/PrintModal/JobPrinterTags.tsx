@@ -15,6 +15,8 @@ interface JobPrinterTagsProps {
   /** Tags some printer carries. */
   options: { id: number; name: string }[];
   names: Map<number, string>;
+  /** Tags that are a priority rather than a requirement (utils/printerTags softTags). */
+  soft?: Set<number>;
   /** "P1S" in "Any P1S" mode, null when not known (alternatives). */
   model: string | null;
   /** False when no active printer of ``model`` takes these tags. */
@@ -36,6 +38,7 @@ export function JobPrinterTags({
   onReset,
   options,
   names,
+  soft,
   model,
   somePrinterFits,
   acknowledged = false,
@@ -79,11 +82,15 @@ export function JobPrinterTags({
         <PrinterTagPicker value={value} onChange={onChange} options={options} />
       </div>
       <p className="text-xs text-bambu-gray">
-        {value.length > 0
-          ? model
-            ? t('printerTags.jobInfoModel', { model, tags: tagList })
-            : t('printerTags.jobInfo', { tags: tagList })
-          : t('printerTags.jobInfoNone')}
+        {value.length === 0
+          ? t('printerTags.jobInfoNone')
+          : value.every((id) => soft?.has(id))
+            ? model
+              ? t('printerTags.jobInfoPriorityModel', { model, tags: tagList })
+              : t('printerTags.jobInfoPriority', { tags: tagList })
+            : model
+              ? t('printerTags.jobInfoModel', { model, tags: tagList })
+              : t('printerTags.jobInfo', { tags: tagList })}
       </p>
       {!somePrinterFits && model && (
         // A job no printer takes waits forever: Print stays off until the

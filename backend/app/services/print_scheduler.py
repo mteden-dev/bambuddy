@@ -974,14 +974,17 @@ async def _load_tag_routing(db: AsyncSession, items: list[PrintQueueItem]) -> Ta
         return TagRouting()
 
 
-async def _load_reservations(db: AsyncSession, items: list[PrintQueueItem], wakeable: set[int]) -> QueueReservations:
-    """Jobs the queue timeline's plan holds for one printer, for one pass (fork,
+async def _load_reservations(
+    db: AsyncSession, items: list[PrintQueueItem], wakeable: set[int], routing: TagRouting | None = None
+) -> QueueReservations:
+    """Jobs the queue timeline's plan holds for one printer, and (with ``routing``)
+    the printers their printer tags give them priority on, for one pass (fork,
     services/queue_reservations.py). If they cannot be read, the pass routes
     those jobs to any printer of their model, as before there were any."""
     if not items:
         return QueueReservations()
     try:
-        return await QueueReservations.load(db, items, wakeable=wakeable)
+        return await QueueReservations.load(db, items, wakeable=wakeable, routing=routing)
     except Exception:
         logger.exception("Queue reservations could not be read; this pass ignores them")
         return QueueReservations()
@@ -2382,8 +2385,9 @@ class PrintScheduler:
             # Fork: printer tags narrow an "Any <model>" job's printers further
             # (services/printer_tags.py), read once per pass.
             tag_routing = await _load_tag_routing(db, items)
-            # Fork: a job reserved on the queue timeline waits for that printer.
-            reservations = await _load_reservations(db, items, wakeable_printer_ids)
+            # Fork: a job reserved on the queue timeline waits for that printer;
+            # one whose printer tags give a printer priority goes there first.
+            reservations = await _load_reservations(db, items, wakeable_printer_ids, tag_routing)
             # Fork: at most N starts in M minutes over the whole queue (services/start_stagger).
             stagger = await start_stagger.load_safe(db, self._inflight.keys())
 
@@ -2886,6 +2890,9 @@ class PrintScheduler:
                     # switch one matching printer on. Assignment is left to the
                     # next pass, which sees the booted printer's live state
                     # instead of guessing at it seconds after connect (#2786).
+                    # (Fork: ``item_scope`` is the last scope tried, so a job
+                    # waiting for the printer it is held for, or for its priority
+                    # printers, wakes only those; once it yields, any it fits.)
                     if printer_id is None and not power_on_attempted and wakeable_candidates:
                         woken_id, attempted_id = await self._wake_printer_for_model(
                             db,
@@ -2912,8 +2919,10 @@ class PrintScheduler:
                             skip_reasons["powered_on_printer"] = skip_reasons.get("powered_on_printer", 0) + 1
                             continue
 
-                    if attempts.yielded:
-                        dec.note(reservation_yielded=True)  # fork: decision trace
+                    if attempts.yielded:  # fork: decision trace
+                        dec.note(
+                            **({"tag_priority_yielded": True} if attempts.priority else {"reservation_yielded": True})
+                        )
                     if printer_id is None and attempts.yielded:
                         # Fork: no printer took it after its own failed; say why its own did.
                         per_model_reasons = per_model_reasons[: len(candidates)]

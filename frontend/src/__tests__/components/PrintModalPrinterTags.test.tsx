@@ -13,7 +13,7 @@ import { http, HttpResponse } from 'msw';
 import { render } from '../utils';
 import { server } from '../mocks/server';
 import { PrintModal } from '../../components/PrintModal';
-import { printerAcceptsTags } from '../../utils/printerTags';
+import { printerAcceptsTags, softTags } from '../../utils/printerTags';
 
 const PRINTERS = [
   { id: 1, name: 'P1S One', model: 'P1S', ip_address: '192.0.2.1', is_active: true, enabled: true },
@@ -27,7 +27,7 @@ const TAGS = [
 type Body = Record<string, unknown>;
 let posted: Body[];
 
-function mockBackend(fileTags: number[]) {
+function mockBackend(fileTags: number[], { priority = false }: { priority?: boolean } = {}) {
   server.use(
     http.get('/api/v1/printers/', () => HttpResponse.json(PRINTERS)),
     http.get('/api/v1/printers/:id/status', () =>
@@ -44,7 +44,7 @@ function mockBackend(fileTags: number[]) {
     http.get('/api/v1/library/tags', () => HttpResponse.json(TAGS)),
     http.get('/api/v1/printer-tags', () =>
       HttpResponse.json([
-        { printer_id: 2, tag_ids: [7], exclusive: true },
+        { printer_id: 2, tag_ids: [7], exclusive: true, priority },
         { printer_id: 1, tag_ids: [8], exclusive: false },
       ]),
     ),
@@ -164,6 +164,17 @@ describe('PrintModal: printer tags (fork)', () => {
     expect(posted[0].target_model).toBeNull();
   });
 
+  it('says a tag the tray printer gives priority sends the job there first, not only', async () => {
+    // Fork: the Tray tag with priority; another P1S takes the tray when the tray printer is busy.
+    mockBackend([7], { priority: true });
+    renderDialog();
+
+    expect(
+      await screen.findByText('First the P1S printers with tray; any other P1S when they are busy'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No active P1S printer has these tags/)).not.toBeInTheDocument();
+  });
+
   it('leaves an untagged file on a specific printer, as before', async () => {
     mockBackend([]);
     renderDialog();
@@ -181,5 +192,18 @@ describe('printerAcceptsTags', () => {
     expect(printerAcceptsTags({ printer_id: 1, tag_ids: [7], exclusive: false }, [])).toBe(true);
     expect(printerAcceptsTags({ printer_id: 1, tag_ids: [7], exclusive: true }, [])).toBe(false);
     expect(printerAcceptsTags({ printer_id: 1, tag_ids: [7], exclusive: true }, [7])).toBe(true);
+  });
+});
+
+describe('softTags (fork)', () => {
+  it('is a tag only printers with priority carry, which a printer need not have', () => {
+    const tray = { printer_id: 2, tag_ids: [7], exclusive: true, priority: true };
+    expect([...softTags([tray, { printer_id: 1, tag_ids: [8], exclusive: false }])]).toEqual([7]);
+    expect([...softTags([tray, { printer_id: 1, tag_ids: [7], exclusive: false }])]).toEqual([]);
+    const soft = new Set([7]);
+    expect(printerAcceptsTags(undefined, [7], soft)).toBe(true);
+    expect(printerAcceptsTags({ printer_id: 1, tag_ids: [8], exclusive: false }, [7], soft)).toBe(true);
+    // The tray printer still takes only tagged jobs.
+    expect(printerAcceptsTags(tray, [], soft)).toBe(false);
   });
 });

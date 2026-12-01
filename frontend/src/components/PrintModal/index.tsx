@@ -1255,7 +1255,7 @@ export function PrintModal({
       (p) =>
         p.is_active &&
         p.model === tagTargetModel &&
-        printerAcceptsTags(printerTagsData.byPrinter.get(p.id), effectiveJobTags),
+        printerAcceptsTags(printerTagsData.byPrinter.get(p.id), effectiveJobTags, printerTagsData.soft),
     );
   // Tags no active printer of the model takes make a job that waits forever:
   // Print waits for "add anyway" (fork). Asked again when the tags change.
@@ -2868,6 +2868,7 @@ export function PrintModal({
                   (tg) => printerTagsData.used.has(tg.id) || effectiveJobTags.includes(tg.id),
                 )}
                 names={printerTagsData.names}
+                soft={printerTagsData.soft}
                 model={tagTargetModel}
                 somePrinterFits={somePrinterFitsTags}
                 acknowledged={tagsAcknowledged}
