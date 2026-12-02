@@ -208,7 +208,7 @@ describe('ProductsView', () => {
     await user.type(quantity, '3');
     await user.click(screen.getByRole('button', { name: 'Add and plan' }));
 
-    await waitFor(() => expect(posted).toEqual([{ quantity: 3, due_date: null, notes: null }]));
+    await waitFor(() => expect(posted).toEqual([{ quantity: 3, due_date: null, notes: null, priority: false }]));
     expect(
       await screen.findByText('Plan updated: 4 plates in the queue (2 unchanged), 3 waiting jobs removed.'),
     ).toBeInTheDocument();
