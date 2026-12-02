@@ -162,12 +162,25 @@ export function shipKind(iso: string | null | undefined, now: Date = new Date())
   return days <= 0 ? 'today' : days === 1 ? 'tomorrow' : days === 2 ? 'dayAfter' : 'later';
 }
 
-/** The section an order is listed under: the order it is to be made in. */
-export type OrderSection = 'today' | 'tomorrow' | 'dayAfter' | 'later' | 'allegroNoDate' | 'shop';
+/**
+ * The section an order is listed under: the order it is to be made in. Orders marked priority
+ * come first, whatever their source or ship-by date (waiting and in production alike); inside
+ * it they keep the server's order of making (ship-by, then the oldest).
+ */
+export type OrderSection = 'priority' | 'today' | 'tomorrow' | 'dayAfter' | 'later' | 'allegroNoDate' | 'shop';
 
-export const SECTION_ORDER: OrderSection[] = ['today', 'tomorrow', 'dayAfter', 'later', 'allegroNoDate', 'shop'];
+export const SECTION_ORDER: OrderSection[] = [
+  'priority',
+  'today',
+  'tomorrow',
+  'dayAfter',
+  'later',
+  'allegroNoDate',
+  'shop',
+];
 
 export function sectionOf(order: BaseOrder, now: Date = new Date()): OrderSection {
+  if (order.priority) return 'priority';
   if (order.source_kind !== 'allegro') return 'shop';
   const kind = shipKind(order.ship_by, now);
   if (kind === null) return 'allegroNoDate';
@@ -188,10 +201,10 @@ export function matchesSearch(order: BaseOrder, query: string): boolean {
   return fields.some((field) => field.toLowerCase().includes(q));
 }
 
-/** A job's orders, the most urgent first (ship-by date, else due date). */
+/** A job's orders, the most urgent first: a priority one, then by ship-by date, else due date. */
 export function urgentFirst(entry: ProductJobOrders | undefined): ProductOrderTag[] {
   const when = (tag: ProductOrderTag) => parseUTCDate(tag.ship_by ?? tag.due)?.getTime() ?? Number.POSITIVE_INFINITY;
-  return [...(entry?.orders ?? [])].sort((a, b) => when(a) - when(b));
+  return [...(entry?.orders ?? [])].sort((a, b) => Number(!!b.priority) - Number(!!a.priority) || when(a) - when(b));
 }
 
 /** Pieces an order in production misses: neither there nor coming from the queue (its print left it). */

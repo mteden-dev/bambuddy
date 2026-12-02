@@ -302,6 +302,7 @@ export default {
       overruled_earlier: 'preferowana skończyłaby dużo później',
       tag_priority: 'drukarka z pierwszeństwem dla tagu',
       tag_priority_overruled: 'drukarka z pierwszeństwem skończyłaby dużo później',
+      priority_order: 'zamówienie z priorytetem: na początek kolejki',
       overruled_filament: 'preferowana wymaga zmiany szpuli',
       overruled_unavailable: 'preferowana nie może teraz drukować',
       cheapest: 'najtańsze płyty',

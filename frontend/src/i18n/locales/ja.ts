@@ -9764,6 +9764,7 @@ export default {
       dayAfter: '明後日',
     },
     section: {
+      priority: '優先',
       today: '本日',
       tomorrow: '明日',
       dayAfter: '明後日',
@@ -9771,6 +9772,13 @@ export default {
       allegroNoDate: 'Allegro・発送期限なし',
       shop: 'ショップ・古い順',
       packed: '梱包済み',
+    },
+    priority: {
+      label: '優先',
+      hint: '印刷キューの先頭へ',
+      toggleLabel: '注文 {{label}} を優先',
+      toastOn: '優先：{{label}} を印刷キューの先頭に移します。',
+      toastOff: '優先を解除：{{label}} はキューの元の位置に戻ります。',
     },
     column: {
       when: '発送期限',

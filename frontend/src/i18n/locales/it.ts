@@ -9750,6 +9750,7 @@ export default {
       dayAfter: 'dopodomani',
     },
     section: {
+      priority: 'Priorità',
       today: 'Oggi',
       tomorrow: 'Domani',
       dayAfter: 'Dopodomani',
@@ -9757,6 +9758,13 @@ export default {
       allegroNoDate: 'Allegro · senza data di spedizione',
       shop: 'Negozio · prima i più vecchi',
       packed: 'Imballati',
+    },
+    priority: {
+      label: 'Priorità',
+      hint: 'in testa alla coda di stampa',
+      toggleLabel: 'Priorità per l\'ordine {{label}}',
+      toastOn: 'Priorità: {{label}} va in testa alla coda di stampa.',
+      toastOff: 'Senza priorità: {{label}} torna al suo posto in coda.',
     },
     column: {
       when: 'Spedizione',

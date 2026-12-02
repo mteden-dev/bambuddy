@@ -9904,6 +9904,7 @@ export default {
       dayAfter: 'pojutrze',
     },
     section: {
+      priority: 'Priorytet',
       today: 'Dziś',
       tomorrow: 'Jutro',
       dayAfter: 'Pojutrze',
@@ -9911,6 +9912,13 @@ export default {
       allegroNoDate: 'Allegro · bez terminu',
       shop: 'Sklep · od najstarszego',
       packed: 'Spakowane',
+    },
+    priority: {
+      label: 'Priorytet',
+      hint: 'na początek kolejki druku',
+      toggleLabel: 'Priorytet dla zamówienia {{label}}',
+      toastOn: 'Priorytet: {{label}} idzie na początek kolejki druku.',
+      toastOff: 'Bez priorytetu: {{label}} wraca na swoje miejsce w kolejce.',
     },
     column: {
       when: 'Termin',

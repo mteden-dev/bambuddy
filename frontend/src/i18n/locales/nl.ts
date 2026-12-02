@@ -9816,6 +9816,7 @@ export default {
       dayAfter: 'overmorgen',
     },
     section: {
+      priority: 'Prioriteit',
       today: 'Vandaag',
       tomorrow: 'Morgen',
       dayAfter: 'Overmorgen',
@@ -9823,6 +9824,13 @@ export default {
       allegroNoDate: 'Allegro · geen verzenddatum',
       shop: 'Webwinkel · oudste eerst',
       packed: 'Ingepakt',
+    },
+    priority: {
+      label: 'Prioriteit',
+      hint: 'vooraan in de printwachtrij',
+      toggleLabel: 'Prioriteit voor bestelling {{label}}',
+      toastOn: 'Prioriteit: {{label}} gaat vooraan in de printwachtrij.',
+      toastOff: 'Geen prioriteit: {{label}} gaat terug naar zijn plek in de wachtrij.',
     },
     column: {
       when: 'Verzenden voor',

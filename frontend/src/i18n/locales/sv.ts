@@ -9847,6 +9847,7 @@ errors: {
       dayAfter: 'i övermorgon',
     },
     section: {
+      priority: 'Prioritet',
       today: 'I dag',
       tomorrow: 'I morgon',
       dayAfter: 'I övermorgon',
@@ -9854,6 +9855,13 @@ errors: {
       allegroNoDate: 'Allegro · utan leveransdatum',
       shop: 'Butik · äldst först',
       packed: 'Packade',
+    },
+    priority: {
+      label: 'Prioritet',
+      hint: 'först i utskriftskön',
+      toggleLabel: 'Prioritet för order {{label}}',
+      toastOn: 'Prioritet: {{label}} går först i utskriftskön.',
+      toastOff: 'Ingen prioritet: {{label}} går tillbaka till sin plats i kön.',
     },
     column: {
       when: 'Skickas senast',

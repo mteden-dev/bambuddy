@@ -4727,6 +4727,8 @@ export interface ProductOrder {
   base_order_id?: number | null;
   /** Why there is no estimate. */
   no_estimate_reason?: ProductNoEstimateReason | null;
+  /** Fork: a priority order, its plates at the front of the print queue. */
+  priority?: boolean;
 }
 
 /** Fork (products): why an open order has no estimate. */
@@ -4935,6 +4937,11 @@ export interface BaseOrder {
   /** From accept, skip, reset and requeue (empty in the list and draft answers). */
   also_replanned?: PlanSideEffects['also_replanned'];
   plan_failed?: PlanSideEffects['plan_failed'];
+  /**
+   * Marked priority: its plates go to the front of the print queue, ahead of every other order's
+   * whatever its source or ship-by date. Kept on a waiting order and applied when it is sent.
+   */
+  priority: boolean;
 }
 
 export interface BaseOrderProgress {
@@ -4971,6 +4978,8 @@ export interface ManualOrder {
   /** The plan's waiting and printing plates for it, and the printers printing one now. */
   plates: number;
   printing_on: string[];
+  /** A priority order: its plates go to the front of the print queue. */
+  priority: boolean;
 }
 
 /** Fork (Base sync): what withdrawing an order would do (worked out, nothing saved). */
@@ -5026,6 +5035,8 @@ export interface BaseOrderChoice {
   start?: string[];
   /** Send every line (the rest of an order sent in part). */
   start_rest?: boolean;
+  /** Mark it priority (or not) as it is sent; without it the mark stays as it is. */
+  priority?: boolean;
 }
 
 /** Fork (products): a finished product job waiting to be checked. */
@@ -5071,6 +5082,8 @@ export interface ProductOrderTag {
   source_kind: 'allegro' | 'shop' | null;
   ship_by: string | null;
   due: string | null;
+  /** A priority order: its plates go to the front of the queue. */
+  priority?: boolean;
 }
 
 export interface ProductJobOrders {
@@ -8345,8 +8358,10 @@ export const api = {
     request<ProductDetail>(`/products/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteProduct: (id: number) => request<{ deleted: number }>(`/products/${id}`, { method: 'DELETE' }),
   getProductFileInfo: (libraryFileId: number) => request<ProductPlateFile>(`/products/file-info/${libraryFileId}`),
-  createProductOrder: (productId: number, data: { quantity: number; due_date?: string | null; notes?: string | null }) =>
-    request<ProductPlanResult>(`/products/${productId}/orders`, { method: 'POST', body: JSON.stringify(data) }),
+  createProductOrder: (
+    productId: number,
+    data: { quantity: number; due_date?: string | null; notes?: string | null; priority?: boolean },
+  ) => request<ProductPlanResult>(`/products/${productId}/orders`, { method: 'POST', body: JSON.stringify(data) }),
   updateProductOrder: (
     orderId: number,
     data: { quantity?: number; due_date?: string | null; clear_due_date?: boolean; notes?: string | null },
@@ -8436,6 +8451,12 @@ export const api = {
   /** Save a choice on a waiting order without sending it ("I have the base"). */
   saveBaseOrderDraft: (orderId: number, data: BaseOrderChoice) =>
     request<BaseOrder>(`/base-sync/orders/${orderId}/draft`, { method: 'POST', body: JSON.stringify(data) }),
+  /** Mark an order priority (its plates to the front of the print queue), or not; one in production replans. */
+  setBaseOrderPriority: (orderId: number, priority: boolean) =>
+    request<BaseOrder>(`/base-sync/orders/${orderId}/priority`, {
+      method: 'PUT',
+      body: JSON.stringify({ priority }),
+    }),
   getBaseOrderCounts: () => request<BaseOrderCounts>('/base-sync/orders/counts'),
   /** The plates the plan prints for an order: where, when, the filament, and the printers to prefer. */
   getBaseOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/base-sync/orders/${orderId}/plates`),
@@ -8443,6 +8464,12 @@ export const api = {
   getManualOrders: (state: 'open' | 'closed' = 'open') =>
     request<ManualOrder[]>(`/products/orders?state=${state}`),
   getManualOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/products/orders/${orderId}/plates`),
+  /** Mark an open order entered by hand priority (its plates to the front of the print queue), or not; replans. */
+  setManualOrderPriority: (orderId: number, priority: boolean) =>
+    request<ProductPlanResult>(`/products/orders/${orderId}/priority`, {
+      method: 'PUT',
+      body: JSON.stringify({ priority }),
+    }),
   getBaseSkus: () => request<BaseSkus>('/base-sync/skus'),
   mapBaseSku: (sku: string, data: { product_id: number | null; units?: number }) =>
     request<BaseSkus['mapped'][number]>(`/base-sync/skus/${encodeURIComponent(sku)}`, {

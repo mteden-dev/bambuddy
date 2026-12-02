@@ -38,6 +38,7 @@ import {
 import type { LineStage } from '../../utils/baseOrders';
 import { OrderPartsPanel } from './OrderPartsPanel';
 import type { OrderPartsControls } from './OrderPartsPanel';
+import { PriorityBadge, PriorityToggle } from './OrderPriority';
 
 const TOUCH = 'any-pointer-coarse:min-h-[44px]!';
 
@@ -527,6 +528,8 @@ export function OrderRow(props: OrderRowProps) {
               >
                 {order.label}
               </span>
+              {/* Fork: marked priority, its plates at the front of the print queue. */}
+              {order.priority && <PriorityBadge />}
               {orderLate(order) && (
                 <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-600 dark:text-red-300 shrink-0">
                   {t('products.late')}
@@ -594,6 +597,15 @@ export function OrderRow(props: OrderRowProps) {
 
         {act && (
           <div className="flex flex-wrap justify-end gap-2">
+            {/* Fork: waiting (kept for when it is sent) or in production (replans at once). */}
+            {(order.state === 'new' || order.state === 'accepted') && !order.ready && (
+              <PriorityToggle
+                target={{ kind: 'base', orderId: order.order_id }}
+                priority={!!order.priority}
+                label={order.label}
+                disabled={busy}
+              />
+            )}
             {order.state === 'new' && (
               <Button size="sm" variant="ghost" className={TOUCH} onClick={onSkip} disabled={busy}>
                 {t('baseSync.skip')}

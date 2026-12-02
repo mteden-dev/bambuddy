@@ -9456,6 +9456,7 @@ export default {
       dayAfter: 'послезавтра',
     },
     section: {
+      priority: 'Приоритет',
       today: 'Сегодня',
       tomorrow: 'Завтра',
       dayAfter: 'Послезавтра',
@@ -9463,6 +9464,13 @@ export default {
       allegroNoDate: 'Allegro · без срока отправки',
       shop: 'Магазин · сначала старые',
       packed: 'Упакованные',
+    },
+    priority: {
+      label: 'Приоритет',
+      hint: 'в начало очереди печати',
+      toggleLabel: 'Приоритет для заказа {{label}}',
+      toastOn: 'Приоритет: {{label}} идёт в начало очереди печати.',
+      toastOff: 'Без приоритета: {{label}} возвращается на своё место в очереди.',
     },
     column: {
       when: 'Отправка',

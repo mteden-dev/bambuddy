@@ -9748,6 +9748,7 @@ export default {
       dayAfter: '后天',
     },
     section: {
+      priority: '优先',
       today: '今天',
       tomorrow: '明天',
       dayAfter: '后天',
@@ -9755,6 +9756,13 @@ export default {
       allegroNoDate: 'Allegro · 无发货期限',
       shop: '网店 · 最早的在前',
       packed: '已打包',
+    },
+    priority: {
+      label: '优先',
+      hint: '排到打印队列最前',
+      toggleLabel: '订单 {{label}} 优先',
+      toastOn: '优先：{{label}} 排到打印队列最前。',
+      toastOff: '已取消优先：{{label}} 回到队列中的原位置。',
     },
     column: {
       when: '发货期限',
