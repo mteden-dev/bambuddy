@@ -31,18 +31,22 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     akcji (reszta pod „Więcej”), chipy tagów tylko pokazują tagi, a folderów nie przeciąga się
     (służy do tego „Przenieś”); poniżej 480 px podfoldery chowają się pod przełącznikiem
     „Foldery (N)”,
-  - **z upstream PR [#3643](https://github.com/maziggy/bambuddy/pull/3643)** (w upstream od
-    1.3.3, `6f12662e4`; port forka wyrzucony przy rebase): grupa wersji („Grupuj jako wersje”) to
-    jedna karta / wiersz w siatce, liście i kolumnach; wersje otwierają się w miejscu (lista,
-    kolumny) albo w popoverze pod kartą (siatka, na telefonie dolny panel). Backend: lista plików
-    ma `?with_variant_members=true`, a endpointy grup pokazują tylko wersje, które użytkownik
+  - **przeniesiony z upstream PR [#3643](https://github.com/maziggy/bambuddy/pull/3643)**
+    (jeszcze niezmergowany, stan `f579f75b`): grupa wersji („Grupuj jako wersje”) to jedna
+    karta / wiersz w siatce, liście i kolumnach; wersje otwierają się w miejscu (lista, kolumny)
+    albo w popoverze pod kartą (siatka, na telefonie dolny panel). Backend: lista plików ma
+    `?with_variant_members=true`, a endpointy grup pokazują tylko wersje, które użytkownik
     może czytać, i zmianę grupy pozwalają tylko właścicielowi **wszystkich** jej aktywnych
-    plików (albo z uprawnieniem update-all). Bez migracji bazy.
+    plików (albo z uprawnieniem update-all). Bez migracji bazy; wpis w CHANGELOG pominięty.
     Na wierzchu forka: do istniejącej grupy dodaje się wersję z menu grupy („Dodaj wersję…”:
     pocięte pliki z folderu, poza grupą, na drukarkę, dla której grupa nie ma jeszcze wersji) albo
     z paska zaznaczenia („Dodaj do grupy”: zaznaczone luźne pliki do zaznaczonej grupy); „Usuń z
     grupy” ma „Cofnij”, a na telefonie Wstecz zamyka dolny panel wersji. Masowy druk kilku grup
     pokazuje „Zadanie x z y” i przed pominięciem reszty pyta „Pominąć pozostałe zadania?”,
+  - **przeniesiona z upstream poprawka #3803** (`6fe36ce7`, w `dev` od 1.12.2026, przed 1.3.3):
+    stała lewa dysza H2C liczy się przy sprawdzaniu średnicy dyszy w kolejce (nie ma chipu i
+    zawsze podaje serial „N/A”, więc była brana za pustą). Tylko `print_scheduler.py` i test, bez
+    wpisu w CHANGELOG; wypada sam przy rebase na wydanie, które ją zawiera,
   - druk grupy wersji (na wierzchu #3643): okno druku ma przełącznik **Pierwsza wolna drukarka**
     (alternatywy jak dotąd, ale wersję można odznaczyć) / **Wybrane drukarki** (lista tylko
     drukarek, do których pasuje któraś wersja; każda zaznaczona dostaje osobne zadanie z wersją
@@ -475,10 +479,10 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     w planie od chwili, gdy ktoś będzie na miejscu, plus czas wymiany, więc nowe płyty idą za nimi
     (oś czasu dalej wypisuje je osobno; prognoza gotowości zamówień i okno „Zaplanowane płyty”
     liczą je jak planer). Zadania planera dostają „wymuś kolor” z pliku (do wyłączenia w Planowaniu), żeby
-    scheduler nie drukował w innym kolorze, niż plan zakładał. **Preferowana drukarka**: po
-    „Drukuj” zamówienie z Base otwiera okno „Zaplanowane płyty” (też przycisk **Płyty** przy
-    zamówieniu w produkcji) z drukarką, godzinami i filamentem (ile zostanie, ostrzeżenie o
-    wymianie) każdej płyty i wyborem „Automatycznie” / drukarka tego modelu. Preferencja jest
+    scheduler nie drukował w innym kolorze, niż plan zakładał. **Preferowana drukarka**: okno
+    „Zaplanowane płyty” (potwierdzenie po „Drukuj” zamówienia z Base i przycisk **Płyty** przy
+    zamówieniu w produkcji) ma drukarkę, godziny i filament (ile zostanie, ostrzeżenie o
+    wymianie) każdej płyty i wybór „Automatycznie” / drukarka tego modelu. Preferencja jest
     zapisana przy zadaniu planera (`preferred_printer_id`), przechodzi na płytę, którą kolejny plan
     drukuje w jej miejsce (ten sam plik albo płyta tego modelu z tymi samymi częściami), i znika,
     gdy druk ruszy. To szturchnięcie, nie przypięcie: inna drukarka wygrywa tylko, gdy skończy
@@ -552,11 +556,23 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     początek kolejki”, a etykieta zamówienia w kolejce ma płomień.
     Wiersz (od 1280 px tabela, węziej karta) ma termin, znak źródła, nick kupującego z Allegro
     albo numer ze sklepu (numer z Base obok), pozycje z miniaturami i postęp części w produkcji.
-    „Drukuj” wysyła od razu (z „Cofnij”). Zamówienie z kilkoma pozycjami do druku ma też „Drukuj”
+    **„Drukuj” trzeba potwierdzić** (`services/print_confirm.py`): zamówienie od razu trafia do
+    planu, a okno „Zaplanowane płyty” pokazuje, gdzie i kiedy wydrukuje się każda płyta, z wyborem
+    „Automatycznie” / drukarka, ale nic się nie drukuje, dopóki nie stuknie się „Potwierdź druk”.
+    „Anuluj”, X, stuknięcie obok okna, Escape i gest Wstecz cofają wszystko: zamówienie czeka jak
+    wcześniej (ze szkicem „Mam już” i pozycjami wysłanymi wcześniej), a jego płyty znikają z
+    kolejki. Do potwierdzenia jego zadania czekają w kolejce na Start z powodem „Czeka na
+    potwierdzenie druku zamówienia” i scheduler ich nie wysyła, także po ręcznym Starcie (sprawdza
+    to jeszcze raz tuż przed wysyłką); plan, który przelicza się z innego powodu, ich nie puszcza;
+    oś czasu stawia je tam, gdzie ma je plan, ale nigdy jako to, co drukarka weźmie po opróżnieniu
+    płyty. Niepotwierdzone (zamknięta karta, zablokowany telefon) samo wraca do stanu sprzed druku
+    po 15 minutach, a do tego czasu jest na liście czekających z plakietką „Czeka na potwierdzenie
+    druku” i przyciskami „Dokończ” / „Anuluj druk”. Gdy nie ma czego drukować (wszystko z półki),
+    zamówienie od razu jest gotowe, bez okna (z „Cofnij”). Zamówienie z kilkoma pozycjami do druku ma też „Drukuj”
     przy każdej pozycji: wysyła tylko ją, pociętą czy nie (niepocięta czeka i rusza sama, gdy
     produkt dostanie płyty; bez produktu, gdy SKU zostanie przypisane), a reszta czeka na swoje.
     Takie zamówienie ma kolor i plakietkę zamówienia w produkcji, do tego plakietkę „w produkcji
-    1 z 3”, „Drukuj pozostałe”, a „Cofnij” cofa tylko wysłaną pozycję. Pod każdą wysłaną pozycją jest etap według
+    1 z 3” i „Drukuj pozostałe” (z tym samym potwierdzeniem; „Anuluj” cofa tylko ten druk). Pod każdą wysłaną pozycją jest etap według
     planera: drukuje się (drukarka, do kiedy), zaplanowany (drukarka, start), wydrukowany,
     niepocięty albo nic w kolejce, z „gotowe ok.” i plakietką „po terminie”; „Części” rozwija
     panel: ile sztuk drukować (reszta zostaje niedrukowana też przy zmianach w Base) i co jest z półki. Na zamówieniu czekającym
@@ -716,6 +732,11 @@ git push --force-with-lease origin custom
 ```
 
 Remote'y lokalnie: `origin` = fork (mteden-dev), `upstream` = maziggy.
+
+Commity przeniesione z PR-ów upstream (np. #3643) wyrzuca się z `custom`, gdy
+ich PR wejdzie do wydania, na którym robimy rebase: przy konflikcie w tych
+plikach `git rebase --skip` dla tego commita, a jeśli rebase przeszedł bez
+konfliktu, sprawdź `git log`, czy commit nie został zdublowany.
 
 ## Coolify
 

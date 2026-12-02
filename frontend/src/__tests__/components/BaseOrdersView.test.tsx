@@ -129,6 +129,9 @@ let preview: BaseWithdrawPreview;
 const NO_CHANGE: BaseWithdrawPreview = { removed: [], added: [], printing: [], to_stock: [], done: [] };
 let mapped: { sku: string; body: unknown }[];
 let saved: unknown[];
+// Print waits for its confirmation: what was confirmed and what was cancelled.
+let confirms: number[];
+let cancels: number[];
 
 beforeEach(() => {
   try {
@@ -149,7 +152,18 @@ beforeEach(() => {
   preview = NO_CHANGE;
   mapped = [];
   saved = [];
+  confirms = [];
+  cancels = [];
   server.use(
+    http.post('/api/v1/base-sync/orders/:id/confirm', ({ params }) => {
+      confirms.push(Number(params.id));
+      return HttpResponse.json({ ...ORDER, state: 'accepted' });
+    }),
+    http.post('/api/v1/base-sync/orders/:id/cancel-print', ({ params }) => {
+      cancels.push(Number(params.id));
+      return HttpResponse.json(ORDER);
+    }),
+    http.get('/api/v1/base-sync/orders/:id/plates', () => HttpResponse.json([])),
     http.get('/api/v1/base-sync/settings', () => HttpResponse.json(settings)),
     http.put('/api/v1/base-sync/settings', async ({ request }) => {
       saved.push(await request.json());
@@ -219,7 +233,8 @@ describe('BaseOrdersView', () => {
     expect(await screen.findByRole('button', { name: 'Connect Base' })).toBeInTheDocument();
   });
 
-  it('shows an order by the buyer\'s nick with its lines, and prints it with undo', async () => {
+  it('shows an order by the buyer\'s nick with its lines, and prints it once Print is confirmed', async () => {
+    acceptReply = { ...ORDER, awaiting_confirm: true };
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
     expect(await screen.findByText('nick_5001')).toBeInTheDocument();
@@ -230,12 +245,20 @@ describe('BaseOrdersView', () => {
     expect(screen.getAllByText('no product').length).toBeGreaterThan(0);
     expect(screen.getByText('tomorrow')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Print' }));
-    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: null }]));
-    await user.click(await screen.findByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(resets).toEqual([5001]));
+    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { hold: true } }]));
+    // Nothing prints yet: the plates the plan chose, with Confirm and Cancel, and no Undo.
+    const dialog = await screen.findByRole('dialog', { name: 'Planned plates' });
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
+    expect(confirms).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm print' }));
+    await waitFor(() => expect(confirms).toEqual([5001]));
+    expect(await screen.findByText('Confirmed – the order goes to production.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
+    expect(cancels).toEqual([]);
+    expect(resets).toEqual([]);
   });
 
-  it('printing an order opens the plates the plan chose, and the order stays on the list in production', async () => {
+  it('printing an order opens the plates the plan chose, Cancel takes it back, and in production it stays on the list', async () => {
     const opened: number[] = [];
     server.use(
       http.get('/api/v1/base-sync/orders/:id/plates', ({ params }) => {
@@ -243,6 +266,7 @@ describe('BaseOrdersView', () => {
         return HttpResponse.json([]);
       }),
     );
+    acceptReply = { ...ORDER, awaiting_confirm: true };
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
     const print = await screen.findByRole('button', { name: 'Print' });
@@ -251,19 +275,26 @@ describe('BaseOrdersView', () => {
     await user.click(print);
     const dialog = await screen.findByRole('dialog', { name: 'Planned plates' });
     await waitFor(() => expect(opened).toEqual([5001]));
-    await user.click(within(dialog).getByRole('button', { name: 'Done' }));
+    // No plate could be planned: said, and it can still be confirmed.
+    expect(within(dialog).getByText(/No plate can be planned now/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
-    expect(
-      screen.getByText('Sent to print. The order stays on the list, marked "in production".'),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(cancels).toEqual([5001]));
+    expect(confirms).toEqual([]);
+    expect(await screen.findByText('Print cancelled – the order waits as before.')).toBeInTheDocument();
 
-    // No tab to change: the row turns "in production" where it is, and opens its plates again.
+    // In production (as the server lists it here) there is no tab to change: the row turns
+    // "in production" where it is, and its plates only inform: Done, nothing to confirm or cancel.
     expect(await screen.findByText('In production')).toBeInTheDocument();
     expect(document.getElementById('order-5001')).toHaveAttribute('data-production', 'inProduction');
     expect(screen.getByRole('button', { name: /^To do/ })).toHaveAttribute('aria-pressed', 'true');
     expect(listUrls.every((u) => new URL(u).searchParams.get('state') === 'open')).toBe(true);
-    await user.click(screen.getByRole('button', { name: 'Plates' }));
-    expect(await screen.findByRole('dialog', { name: 'Planned plates' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Plates' }));
+    const info = await screen.findByRole('dialog', { name: 'Planned plates' });
+    expect(within(info).getByRole('button', { name: 'Done' })).toBeInTheDocument();
+    expect(within(info).queryByRole('button', { name: 'Confirm print' })).not.toBeInTheDocument();
+    await user.click(within(info).getByRole('button', { name: 'Done' }));
+    expect(cancels).toEqual([5001]);
   });
 
   it('lists waiting orders and the ones in production together, these in their own colour with where they print', async () => {
@@ -470,7 +501,7 @@ describe('BaseOrdersView', () => {
     render(<BaseOrdersView hasPermission={allowAll} />);
     expect(await screen.findByText('Have: Base 1')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Print the rest' }));
-    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: null }]));
+    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { hold: true } }]));
   });
 
   it('a draft that leaves nothing to print marks the order ready instead', async () => {
@@ -483,8 +514,30 @@ describe('BaseOrdersView', () => {
     // The row says so before anything is opened.
     expect(screen.getByText('Have everything – nothing to print')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Mark as ready' }));
-    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: null }]));
+    await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { hold: true } }]));
+    // Nothing to print, nothing to confirm: no dialog.
     expect(await screen.findByText('The order is ready.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
+  });
+
+  it('an order whose Print waits for confirmation says so, and Continue or Cancel finishes it', async () => {
+    orders = [{ ...ORDER, awaiting_confirm: true, confirm_by: at(0, 23) }];
+    const user = userEvent.setup();
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(await screen.findByText('Awaiting print confirmation')).toBeInTheDocument();
+    // Nothing else is done to it meanwhile.
+    expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Planned plates' });
+    // Escape cancels the Print, as the backdrop and the X do.
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
+    await waitFor(() => expect(cancels).toEqual([5001]));
+    expect(dialog).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel print' }));
+    await waitFor(() => expect(cancels).toEqual([5001, 5001]));
+    expect(confirms).toEqual([]);
   });
 
   it('ready orders have their own tab, apart from production', async () => {
@@ -879,6 +932,7 @@ describe('BaseOrdersView', () => {
               products: [{ product_id: 4, units: 2, have: [{ part_id: 42, pieces: 2 }] }],
               // Every card goes with it, a line with nothing had too (it is what is on screen).
               lines: [{ key: 'sku-sticker-w', have: 0 }],
+              hold: true,
             },
           },
         ]),
@@ -1198,20 +1252,19 @@ describe('BaseOrdersView', () => {
       );
     });
 
-    it('sends one line of a waiting order alone, sliced or not, and undo takes the order back', async () => {
+    it('sends one line of a waiting order alone, sliced or not, once its Print is confirmed', async () => {
       orders = [{ ...ORDER, lines: [{ ...LINE, sliced: true }, NEW_LINE] }];
-      acceptReply = PARTIAL;
+      acceptReply = { ...orders[0], awaiting_confirm: true };
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       // Not sliced yet: said on its line, and it can be sent all the same.
       expect(await screen.findByText('not sliced')).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Print only New box' }));
-      await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start: ['sku-new'] } }]));
-      expect(await screen.findByText('Sent to print: New box. The rest of the order waits.')).toBeInTheDocument();
-      // Only a line was sent: no plates dialog over the list.
-      expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
-      await user.click(screen.getByRole('button', { name: 'Undo' }));
-      await waitFor(() => expect(resets).toEqual([5001]));
+      await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start: ['sku-new'], hold: true } }]));
+      const dialog = await screen.findByRole('dialog', { name: 'Planned plates' });
+      await user.click(within(dialog).getByRole('button', { name: 'Confirm print' }));
+      await waitFor(() => expect(confirms).toEqual([5001]));
+      expect(resets).toEqual([]);
     });
 
     it('a single line to print has no button of its own', async () => {
@@ -1223,7 +1276,7 @@ describe('BaseOrdersView', () => {
 
     it('an order sent in part says where each product stands and sends the rest', async () => {
       orders = [PARTIAL];
-      acceptReply = { ...PARTIAL, partial: false };
+      acceptReply = { ...PARTIAL, awaiting_confirm: true };
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       expect(await screen.findByText('in production 1 of 2')).toBeInTheDocument();
@@ -1238,13 +1291,12 @@ describe('BaseOrdersView', () => {
       expect(screen.getByRole('button', { name: 'Print only New box' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Print the remaining' }));
-      await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start_rest: true } }]));
-      expect(
-        await screen.findByText('Sent to print. The order stays on the list, marked "in production".'),
-      ).toBeInTheDocument();
-      // Undo takes back only what was not sent before.
-      await user.click(screen.getByRole('button', { name: 'Undo' }));
-      await waitFor(() => expect(stops).toEqual([{ id: 5001, body: { keys: ['sku-new'] } }]));
+      await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start_rest: true, hold: true } }]));
+      // Cancelled, only this Print is taken back: the line sent before goes on printing.
+      const dialog = await screen.findByRole('dialog', { name: 'Planned plates' });
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(cancels).toEqual([5001]));
+      expect(stops).toEqual([]);
       expect(resets).toEqual([]);
     });
 

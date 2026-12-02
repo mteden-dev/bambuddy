@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Link2Off, RefreshCw, Search, Settings2, ShoppingBag, X } from 'lucide-react';
-import { api } from '../../api/client';
+import { api, ApiError } from '../../api/client';
 import type { BaseOrder, BaseOrderChoice, BaseSyncResult, Permission } from '../../api/client';
 import { Card } from '../Card';
 import { Button } from '../Button';
@@ -106,10 +106,10 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
   const [showSettings, setShowSettings] = useState(false);
   // The accepted order about to be taken out of production.
   const [withdrawing, setWithdrawing] = useState<BaseOrder | null>(null);
-  // The order whose planned plates are open (after sending it, or from its row).
+  // The order whose planned plates are open (from its row, in production).
   const [platesFor, setPlatesFor] = useState<BaseOrder | null>(null);
-  const withdrawingNow = useRef(withdrawing);
-  withdrawingNow.current = withdrawing;
+  // The order whose Print waits for its confirmation: its plates, with Confirm and Cancel.
+  const [confirmFor, setConfirmFor] = useState<BaseOrder | null>(null);
   // Orders with a request under way, each on its own: one order's answer leaves the others' buttons alone.
   const [pendingIds, setPendingIds] = useState<Set<number>>(() => new Set());
   const markPending = (orderId: number, busy: boolean) =>
@@ -218,11 +218,19 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
     onError: (e: Error) => showToast(e.message, 'error'),
   });
   const startMutation = useMutation({
+    // Printed only once confirmed in the plates dialog (hold).
     mutationFn: ({ order, keys, body }: { order: BaseOrder; keys: string[] | 'rest'; body?: BaseOrderChoice }) =>
-      api.acceptBaseOrder(order.order_id, keys === 'rest' ? { start_rest: true } : { ...body, start: keys }),
+      api.acceptBaseOrder(
+        order.order_id,
+        keys === 'rest' ? { start_rest: true, hold: true } : { ...body, start: keys, hold: true },
+      ),
     ...tracked,
     onSuccess: (sent, { order, keys }) => {
       refresh();
+      if (sent.awaiting_confirm) {
+        setConfirmFor((current) => current ?? sent);
+        return;
+      }
       const names = keys === 'rest' ? [] : sent.lines.filter((line) => keys.includes(line.key)).map((line) => line.product_name ?? line.name);
       const message = withNote(
         sent.partial ? t('baseSync.toast.lineSent', { name: [...new Set(names)].join(', ') }) : t('baseSync.toast.accepted'),
@@ -251,7 +259,8 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
       body?: BaseOrderChoice;
     }) =>
       action === 'accept'
-        ? api.acceptBaseOrder(order.order_id, body)
+        ? // Printed only once confirmed in the plates dialog (hold).
+          api.acceptBaseOrder(order.order_id, { ...body, hold: true })
         : api.skipBaseOrder(order.order_id, action === 'withdraw' ? { return_done: !!returnDone } : undefined),
     ...tracked,
     onSuccess: (sent, { order, action }) => {
@@ -259,6 +268,12 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
       // Only this order's dialog closes; another order's stays as it is.
       setWithdrawing((current) => (current?.order_id === order.order_id ? null : current));
       if (action !== 'accept') setExpanded((current) => (current === order.order_id ? null : current));
+      // Print waits for its confirmation: the plates the plan chose, with Confirm and Cancel (no undo:
+      // nothing prints before Confirm, and Cancel puts the order back as it was).
+      if (action === 'accept' && sent.awaiting_confirm) {
+        setConfirmFor((current) => current ?? sent);
+        return;
+      }
       const message = withNote(t(
         action === 'accept'
           ? sent.ready
@@ -268,16 +283,50 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
             ? 'baseSync.toast.withdrawn'
             : 'baseSync.toast.skipped',
       ), planNote(sent));
-      // Sending, skipping or withdrawing an order can be taken back for a moment.
+      // Sending with nothing to print, skipping or withdrawing an order can be taken back for a moment.
       if (action === 'withdraw') undoToast(message, () => undoWithdrawMutation.mutate({ order }));
       else undoToast(message, () => resetMutation.mutate({ order, restore: false }));
-      // Sent to print: the plates the plan chose, to prefer a printer for any; not over another dialog.
-      if (action === 'accept' && sent.state === 'accepted' && !sent.ready && !withdrawingNow.current) {
-        setPlatesFor((current) => current ?? sent);
-      }
     },
     onError: (e: Error) => showToast(e.message, 'error'),
   });
+  const confirmMutation = useMutation({
+    mutationFn: ({ order }: { order: BaseOrder }) => api.confirmBaseOrderPrint(order.order_id),
+    ...tracked,
+    onSuccess: (sent, { order }) => {
+      refresh();
+      setConfirmFor((current) => (current?.order_id === order.order_id ? null : current));
+      showToast(
+        withNote(t(sent.ready ? 'baseSync.toast.ready' : 'baseSync.confirmPrint.confirmed'), planNote(sent)),
+        'success',
+      );
+    },
+    onError: (e: Error, { order }) => {
+      refresh();
+      // Nothing waits any more (cancelled, or back by itself): the dialog has nothing to confirm.
+      if (e instanceof ApiError && e.status === 409) {
+        setConfirmFor((current) => (current?.order_id === order.order_id ? null : current));
+      }
+      showToast(e.message, 'error');
+    },
+  });
+  const cancelPrintMutation = useMutation({
+    mutationFn: ({ order }: { order: BaseOrder }) => api.cancelBaseOrderPrint(order.order_id),
+    ...tracked,
+    onSuccess: (sent) => {
+      refresh();
+      showToast(withNote(t('baseSync.confirmPrint.cancelled'), planNote(sent)), 'success');
+    },
+    onError: (e: Error) => {
+      refresh();
+      showToast(e.message, 'error');
+    },
+  });
+  // Cancel, X, the backdrop, Escape and Back: the Print is taken back, the order as it was.
+  const cancelConfirm = () => {
+    const order = confirmFor;
+    setConfirmFor(null);
+    if (order) cancelPrintMutation.mutate({ order });
+  };
   const skuMutation = useMutation({
     mutationFn: ({ sku, productId }: { sku: string; productId: number | null }) =>
       api.mapBaseSku(sku, { product_id: productId }),
@@ -533,6 +582,8 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
                         onWithdraw={() => setWithdrawing(order)}
                         onRequeue={() => requeueMutation.mutate({ order })}
                         onPlates={() => setPlatesFor(order)}
+                        onContinuePrint={() => setConfirmFor(order)}
+                        onCancelPrint={() => cancelPrintMutation.mutate({ order })}
                       />
                     ))}
                   </div>
@@ -546,6 +597,16 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
 
       {showSettings && <BaseSettingsModal onClose={() => setShowSettings(false)} onSaved={refresh} />}
       {platesFor && <OrderPlatesModal order={platesFor} canAct={canAct} onClose={() => setPlatesFor(null)} />}
+      {confirmFor && (
+        <OrderPlatesModal
+          mode="confirm"
+          order={confirmFor}
+          canAct={canAct}
+          confirming={confirmMutation.isPending}
+          onConfirm={() => confirmMutation.mutate({ order: confirmFor })}
+          onClose={cancelConfirm}
+        />
+      )}
       {withdrawing && (
         <WithdrawOrderModal
           order={withdrawing}

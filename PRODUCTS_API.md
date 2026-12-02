@@ -388,6 +388,17 @@ i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuj
   produkcji `stages`: na produkt `stage` (`printing`, `planned`, `done`, `unsliced` albo
   `waiting`), `printer_name`, `until` (koniec drukującej się płyty), `starts_at` (start następnej
   z prognozy kolejki) i liczby płyt drukujących się i czekających.
+- **Potwierdzenie druku**: `accept` z `"hold": true` (tak drukuje strona Zamówienia) przyjmuje
+  zamówienie i planuje je jak zwykle (`GET .../plates` pokazuje płyty i przyjmuje preferowaną
+  drukarkę), ale zamówienia produktów, które otwiera, otwiera ponownie albo powiększa, czekają na
+  potwierdzenie: ich zadania w kolejce czekają na Start z powodem „Waiting for its order's print
+  to be confirmed on the Orders page” i scheduler ich nie wysyła. Odpowiedź ma `awaiting_confirm:
+  true` i `confirm_by`, a zamówienie jest na liście (i w liczbach `new`) takie, jak przed drukiem.
+  `POST /base-sync/orders/{order_id}/confirm` potwierdza (409, gdy nic nie czeka),
+  `POST /base-sync/orders/{order_id}/cancel-print` przywraca zamówienie dokładnie do stanu sprzed
+  druku (szkic, `held`, `on_hand`, wysłane pozycje; części „mam” wychodzą ze stanu), tak samo po
+  15 minutach bez potwierdzenia. Druk, który nic nie dodaje do druku, niczego nie wstrzymuje.
+  Inne zmiany zamówienia czekającego na potwierdzenie dają 409 (`skip` i `reset` najpierw je anulują).
 - **Szkic** na zamówieniu czekającym: `POST /base-sync/orders/{order_id}/draft` z tym samym ciałem
   co `accept` zapisuje wybór („mam już dół”) bez wysyłania do druku: nic nie trafia do stanu ani
   do kolejki. Zamówienie pokazuje go jako `draft`, a `accept` bez treści wysyła go i czyści.
