@@ -109,3 +109,6 @@ test_pipeline_run_1.3mf
 htmlcov/
 
 feature_votes.sh
+
+# Slicer CLI output from a run in the repository root
+/result.json
