@@ -6173,6 +6173,13 @@ async def _run_migrations(conn):
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN have_lines JSON")
     # Fork (Base sync): the lines of an accepted order sent to print when only some of it was.
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN started JSON")
+    # Fork (orders): a priority order goes to the front of the print queue; a
+    # Base order's product orders follow it. NOT NULL with the models' default.
+    for table in ("custom_base_orders", "custom_product_orders"):
+        await _safe_execute(
+            conn,
+            f"ALTER TABLE {table} ADD COLUMN priority BOOLEAN NOT NULL DEFAULT {'0' if is_sqlite() else 'FALSE'}",
+        )
     # Fork (queue): who reserved a job for a printer, the product planner or someone.
     await _safe_execute(conn, "ALTER TABLE custom_queue_reservations ADD COLUMN source VARCHAR(8)")
     # Fork (products): someone checked a finished job's pieces, and the bad ones.

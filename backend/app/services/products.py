@@ -6,8 +6,9 @@ A product is parts; its plates are sliced files that print pieces of them
 
 - **Stock** is what finished jobs printed, per part and per printer, plus
   corrections, minus what done orders took. Open orders share it in order
-  (due date, then when they came in); an order is done the moment its parts
-  are all there, and takes them out of stock. A plate printed by hand counts
+  (priority orders first, then due date, then when they came in); an order is
+  done the moment its parts are all there, and takes them out of stock. A
+  plate printed by hand counts
   only when the settings say so (``ProductJob.counted``): otherwise it shows,
   but its pieces are neither stock nor coming, and the orders print in full.
 - **Jobs** the planner made are ordinary queue jobs with a row here. A job
@@ -26,6 +27,19 @@ A product is parts; its plates are sliced files that print pieces of them
   Each of these is one pass (``replan_pass``): the products asked for and
   every less urgent product behind them, the most urgent planned first, so
   each plan is made for the hours its place in the queue gives it.
+
+**Priority orders** (``ProductOrder.priority``, "this one first", whatever
+its source or due date) come first everywhere the orders have an order: they
+take the stock and the first pieces printed, their products are the most
+urgent of a pass (among them the soonest due, then the oldest), and their
+plates go into the queue before the planner's waiting jobs of every other
+order: a new plate before them, a kept one moved up before them (only up,
+never down). A plate of another order never goes before one of a priority
+order. The user's own jobs (queued by hand, or moved by hand to a printer)
+keep their places and are planned around, as at any plan; a print that started
+is never stopped. The decision trace says so (``priority_order``). An order
+taken off priority has its kept jobs placed again as new ones would be
+(``replan``'s ``reposition``), so they leave the front for their due date's place.
 
 ``after_queue_items_changed`` is called where print batches are refreshed
 (services/print_batch.py), so a job's row follows its queue job there.
@@ -521,9 +535,15 @@ def plate_usable(plate: ProductPlate) -> bool:
 
 
 def order_sort_key(order: ProductOrder):
-    """The order open orders share the stock in: due date first, then arrival."""
+    """The order open orders share the stock in: priority orders first, then due date, then arrival."""
     due = _aware(order.due_date)
-    return (due is None, due or datetime.min.replace(tzinfo=timezone.utc), order.created_at or datetime.min, order.id)
+    return (
+        not order.priority,
+        due is None,
+        due or datetime.min.replace(tzinfo=timezone.utc),
+        order.created_at or datetime.min,
+        order.id,
+    )
 
 
 async def open_orders(db: AsyncSession, product_id: int) -> list[ProductOrder]:
@@ -539,17 +559,29 @@ async def products_to_replan(db: AsyncSession) -> list[int]:
     """Products the planner has work for: open orders, or waiting jobs to take out again.
 
     The soonest due open order first (undated after dated), so the most urgent
-    product takes its places in the queue first; then by id.
+    product takes its places in the queue first; then by id. A product with a
+    priority order goes before every other: among them the soonest due
+    priority order first, then the oldest.
     """
     due: dict[int, datetime | None] = {}
+    # Product id -> (due, came in) of its most urgent priority order.
+    first: dict[int, tuple[datetime, datetime]] = {}
+    never = datetime.max.replace(tzinfo=timezone.utc)
     rows = (
-        await db.execute(select(ProductOrder.product_id, ProductOrder.due_date).where(ProductOrder.status == "open"))
+        await db.execute(
+            select(
+                ProductOrder.product_id, ProductOrder.due_date, ProductOrder.priority, ProductOrder.created_at
+            ).where(ProductOrder.status == "open")
+        )
     ).all()
-    for product_id, due_date in rows:
+    for product_id, due_date, priority, created_at in rows:
         when = _aware(due_date)
         current = due.get(product_id)
         if product_id not in due or (when is not None and (current is None or when < current)):
             due[product_id] = when
+        if priority:
+            key = (when or never, created_at or datetime.min)
+            first[product_id] = min(first.get(product_id, key), key)
     waiting = await db.execute(select(ProductJob.product_id).where(ProductJob.status == "planned").distinct())
     linked = await db.execute(
         select(ProductJobProduct.product_id)
@@ -559,8 +591,9 @@ async def products_to_replan(db: AsyncSession) -> list[int]:
     )
     for product_id in [*waiting.scalars(), *linked.scalars()]:
         due.setdefault(product_id, None)
-    never = datetime.max.replace(tzinfo=timezone.utc)
-    return sorted(due, key=lambda pid: (due[pid] or never, pid))
+    return sorted(
+        due, key=lambda pid: (pid not in first, *first.get(pid, (never, datetime.min)), due[pid] or never, pid)
+    )
 
 
 async def active_jobs(db: AsyncSession, product_id: int) -> list[ProductJob]:
@@ -823,7 +856,12 @@ async def stock_pool(db: AsyncSession, product: Product) -> planner.Pool:
 
 
 def needs_of(orders: list[ProductOrder]) -> list[planner.OrderNeed]:
-    return [planner.OrderNeed(o.id, max(1, o.quantity), _aware(o.due_date), product_id=o.product_id) for o in orders]
+    return [
+        planner.OrderNeed(
+            o.id, max(1, o.quantity), _aware(o.due_date), product_id=o.product_id, priority=bool(o.priority)
+        )
+        for o in orders
+    ]
 
 
 async def complete_ready_orders(db: AsyncSession, product: Product, pool: planner.Pool) -> list[ProductOrder]:
@@ -868,6 +906,8 @@ class OrderTag:
     source_kind: str | None = None
     ship_by: datetime | None = None
     due: datetime | None = None
+    # A priority order: its plates go to the front of the queue.
+    priority: bool = False
 
 
 async def _order_tag_lookup(db: AsyncSession, orders: list[ProductOrder]) -> dict[int, OrderTag]:
@@ -908,6 +948,7 @@ async def _order_tag_lookup(db: AsyncSession, orders: list[ProductOrder]) -> dic
                 "allegro" if base.source == "allegro" else "shop",
                 base.ship_by,
                 order.due_date,
+                bool(order.priority),
             )
         else:
             text = (order.notes or "").strip()
@@ -920,7 +961,9 @@ async def _order_tag_lookup(db: AsyncSession, orders: list[ProductOrder]) -> dic
                 title.append(f"{name} ×{order.quantity}")
             if text and text != label:
                 title.append(text)
-            tags[order.id] = OrderTag(order.id, label, " · ".join(title), due=order.due_date)
+            tags[order.id] = OrderTag(
+                order.id, label, " · ".join(title), due=order.due_date, priority=bool(order.priority)
+            )
     return tags
 
 
@@ -1852,6 +1895,7 @@ async def replan(
     manual_start: bool = False,
     printer_ids: frozenset[int] | None = None,
     ignore_items: frozenset[int] = frozenset(),
+    reposition: bool = False,
 ) -> PlanOutcome:
     """Plan the product's open orders again and put the plates in the queue.
 
@@ -1864,7 +1908,10 @@ async def replan(
     kept where it is in the queue, with whatever was changed on it (filament
     mapping, options); the other waiting jobs leave the queue. New jobs go in
     before the first waiting job of another product due later than the orders
-    they print for (after the plan's earlier plates), else at the end.
+    they print for (after the plan's earlier plates), else at the end. A plate
+    of a priority order goes before the waiting jobs of the products behind
+    this one (a kept one is moved up there), and a plate of no priority order
+    never before another product's job of one (see "priority orders" above).
     ``printer_ids`` limits the printers (the user's printer scope);
     ``manual_start`` makes new jobs wait for someone to press Start, so the
     plan has no printer start before someone is expected there.
@@ -1882,7 +1929,10 @@ async def replan(
     queue gives it. The planner runs in a worker thread; when one of the
     waiting jobs it was planned around started meanwhile, the plan is made
     again from the state then (up to PLAN_TRIES times; after that the started
-    jobs are left alone). The caller commits.
+    jobs are left alone). ``reposition``: a waiting job the new plan has too
+    keeps its queue job but goes where a new one would, not where it is (its
+    order just stopped being priority, so its place up front is no longer its
+    own). The caller commits.
     """
     for attempt in range(PLAN_TRIES):
         outcome = await _replan_once(
@@ -1892,6 +1942,7 @@ async def replan(
             manual_start=manual_start,
             printer_ids=printer_ids,
             ignore_items=ignore_items,
+            reposition=reposition,
             last_try=attempt == PLAN_TRIES - 1,
         )
         if outcome is not None:
@@ -1909,6 +1960,7 @@ async def _replan_once(
     printer_ids: frozenset[int] | None,
     ignore_items: frozenset[int],
     last_try: bool,
+    reposition: bool = False,
 ) -> PlanOutcome | None:
     """One try of ``replan``; None when a waiting job started during the plan and it is not the last try."""
     from backend.app.services.plate_history import load_plate_history
@@ -2155,20 +2207,27 @@ async def _replan_once(
     for queue in reusable.values():
         queue.sort(key=lambda j: (items[j.queue_item_id or -1].position or 0, j.id))
 
-    # Where new jobs go: by the soonest due order each plate prints for,
-    # against the other products' waiting jobs (the stock, the prints running
-    # and the held jobs serve the orders first).
+    # Where new jobs go: by the soonest due order each plate prints for, and
+    # whether it prints for a priority order, against the other products'
+    # waiting jobs (the stock, the prints running and the held jobs serve the
+    # orders first).
     for job in held:
         planner.pool_add(coming, piece_printer(job), counted_pieces(job, part_ids))
-    plate_dues = [
-        earliest_due(served) for served in serve_family(products, coming, orders, [p.option.pieces for p in planned])
-    ]
+    plate_orders = serve_family(products, coming, orders, [p.option.pieces for p in planned])
+    plate_dues = [earliest_due(served) for served in plate_orders]
+    plate_priority = [[o.id for o in served if o.priority] for served in plate_orders]
     own_items = {job.queue_item_id for job in jobs}
     other_dues: dict[int, datetime] = {}
+    # The other products' waiting jobs that print for a priority order.
+    other_priority: set[int] = set()
     for item_id, entry in (await order_tags(db))[0].items():
+        if item_id in own_items:
+            continue
         due = earliest_due_tags(entry.orders)
-        if item_id not in own_items and due is not None:
+        if due is not None:
             other_dues[item_id] = due
+        if any(tag.priority for tag in entry.orders):
+            other_priority.add(item_id)
     queue = list(
         (
             await db.execute(
@@ -2179,33 +2238,66 @@ async def _replan_once(
         ).scalars()
     )
 
-    def place(due: datetime | None, after: int) -> int:
+    def goes_before(other: PrintQueueItem, due: datetime | None, priority: bool) -> bool:
+        """Whether a plate (its soonest due order; whether it prints for a priority order) goes before
+        this waiting job: one left out of the plan's lanes (``ignore_items``: it goes behind this
+        product), or one of another product due later. Never before a job of a priority order
+        unless it prints for one too (then the soonest due first).
+        """
+        if other.id in other_priority and not priority:
+            return False
+        if other.id in ignore_items:
+            return True
+        return due is not None and other.id in other_dues and other_dues[other.id] > due
+
+    def place(due: datetime | None, priority: bool, after: int) -> int:
         """A position for a new job, making room for it; never at or before ``after``.
 
-        Before the first job left out of the plan's lanes (``ignore_items``:
-        it goes behind this product) or of another product due later.
+        Before the first job it goes before (``goes_before``), else at the end.
         """
         for other in sorted(queue, key=lambda i: (i.position or 0, i.id)):
             at = other.position or 0
-            if at > after and (
-                other.id in ignore_items or (due is not None and other.id in other_dues and other_dues[other.id] > due)
-            ):
+            if at > after and goes_before(other, due, priority):
                 for moved in queue:
                     if (moved.position or 0) >= at:
                         moved.position = (moved.position or 0) + 1
                 return at
         return max([after, *(i.position or 0 for i in queue)]) + 1
 
+    def move_up(item: PrintQueueItem, due: datetime | None, after: int) -> None:
+        """A kept job of a priority order: moved up before the first waiting job ahead of it that it
+        goes before (``goes_before``), never at or before ``after``, never down. Only its place in the
+        queue changes: its printer (and what may print it) stays as it is.
+        """
+        current = item.position or 0
+        for other in sorted(queue, key=lambda i: (i.position or 0, i.id)):
+            at = other.position or 0
+            if at >= current:
+                return
+            if other.id != item.id and at > after and goes_before(other, due, True):
+                for moved in queue:
+                    if moved.id != item.id and at <= (moved.position or 0) < current:
+                        moved.position = (moved.position or 0) + 1
+                item.position = at
+                return
+
     after = 0
     created: list[ProductJob] = []
-    for planned_plate, due in zip(planned, plate_dues, strict=True):
+    for planned_plate, due, priority_ids in zip(planned, plate_dues, plate_priority, strict=True):
         plate = plates_by_id[planned_plate.option.id]
         pinned = planned_plate.pinned
         kept_jobs = reusable.get((plate.id, planned_plate.printer_id, pinned))
         if kept_jobs:
-            # Kept where it is in the queue.
+            # Kept where it is in the queue; one of a priority order moved up ahead of the others.
             job = kept_jobs.pop(0)
             item = items[job.queue_item_id or -1]
+            if reposition:
+                # Where a new job would go, keeping the queue job (and what was changed on it).
+                queue[:] = [other for other in queue if other.id != item.id]
+                item.position = place(due, bool(priority_ids), after)
+                queue.append(item)
+            elif priority_ids:
+                move_up(item, due, after)
             after = max(after, item.position or 0)
             job.pieces = {str(part_id): n for part_id, n in planned_plate.option.pieces}
             job.preferred_printer_id = planned_plate.preferred
@@ -2216,7 +2308,12 @@ async def _replan_once(
             if not pinned:
                 await reserve(db, item, planned_plate.printer_id, source=SOURCE_PLAN)
             decision_trace.planner_job(
-                item, planned_plate, "kept", _plate_label(plates_by_id, plate.id), plate.product_id
+                item,
+                planned_plate,
+                "kept",
+                _plate_label(plates_by_id, plate.id),
+                plate.product_id,
+                priority_orders=priority_ids,
             )
             waiting.remove(job)
             outcome.kept += 1
@@ -2254,7 +2351,7 @@ async def _replan_once(
             print_time_seconds=planned_plate.option.duration_s,
             estimated_cost=cost,
             manual_start=manual_start,
-            position=place(due, after),
+            position=place(due, bool(priority_ids), after),
             status="pending",
             created_by_id=actor_id,
             **defaults,
@@ -2283,7 +2380,12 @@ async def _replan_once(
         created.append(new_job)
         outcome.item_ids.append(item.id)
         decision_trace.planner_job(
-            item, planned_plate, "planned", _plate_label(plates_by_id, plate.id), plate.product_id
+            item,
+            planned_plate,
+            "planned",
+            _plate_label(plates_by_id, plate.id),
+            plate.product_id,
+            priority_orders=priority_ids,
         )
     await db.flush()
     await link_job_products(db, created)
@@ -2429,12 +2531,14 @@ async def replan_pass(
     manual_start: bool = False,
     printer_ids: frozenset[int] | None = None,
     commit_each: bool = False,
+    reposition: Iterable[int] = (),
 ) -> PassOutcome:
     """Plan ``product_ids`` again (None: every product with work) and the products behind them.
 
-    Urgency is ``products_to_replan``'s order, the soonest due first. A new
-    plan goes into the queue before the waiting jobs of products due later,
-    so it must be made on lanes without them, and those products must be
+    Urgency is ``products_to_replan``'s order, priority orders first, then
+    the soonest due. A new plan goes into the queue before the waiting jobs
+    of products due later (or of no priority order), so it must be made on
+    lanes without them, and those products must be
     planned again behind it. So the pass takes the asked-for products and
     every product after the most urgent of them in that order, and plans
     them in that order, each with ``ignore_items`` = the waiting jobs of the
@@ -2455,7 +2559,11 @@ async def replan_pass(
     ``commit_each`` every product is committed on its own, and any that
     fails is rolled back and listed instead of raising. Otherwise the
     caller commits.
+
+    ``reposition``: products whose kept jobs go where new ones would
+    (``replan``'s ``reposition``): an order of theirs is no longer priority.
     """
+    moved_back = set(reposition)
     order = await products_to_replan(db)
     asked = set(order) if product_ids is None else set(product_ids)
     if not asked:
@@ -2486,7 +2594,13 @@ async def replan_pass(
         ):
             owner = (actor_id, manual_start, printer_ids) if mine else await _standing_owner(db, unit)
             return await replan(
-                db, lead, actor_id=owner[0], manual_start=owner[1], printer_ids=owner[2], ignore_items=behind
+                db,
+                lead,
+                actor_id=owner[0],
+                manual_start=owner[1],
+                printer_ids=owner[2],
+                ignore_items=behind,
+                reposition=bool(moved_back & set(unit)),
             )
 
         if commit_each:

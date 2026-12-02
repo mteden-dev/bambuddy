@@ -11,7 +11,7 @@ its product lines (SKU, name, quantity).
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.core.database import Base
@@ -89,6 +89,10 @@ class BaseOrder(Base):
     # line is sent. None: every line, as sending the whole order does (and every
     # order from before this was kept).
     started: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Marked priority: its product orders go to the front of the print queue
+    # (ProductOrder.priority). Kept on a waiting order and applied when it is
+    # sent; set on one in production, its product orders follow at once.
+    priority: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The last sync found it in one of the statuses orders are taken from.
     in_status: Mapped[bool] = mapped_column(Boolean, default=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

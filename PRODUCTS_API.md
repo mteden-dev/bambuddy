@@ -169,7 +169,19 @@ curl -s "$BB/products/orders" -H "X-API-Key: $KEY"
 curl -s "$BB/products/orders?state=closed" -H "X-API-Key: $KEY"
 # płyty, które plan drukuje dla zamówienia ręcznego (jak /base-sync/orders/{id}/plates dla Base)
 curl -s "$BB/products/orders/15/plates" -H "X-API-Key: $KEY"
+# priorytet (też "priority": true przy tworzeniu): płyty na początek kolejki druku, przelicza plan;
+# zamówienie z Base: PUT /base-sync/orders/{order_id}/priority (tu 409)
+curl -s -X PUT "$BB/products/orders/15/priority" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"priority": true}'
 ```
+
+Zamówienie z `priority` (zamówienie ręczne i z Base, `PUT .../priority`) idzie przed każde inne bez
+względu na termin: bierze pierwsze części ze stanu, jego produkt planuje się pierwszy, a jego płyty
+stają w kolejce przed czekającymi zadaniami planera innych zamówień (kilka priorytetowych: najbliższy
+termin, potem najstarsze). Trwający wydruk się nie przerywa, zadania dodane lub przeniesione ręcznie
+zostają na miejscach; zdjęty priorytet oddaje płytom miejsca według terminu. Lista `GET /products/orders`
+i lista zamówień z Base mają priorytetowe na początku (`priority: true`), a `GET /products/order-tags`
+ma `priority` przy zamówieniu.
 
 Para `external_source` + `external_ref` jest unikalna: ponowione utworzenie tego samego zamówienia ze
 sklepu dostaje 409 zamiast drugiego zamówienia. Odpowiedź planu: `planned_jobs` (płyty w kolejce dla
@@ -346,8 +358,11 @@ i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuj
   `added` (płyty dodane w zamian dla zamówień ze wspólnej płyty), `printing` (drukujące się dla
   niego, dokończą się), `to_stock` (części, które zostaną na stanie bez zamówienia) i `done`
   (produkty gotowe dla niego). Lista czekających i zatwierdzonych jest w kolejności
-  realizacji: najpierw Allegro po terminie wysyłki (dziś, jutro, pojutrze, później), potem zamówienia
-  bez terminu (sklep) od najstarszego; `?source=allegro` albo `?source=shop` zawęża do źródła. Każde
+  realizacji: najpierw oznaczone priorytetem, potem Allegro po terminie wysyłki (dziś, jutro, pojutrze,
+  później), potem zamówienia bez terminu (sklep) od najstarszego; `?source=allegro` albo `?source=shop`
+  zawęża do źródła. `PUT /base-sync/orders/{order_id}/priority` z `{"priority": true}` (albo `priority`
+  w `accept`) oznacza zamówienie priorytetem: czekające pamięta go do wysłania, w produkcji od razu
+  przelicza plan (409 na anulowanym albo spakowanym); odpowiedź jak przy `accept`. Każde
   zamówienie ma `label` (nick z Allegro albo krótki numer ze sklepu), `source_kind` (`allegro`
   albo `shop`), a pozycje miniaturę produktu (`has_thumbnail`, `thumbnail_version`). Zamówienie w
   produkcji ma `progress`: części produktu gotowe z potrzebnych (z tego `on_hand` z półki) i

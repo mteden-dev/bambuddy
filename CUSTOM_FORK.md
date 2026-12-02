@@ -537,6 +537,17 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     idzie do produkcji, jeśli tak ustawiono). Lista jest w kolejności realizacji, w sekcjach:
     Allegro po terminie wysyłki (dziś, jutro, pojutrze, za 3+ dni), potem sklep od najstarszego;
     filtr stanu i źródła (Allegro / Sklep) z licznikami i wyszukiwarka (nick, numer, SKU).
+    **Priorytet**: przełącznik przy wierszu (czekające i w produkcji), na górze okna „Płyty”, które
+    otwiera „Drukuj”, przy zamówieniu ręcznym i w „Nowe zamówienie” (`PUT /base-sync/orders/{id}/priority`,
+    `PUT /products/orders/{id}/priority`, też `priority` w `accept`). Zamówienie z priorytetem ma
+    czerwoną plakietkę z płomieniem i sekcję „Priorytet” nad wszystkimi, a jego płyty idą na początek
+    kolejki druku przed płyty każdego innego zamówienia, bez względu na źródło i termin: bierze
+    pierwsze części ze stanu i z drukarek, jego produkt planuje się pierwszy, a nowe i zachowane
+    zadania planera stają przed zadaniami planera innych zamówień (kilka priorytetowych: najbliższy
+    termin, potem najstarsze). Trwający wydruk nie jest przerywany, a zadania dodane albo przeniesione
+    ręcznie zostają na swoich miejscach. Na czekającym zamówieniu priorytet czeka do wysłania; zdjęty
+    oddaje zadaniom miejsca według terminu. „Dlaczego?” pisze wtedy „zamówienie z priorytetem: na
+    początek kolejki”, a etykieta zamówienia w kolejce ma płomień.
     Wiersz (od 1280 px tabela, węziej karta) ma termin, znak źródła, nick kupującego z Allegro
     albo numer ze sklepu (numer z Base obok), pozycje z miniaturami i postęp części w produkcji.
     „Drukuj” wysyła od razu (z „Cofnij”). Zamówienie z kilkoma pozycjami do druku ma też „Drukuj”
