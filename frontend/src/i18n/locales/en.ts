@@ -9691,8 +9691,7 @@ export default {
     openLines: 'Waiting for "I have" in Parts: {{list}}',
     skip: 'Skip',
     filter: {
-      new: 'Waiting',
-      accepted: 'In production',
+      open: 'To do',
       ready: 'Ready',
       skipped: 'Skipped',
       cancelled: 'Cancelled',
@@ -9717,7 +9716,7 @@ export default {
     },
     toast: {
       synced: 'Read {{seen}} orders, {{created}} new.',
-      accepted: 'The order goes to production.',
+      accepted: 'Sent to print. The order stays on the list, marked "in production".',
       ready: 'The order is ready.',
       skipped: 'The order is skipped.',
       mapped: 'SKU saved.',
@@ -9793,7 +9792,12 @@ export default {
     printLineLabel: 'Print only {{name}}',
     printRemaining: 'Print the remaining',
     partialBadge: 'in production {{sent}} of {{total}}',
-    printingNow: 'Some of it is printing now',
+    status: {
+      printing: 'Printing',
+      printingOn: 'Printing on {{printer}}',
+      planned: 'Planned',
+      inProduction: 'In production',
+    },
     unsliced: 'not sliced',
     unslicedHint: 'No plates yet. Sent to print, it waits and prints once it has plates.',
     lineStage: {
@@ -9841,8 +9845,7 @@ export default {
     clearSearch: 'Clear the search',
     loadFailed: 'Could not load the orders.',
     empty: {
-      new: 'Nothing waits. New orders turn up after a read from Base.',
-      accepted: 'No order is in production.',
+      open: 'Nothing waits or is in production. New orders turn up after a read from Base.',
       ready: 'No order is ready yet.',
       allegro: 'No Allegro orders in this view.',
       shop: 'No shop orders in this view.',

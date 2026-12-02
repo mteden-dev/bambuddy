@@ -134,6 +134,26 @@ export function lineStage(order: BaseOrder, line: BaseOrderLine, index: number):
   return { kind: 'stage', stage, progress: order.progress.find((entry) => entry.product_id === line.product_id) };
 }
 
+/**
+ * Where an order in production stands, for the badge on its row (it is listed with the waiting
+ * ones, in its own colour): printing now (on which printers), planned, or just in production
+ * (printed in part, not sliced, nothing in the queue: its lines say which).
+ */
+export type ProductionStatus = { kind: 'printing'; printers: string[] } | { kind: 'planned' } | { kind: 'inProduction' };
+
+/** An order sent to print, whole or in part, and neither ready nor packed; null for any other. */
+export function productionStatus(order: BaseOrder): ProductionStatus | null {
+  if (order.state !== 'accepted' || order.ready || order.packed) return null;
+  const stages = order.stages ?? [];
+  const printing = stages.filter((stage) => stage.stage === 'printing');
+  if (printing.length) {
+    const printers = printing.map((stage) => stage.printer_name).filter((name): name is string => !!name);
+    return { kind: 'printing', printers: [...new Set(printers)] };
+  }
+  if (stages.some((stage) => stage.stage === 'planned')) return { kind: 'planned' };
+  return { kind: 'inProduction' };
+}
+
 /** What sending a waiting order does: print it all, print what the shelf leaves, or nothing to print. */
 export function sendLabel(order: BaseOrder): string {
   if (order.draft?.nothing_to_print) return 'baseSync.markReady';

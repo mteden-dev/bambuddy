@@ -9621,8 +9621,7 @@ export default {
     openLines: '等待在零件中標記「已有」：{{list}}',
     skip: '略過',
     filter: {
-      new: '等待中',
-      accepted: '生產中',
+      open: '待完成',
       ready: '已完成',
       skipped: '已略過',
       cancelled: '已取消',
@@ -9647,7 +9646,7 @@ export default {
     },
     toast: {
       synced: '已讀取 {{seen}} 筆訂單，新增 {{created}} 筆。',
-      accepted: '訂單已進入生產。',
+      accepted: '已送出列印。訂單留在清單中，標示為「生產中」。',
       ready: '訂單已完成。',
       skipped: '訂單已略過。',
       mapped: 'SKU 已儲存。',
@@ -9723,7 +9722,12 @@ export default {
     printLineLabel: '只列印 {{name}}',
     printRemaining: '列印其餘項目',
     partialBadge: '生產中 {{sent}}/{{total}}',
-    printingNow: '其中一部分正在列印',
+    status: {
+      printing: '列印中',
+      printingOn: '正在 {{printer}} 上列印',
+      planned: '已排程',
+      inProduction: '生產中',
+    },
     unsliced: '未切片',
     unslicedHint: '還沒有列印板。送出列印後會等待，有列印板後即列印。',
     lineStage: {
@@ -9771,8 +9775,7 @@ export default {
     clearSearch: '清除搜尋',
     loadFailed: '無法載入訂單。',
     empty: {
-      new: '沒有等待中的訂單。新訂單會在讀取 Base 後出現。',
-      accepted: '沒有生產中的訂單。',
+      open: '沒有等待中或生產中的訂單。新訂單會在讀取 Base 後出現。',
       ready: '還沒有已完成的訂單。',
       allegro: '此檢視中沒有 Allegro 訂單。',
       shop: '此檢視中沒有網店訂單。',

@@ -1533,3 +1533,58 @@ async def test_only_lines_of_the_order_are_sent(async_client: AsyncClient, db_se
     assert response.status_code == 400
     db_session.expire_all()
     assert (await db_session.get(BaseOrder, 6501)).state == "new"
+
+
+async def test_waiting_and_in_production_orders_are_listed_and_counted_together(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    await _unsliced_product(async_client, "SKU-NEW")
+    fake_base.orders = [
+        _order(6201, [("SKU-BOX-100-B", 1)]),  # in production
+        _order(6202, [("SKU-BOX-100-B", 1)]),  # waiting
+        _shop_order(6203, confirmed=1795111800),  # waiting, no ship-by date
+        _order(6204, [("SKU-BOX-100-B", 1)]),  # held back in full: ready
+        _order(6205, [("SKU-BOX-100-B", 1), ("SKU-NEW", 1)]),  # sent in part
+    ]
+    fake_base.ship_by = {
+        6201: datetime(2026, 11, 27, 22, 59, 59),
+        6202: datetime(2026, 11, 25, 22, 59, 59),
+        6204: datetime(2026, 11, 26, 22, 59, 59),
+        6205: datetime(2026, 11, 28, 22, 59, 59),
+    }
+    await _sync(async_client, {shop.printer})
+    await _accept(async_client, 6201, {shop.printer})
+    response = await async_client.post(
+        "/api/v1/base-sync/orders/6204/draft", json={"products": [{"product_id": shop.product_id, "units": 0}]}
+    )
+    assert response.status_code == 200, response.text
+    assert (await _accept(async_client, 6204, {shop.printer}))["ready"] is True
+    response = await _send(async_client, 6205, {"start": ["sku-box-100-b"]}, {shop.printer})
+    assert response.json()["partial"] is True
+
+    # One list in the order of making, the ones in production among the waiting ones; not the ready one.
+    listed = await _listed(async_client, "open", {shop.printer})
+    assert [(o["order_id"], o["state"], o["partial"]) for o in listed] == [
+        (6202, "new", False),
+        (6201, "accepted", False),
+        (6205, "accepted", True),
+        (6203, "new", False),
+    ]
+    assert [o["order_id"] for o in await _listed(async_client, "ready", {shop.printer})] == [6204]
+    # The source filter works on it too.
+    online, status = _live({shop.printer})
+    with online, status:
+        allegro = (await async_client.get("/api/v1/base-sync/orders?state=open&source=allegro")).json()
+        shop_only = (await async_client.get("/api/v1/base-sync/orders?state=open&source=shop")).json()
+    assert ([o["order_id"] for o in allegro], [o["order_id"] for o in shop_only]) == ([6202, 6201, 6205], [6203])
+
+    # Counted together, next to the old states, which still list as before.
+    counts = (await async_client.get("/api/v1/base-sync/orders/counts")).json()
+    assert counts["open"] == {"allegro": 3, "shop": 1}
+    assert (counts["new"], counts["accepted"], counts["ready"]) == (
+        {"allegro": 2, "shop": 1},
+        {"allegro": 1, "shop": 0},
+        {"allegro": 1, "shop": 0},
+    )
+    assert [o["order_id"] for o in await _listed(async_client, "new", {shop.printer})] == [6202, 6205, 6203]
+    assert [o["order_id"] for o in await _listed(async_client, "accepted", {shop.printer})] == [6201]

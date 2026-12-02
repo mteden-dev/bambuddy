@@ -24,10 +24,13 @@ import { translateServerError } from '../../utils/serverMessages';
 // Bigger tap targets on a touch screen (an iPad at a printer), whatever its width.
 const TOUCH = 'any-pointer-coarse:min-h-[44px]!';
 
-type Filter = 'new' | 'accepted' | 'ready' | 'skipped' | 'cancelled' | 'all';
+// 'open': the waiting orders and the ones in production on one list (what is still to be made).
+type Filter = 'open' | 'ready' | 'skipped' | 'cancelled' | 'all';
 type SourceFilter = 'all' | 'allegro' | 'shop';
-const FILTERS: Filter[] = ['new', 'accepted', 'ready', 'skipped', 'cancelled', 'all'];
+const FILTERS: Filter[] = ['open', 'ready', 'skipped', 'cancelled', 'all'];
 const SOURCES: SourceFilter[] = ['all', 'allegro', 'shop'];
+// The tabs that were apart before ("waiting", "in production") are the open list now.
+const FORMER_FILTERS: Record<string, Filter> = { new: 'open', accepted: 'open' };
 
 interface BaseOrdersViewProps {
   hasPermission: (p: Permission) => boolean;
@@ -36,9 +39,15 @@ interface BaseOrdersViewProps {
 const selectClass =
   'px-2 py-1 pointer-coarse:py-2.5 bg-bambu-dark border border-bambu-dark-tertiary rounded-lg text-white text-sm focus:border-bambu-green focus:outline-none';
 
-function remembered<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+function remembered<T extends string>(
+  key: string,
+  allowed: readonly T[],
+  fallback: T,
+  renamed: Record<string, T> = {},
+): T {
   try {
     const value = localStorage.getItem(key);
+    if (value != null && renamed[value]) return renamed[value];
     return allowed.includes(value as T) ? (value as T) : fallback;
   } catch {
     return fallback;
@@ -60,7 +69,7 @@ function linkedOrder(): number | null {
 }
 
 const chip = (active: boolean) =>
-  `text-sm px-3.5 py-1.5 pointer-coarse:py-2.5 rounded-full border transition-colors ${
+  `text-sm px-3.5 py-1.5 pointer-coarse:py-2.5 ${TOUCH} rounded-full border transition-colors ${
     active
       ? 'border-bambu-green bg-bambu-green/10 text-bambu-green'
       : 'border-bambu-dark-tertiary text-bambu-gray hover:border-bambu-gray'
@@ -69,10 +78,11 @@ const chip = (active: boolean) =>
 /**
  * Fork (Base sync): orders read from Base (base.com), read-only.
  *
- * Waiting and accepted orders are listed in the order they are to be made:
- * Allegro by ship-by date (today, tomorrow, the day after, later), then the
- * shop's oldest first. A row opens its parts: what to print and what is on
- * the shelf. Nothing is written back to Base.
+ * Waiting orders and the ones in production are on one list ("To do"), in the
+ * order they are to be made: Allegro by ship-by date (today, tomorrow, the day
+ * after, later), then the shop's oldest first. Sending one to print leaves it
+ * there, in its own colour, its row saying where it prints. A row opens its
+ * parts: what to print and what is on the shelf. Nothing is written back to Base.
  */
 export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
   const { t } = useTranslation();
@@ -86,7 +96,7 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
   const canConfigure = hasPermission('settings:update' as Permission);
   const [linked] = useState(linkedOrder);
   const [filter, setFilterState] = useState<Filter>(() =>
-    linked != null ? 'all' : remembered('baseOrders.filter', FILTERS, 'new'),
+    linked != null ? 'all' : remembered('baseOrders.filter', FILTERS, 'open', FORMER_FILTERS),
   );
   const [source, setSourceState] = useState<SourceFilter>(() =>
     linked != null ? 'all' : remembered('baseOrders.source', SOURCES, 'all'),
@@ -282,8 +292,8 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
     () => (ordersQuery.data ?? []).filter((order) => matchesSearch(order, search)),
     [ordersQuery.data, search],
   );
-  // Sections only where the list is in the order of making.
-  const sectioned = !search.trim() && (filter === 'new' || filter === 'accepted');
+  // Sections only where the list is in the order of making (waiting and in production mixed).
+  const sectioned = !search.trim() && filter === 'open';
   // The ready ones still to pack first, then the ones packed in Base.
   const packedApart = !search.trim() && filter === 'ready';
   const groups: { section: OrderSection | 'packed' | null; orders: BaseOrder[] }[] = sectioned
@@ -381,9 +391,15 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <div className="flex flex-wrap gap-1.5">
               {FILTERS.map((value) => {
-                const n = value === 'new' || value === 'accepted' ? countFor(value, source) : null;
+                const n = value === 'open' ? countFor(value, source) : null;
                 return (
-                  <button key={value} type="button" onClick={() => setFilter(value)} className={chip(filter === value)}>
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={filter === value}
+                    onClick={() => setFilter(value)}
+                    className={chip(filter === value)}
+                  >
                     {t(`baseSync.filter.${value}`)}
                     {n != null && n > 0 && <span className="ml-1.5 text-xs opacity-80">{n}</span>}
                   </button>
@@ -393,14 +409,14 @@ export function BaseOrdersView({ hasPermission }: BaseOrdersViewProps) {
             <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:ml-auto">
               <div className="inline-flex rounded-lg border border-bambu-dark-tertiary overflow-hidden" role="group">
                 {SOURCES.map((value) => {
-                  const n = value === 'all' ? null : countFor(filter === 'all' ? 'new' : filter, value);
+                  const n = value === 'all' ? null : countFor(filter === 'all' ? 'open' : filter, value);
                   return (
                     <button
                       key={value}
                       type="button"
                       aria-pressed={source === value}
                       onClick={() => setSource(value)}
-                      className={`text-sm px-3.5 py-1.5 pointer-coarse:py-2.5 transition-colors ${
+                      className={`text-sm px-3.5 py-1.5 pointer-coarse:py-2.5 ${TOUCH} transition-colors ${
                         source === value
                           ? 'bg-bambu-green text-white'
                           : 'bg-bambu-dark text-bambu-gray-light hover:bg-bambu-dark-tertiary'
@@ -562,11 +578,11 @@ function EmptyState(props: {
   } else if (source !== 'all') {
     text = t(`baseSync.empty.${source}`);
     action = { label: t('baseSync.empty.allSources'), run: onAllSources };
-  } else if (filter === 'new') {
-    text = t('baseSync.empty.new');
+  } else if (filter === 'open') {
+    text = t('baseSync.empty.open');
     if (canSync) action = { label: t('baseSync.syncNow'), run: onSync };
-  } else if (filter === 'accepted' || filter === 'ready') {
-    text = t(`baseSync.empty.${filter}`);
+  } else if (filter === 'ready') {
+    text = t('baseSync.empty.ready');
   }
   return (
     <div className="text-center py-10 text-sm text-bambu-gray">

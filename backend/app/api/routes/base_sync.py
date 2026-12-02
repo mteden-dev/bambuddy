@@ -553,7 +553,8 @@ async def order_counts(db: AsyncSession = Depends(get_db, scope="function"), _=R
     Accepted orders that are ready count under ``ready``, not ``accepted``; so
     do waiting and accepted ones packed in Base (gone from the statuses).
     Accepted ones sent to print only in part count under ``new``, where they
-    are listed.
+    are listed. ``open`` is ``new`` and ``accepted`` together: the list of what
+    is still to be made (``state=open``).
     """
     counts = {state: {"allegro": 0, "shop": 0} for state in ("new", "accepted", "ready", "skipped", "cancelled")}
     rows = await db.execute(
@@ -580,7 +581,12 @@ async def order_counts(db: AsyncSession = Depends(get_db, scope="function"), _=R
         elif svc.is_partial(row, skus):
             counts["accepted"][kind] -= 1
             counts["new"][kind] += 1
+    counts["open"] = {kind: counts["new"][kind] + counts["accepted"][kind] for kind in ("allegro", "shop")}
     return counts
+
+
+# The states listed in the order of making (``open``: waiting and in production on one list).
+_MAKING = ("new", "accepted", "open")
 
 
 @router.get("/orders", response_model=list[BaseOrderOut])
@@ -590,25 +596,28 @@ async def list_orders(
     db: AsyncSession = Depends(get_db, scope="function"),
     _=ReadAccess,
 ):
-    """Orders the sync found; ``state`` filters (new, accepted, ready, skipped, cancelled), ``source``
-    too (``allegro``: every Allegro account; ``shop``: every other source).
+    """Orders the sync found; ``state`` filters (open, new, accepted, ready, skipped, cancelled),
+    ``source`` too (``allegro``: every Allegro account; ``shop``: every other source).
 
+    ``open`` is what is still to be made: the waiting orders and the ones in
+    production on one list (the Orders page lists these; ``accepted`` ones say
+    on their row where their prints stand), without the ready and packed ones.
     ``accepted`` is the orders in production; ``ready`` the accepted ones that
-    are ready (printed, or held back in full), which ``accepted`` leaves out,
-    and after them the waiting and accepted ones packed in Base (gone from the
-    statuses; ``packed``), which ``new`` and ``accepted`` leave out. ``new``
-    lists with the waiting ones the accepted ones sent to print only in part
-    (``partial``), which ``accepted`` leaves out: some of their lines still
-    wait for their Print.
+    are ready (printed, or held back in full), which ``open`` and ``accepted``
+    leave out, and after them the waiting and accepted ones packed in Base
+    (gone from the statuses; ``packed``), which ``open``, ``new`` and
+    ``accepted`` leave out. ``new`` lists with the waiting ones the accepted
+    ones sent to print only in part (``partial``), which ``accepted`` leaves
+    out: some of their lines still wait for their Print.
 
-    Waiting and accepted ones come in the order they are to be made: by ship-by
-    deadline (today and tomorrow first, then the day after, then later), then
-    the ones without one (a shop's) oldest first. Ready ones the same, then the
-    packed ones, newest first. The rest newest first.
+    Open, waiting and accepted ones come in the order they are to be made: by
+    ship-by deadline (today and tomorrow first, then the day after, then
+    later), then the ones without one (a shop's) oldest first. Ready ones the
+    same, then the packed ones, newest first. The rest newest first.
     """
     if state == "ready":
         return await _ready_list(db, source)
-    if state in ("new", "accepted"):
+    if state in _MAKING:
         query = select(BaseOrder).order_by(
             BaseOrder.ship_by.asc().nulls_last(),
             BaseOrder.date_confirmed.asc().nulls_last(),
@@ -621,12 +630,14 @@ async def list_orders(
         query = query.where(
             or_(BaseOrder.state == "new", and_(BaseOrder.state == "accepted", BaseOrder.started.is_not(None)))
         )
+    elif state == "open":
+        query = query.where(BaseOrder.state.in_(("new", "accepted")))
     elif state:
         query = query.where(BaseOrder.state == state)
-    if state in ("new", "accepted"):
+    if state in _MAKING:
         query = query.where(BaseOrder.in_status.is_(True))
     query = _of_source(query, source)
-    if state not in ("new", "accepted"):
+    if state not in _MAKING:
         rows = list((await db.execute(query.limit(300))).scalars())
         return await _orders_out(db, rows)
     # Which accepted ones are ready, or sent only in part, is worked out here, so the limit comes after.
@@ -636,6 +647,9 @@ async def list_orders(
         rows = [row for row in rows if row.state == "new" or svc.is_partial(row, skus)]
         return await _orders_out(db, rows[:300])
     ready = await _ready_orders(db, rows)
+    if state == "open":
+        # One sent in part is never ready (``_ready``): it stays here with the rest.
+        return await _orders_out(db, [row for row in rows if row.order_id not in ready][:300])
     return await _orders_out(
         db, [row for row in rows if row.order_id not in ready and not svc.is_partial(row, skus)][:300]
     )

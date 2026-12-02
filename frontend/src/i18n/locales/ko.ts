@@ -9261,8 +9261,7 @@ export default {
     openLines: '부품에서 \'보유\' 대기: {{list}}',
     skip: '건너뛰기',
     filter: {
-      new: '대기',
-      accepted: '생산 중',
+      open: '할 일',
       ready: '완료',
       skipped: '건너뜀',
       cancelled: '취소됨',
@@ -9287,7 +9286,7 @@ export default {
     },
     toast: {
       synced: '주문 {{seen}}건 읽음, 새 주문 {{created}}건.',
-      accepted: '주문을 생산으로 보냈습니다.',
+      accepted: '인쇄로 보냈습니다. 주문은 "생산 중"으로 표시되어 목록에 남습니다.',
       ready: '주문이 완료되었습니다.',
       skipped: '주문을 건너뛰었습니다.',
       mapped: 'SKU를 저장했습니다.',
@@ -9363,7 +9362,12 @@ export default {
     printLineLabel: '{{name}}만 인쇄',
     printRemaining: '남은 항목 인쇄',
     partialBadge: '생산 중 {{sent}}/{{total}}',
-    printingNow: '일부가 지금 인쇄 중입니다',
+    status: {
+      printing: '인쇄 중',
+      printingOn: '{{printer}}에서 인쇄 중',
+      planned: '예정됨',
+      inProduction: '생산 중',
+    },
     unsliced: '슬라이스 안 됨',
     unslicedHint: '아직 플레이트가 없습니다. 인쇄로 보내면 대기하다가 플레이트가 생기면 인쇄합니다.',
     lineStage: {
@@ -9411,8 +9415,7 @@ export default {
     clearSearch: '검색 지우기',
     loadFailed: '주문을 불러오지 못했습니다.',
     empty: {
-      new: '대기 중인 주문이 없습니다. 새 주문은 Base를 읽은 뒤에 나타납니다.',
-      accepted: '생산 중인 주문이 없습니다.',
+      open: '대기 중이거나 생산 중인 주문이 없습니다. 새 주문은 Base를 읽은 뒤에 나타납니다.',
       ready: '아직 완료된 주문이 없습니다.',
       allegro: '이 보기에 Allegro 주문이 없습니다.',
       shop: '이 보기에 쇼핑몰 주문이 없습니다.',

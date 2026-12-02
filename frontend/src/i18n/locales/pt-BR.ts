@@ -9623,8 +9623,7 @@ export default {
     openLines: 'Aguardando “Já tenho” em Peças: {{list}}',
     skip: 'Pular',
     filter: {
-      new: 'Aguardando',
-      accepted: 'Em produção',
+      open: 'A fazer',
       ready: 'Prontos',
       skipped: 'Pulados',
       cancelled: 'Cancelados',
@@ -9649,7 +9648,7 @@ export default {
     },
     toast: {
       synced: '{{seen}} pedidos lidos, {{created}} novos.',
-      accepted: 'O pedido vai para a produção.',
+      accepted: 'Enviado para impressão. O pedido continua na lista, marcado como "em produção".',
       ready: 'O pedido está pronto.',
       skipped: 'Pedido pulado.',
       mapped: 'SKU salvo.',
@@ -9725,7 +9724,12 @@ export default {
     printLineLabel: 'Imprimir só {{name}}',
     printRemaining: 'Imprimir os demais',
     partialBadge: 'em produção {{sent}} de {{total}}',
-    printingNow: 'Parte dele está imprimindo agora',
+    status: {
+      printing: 'Imprimindo',
+      printingOn: 'Imprimindo em {{printer}}',
+      planned: 'Planejado',
+      inProduction: 'Em produção',
+    },
     unsliced: 'não fatiado',
     unslicedHint: 'Ainda sem placas. Enviado para impressão, ele espera e imprime quando tiver placas.',
     lineStage: {
@@ -9773,8 +9777,7 @@ export default {
     clearSearch: 'Limpar a busca',
     loadFailed: 'Não foi possível carregar os pedidos.',
     empty: {
-      new: 'Nada aguardando. Novos pedidos aparecem após uma leitura do Base.',
-      accepted: 'Nenhum pedido está em produção.',
+      open: 'Nada aguardando nem em produção. Novos pedidos aparecem após uma leitura do Base.',
       ready: 'Nenhum pedido está pronto ainda.',
       allegro: 'Nenhum pedido do Allegro nesta visão.',
       shop: 'Nenhum pedido da loja nesta visão.',

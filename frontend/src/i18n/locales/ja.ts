@@ -9637,8 +9637,7 @@ export default {
     openLines: '部品で「手持ち」待ち：{{list}}',
     skip: 'スキップ',
     filter: {
-      new: '待機中',
-      accepted: '生産中',
+      open: '未完了',
       ready: '完了',
       skipped: 'スキップ済み',
       cancelled: 'キャンセル済み',
@@ -9663,7 +9662,7 @@ export default {
     },
     toast: {
       synced: '{{seen}}件の注文を読み込み、新規{{created}}件。',
-      accepted: '注文を生産に回しました。',
+      accepted: '印刷に送りました。注文は「生産中」としてリストに残ります。',
       ready: '注文が完了しました。',
       skipped: '注文をスキップしました。',
       mapped: 'SKUを保存しました。',
@@ -9739,7 +9738,12 @@ export default {
     printLineLabel: '{{name}}だけ印刷',
     printRemaining: '他の行を印刷',
     partialBadge: '生産中 {{sent}}/{{total}}',
-    printingNow: '一部が印刷中です',
+    status: {
+      printing: '印刷中',
+      printingOn: '{{printer}}で印刷中',
+      planned: '予定済み',
+      inProduction: '生産中',
+    },
     unsliced: '未スライス',
     unslicedHint: 'まだプレートがありません。印刷に送ると待機し、プレートができ次第印刷します。',
     lineStage: {
@@ -9787,8 +9791,7 @@ export default {
     clearSearch: '検索をクリア',
     loadFailed: '注文を読み込めませんでした。',
     empty: {
-      new: '待機中の注文はありません。新しい注文はBaseの読み込み後に表示されます。',
-      accepted: '生産中の注文はありません。',
+      open: '待機中・生産中の注文はありません。新しい注文はBaseの読み込み後に表示されます。',
       ready: 'まだ完了した注文はありません。',
       allegro: 'この表示にAllegroの注文はありません。',
       shop: 'この表示にショップの注文はありません。',

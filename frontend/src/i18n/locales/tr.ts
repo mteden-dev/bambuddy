@@ -9565,8 +9565,7 @@ export default {
     openLines: 'Parçalar’da “Elimde var” bekleniyor: {{list}}',
     skip: 'Atla',
     filter: {
-      new: 'Bekleyen',
-      accepted: 'Üretimde',
+      open: 'Yapılacak',
       ready: 'Hazır',
       skipped: 'Atlanan',
       cancelled: 'İptal edilen',
@@ -9591,7 +9590,7 @@ export default {
     },
     toast: {
       synced: '{{seen}} sipariş okundu, {{created}} yeni.',
-      accepted: 'Sipariş üretime gidiyor.',
+      accepted: 'Yazdırmaya gönderildi. Sipariş listede "üretimde" olarak kalır.',
       ready: 'Sipariş hazır.',
       skipped: 'Sipariş atlandı.',
       mapped: 'SKU kaydedildi.',
@@ -9667,7 +9666,12 @@ export default {
     printLineLabel: 'Yalnızca {{name}} yazdır',
     printRemaining: 'Kalanları yazdır',
     partialBadge: 'üretimde {{sent}}/{{total}}',
-    printingNow: 'Bir kısmı şu an yazdırılıyor',
+    status: {
+      printing: 'Yazdırılıyor',
+      printingOn: '{{printer}} üzerinde yazdırılıyor',
+      planned: 'Planlandı',
+      inProduction: 'Üretimde',
+    },
     unsliced: 'dilimlenmemiş',
     unslicedHint: 'Henüz tabla yok. Yazdırmaya gönderilirse bekler ve tablaları olunca yazdırılır.',
     lineStage: {
@@ -9715,8 +9719,7 @@ export default {
     clearSearch: 'Aramayı temizle',
     loadFailed: 'Siparişler yüklenemedi.',
     empty: {
-      new: 'Bekleyen yok. Yeni siparişler Base okunduktan sonra görünür.',
-      accepted: 'Üretimde sipariş yok.',
+      open: 'Bekleyen ya da üretimde sipariş yok. Yeni siparişler Base okunduktan sonra görünür.',
       ready: 'Henüz hazır sipariş yok.',
       allegro: 'Bu görünümde Allegro siparişi yok.',
       shop: 'Bu görünümde mağaza siparişi yok.',

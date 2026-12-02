@@ -9720,8 +9720,7 @@ errors: {
     openLines: 'Väntar på ”Har redan” under Delar: {{list}}',
     skip: 'Hoppa över',
     filter: {
-      new: 'Väntar',
-      accepted: 'I produktion',
+      open: 'Att göra',
       ready: 'Klara',
       skipped: 'Överhoppade',
       cancelled: 'Avbrutna',
@@ -9746,7 +9745,7 @@ errors: {
     },
     toast: {
       synced: 'Läste {{seen}} beställningar, {{created}} nya.',
-      accepted: 'Beställningen går till produktion.',
+      accepted: 'Skickad till utskrift. Beställningen stannar i listan, märkt "i produktion".',
       ready: 'Beställningen är klar.',
       skipped: 'Beställningen hoppas över.',
       mapped: 'SKU sparad.',
@@ -9822,7 +9821,12 @@ errors: {
     printLineLabel: 'Skriv bara ut {{name}}',
     printRemaining: 'Skriv ut övriga',
     partialBadge: 'i produktion {{sent}} av {{total}}',
-    printingNow: 'En del av den skrivs ut nu',
+    status: {
+      printing: 'Skrivs ut',
+      printingOn: 'Skrivs ut på {{printer}}',
+      planned: 'Planerad',
+      inProduction: 'I produktion',
+    },
     unsliced: 'inte slicad',
     unslicedHint: 'Inga plattor än. Skickad till utskrift väntar den och skrivs ut när den har plattor.',
     lineStage: {
@@ -9870,8 +9874,7 @@ errors: {
     clearSearch: 'Rensa sökningen',
     loadFailed: 'Beställningarna kunde inte läsas in.',
     empty: {
-      new: 'Inget väntar. Nya beställningar dyker upp efter en läsning från Base.',
-      accepted: 'Ingen beställning är i produktion.',
+      open: 'Inget väntar eller är i produktion. Nya beställningar dyker upp efter en läsning från Base.',
       ready: 'Ingen beställning är klar än.',
       allegro: 'Inga Allegro-beställningar i den här vyn.',
       shop: 'Inga butiksbeställningar i den här vyn.',
