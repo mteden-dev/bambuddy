@@ -43,6 +43,10 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     z paska zaznaczenia („Dodaj do grupy”: zaznaczone luźne pliki do zaznaczonej grupy); „Usuń z
     grupy” ma „Cofnij”, a na telefonie Wstecz zamyka dolny panel wersji. Masowy druk kilku grup
     pokazuje „Zadanie x z y” i przed pominięciem reszty pyta „Pominąć pozostałe zadania?”,
+  - **przeniesiona z upstream poprawka #3803** (`6fe36ce7`, w `dev` od 1.12.2026, przed 1.3.3):
+    stała lewa dysza H2C liczy się przy sprawdzaniu średnicy dyszy w kolejce (nie ma chipu i
+    zawsze podaje serial „N/A”, więc była brana za pustą). Tylko `print_scheduler.py` i test, bez
+    wpisu w CHANGELOG; wypada sam przy rebase na wydanie, które ją zawiera,
   - druk grupy wersji (na wierzchu #3643): okno druku ma przełącznik **Pierwsza wolna drukarka**
     (alternatywy jak dotąd, ale wersję można odznaczyć) / **Wybrane drukarki** (lista tylko
     drukarek, do których pasuje któraś wersja; każda zaznaczona dostaje osobne zadanie z wersją
