@@ -38,7 +38,6 @@ from backend.app.models.products import (
     ProductPart,
     ProductPlate,
     ProductPlatePart,
-    ProductStockAdjustment,
 )
 from backend.app.models.user import User
 from backend.app.schemas.not_null import IgnoresNullForRequiredColumns
@@ -348,6 +347,9 @@ class StockOut(BaseModel):
     printer_id: int
     printer_name: str | None
     pieces: int
+    # Of them, on the shelf: no order counts them, an order takes them only
+    # once someone marks them as had for it (the rest the open orders count).
+    shelf: int = 0
 
 
 class OrderPart(BaseModel):
@@ -590,14 +592,23 @@ def _base_order_id(order: ProductOrder) -> int | None:
 
 
 async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True) -> ProductDetail:
-    pool = await svc.stock_pool(db, product)
+    split = await svc.stock_split(db, product)
+    # What the open orders share; the shelf is not theirs until marked as had.
+    pool = split.orders
+    shelf = await svc.shelf_now(db, product, split)
     specs = svc.part_specs(product)
     part_ids = {p.id for p in product.parts}
     printer_names = dict((await db.execute(select(Printer.id, Printer.name))).all())
 
     stock = [
-        StockOut(part_id=part_id, printer_id=printer_id, printer_name=printer_names.get(printer_id), pieces=n)
-        for part_id, by_printer in sorted(pool.items())
+        StockOut(
+            part_id=part_id,
+            printer_id=printer_id,
+            printer_name=printer_names.get(printer_id),
+            pieces=n,
+            shelf=min(max(0, n), max(0, shelf.get(part_id, {}).get(printer_id, 0))),
+        )
+        for part_id, by_printer in sorted(split.stock.items())
         for printer_id, n in sorted(by_printer.items())
         if n != 0
     ]
@@ -1138,7 +1149,7 @@ async def order_progress(db: AsyncSession, orders: list[ProductOrder], forecast=
         specs = svc.part_specs(product)
         names = {p.id: p.name for p in product.parts}
         open_rows = await svc.open_orders(db, product_id)
-        pool = await svc.stock_pool(db, product)
+        pool = await svc.order_pool(db, product)
         needs = svc.needs_of(open_rows)
         allocation = planner.allocate(specs, pool, needs)
         # The same with the pieces still coming from the queue: what is left over is missing.
@@ -2009,8 +2020,12 @@ async def create_order(
     review_required: bool = QueueReviewRequired,
     printer_scope: PrinterScope = RequestPrinterScope,
 ):
-    """Add an order and plan the product's open orders again, this one with them."""
-    await _get_product(db, product_id)
+    """Add an order and plan the product's open orders again, this one with them.
+
+    What no open order counts goes on the shelf first: the new order does not take it.
+    """
+    product = await _get_product(db, product_id)
+    await svc.shelve_free(db, product, note="new order")
     db.add(
         ProductOrder(
             product_id=product_id,
@@ -2210,20 +2225,24 @@ async def adjust_stock(
     review_required: bool = QueueReviewRequired,
     printer_scope: PrinterScope = RequestPrinterScope,
 ):
-    """Correct the pieces of a part in stock (a bad piece thrown away, pieces found), then replan."""
+    """Correct the pieces of a part in stock (a bad piece thrown away, pieces found), then replan.
+
+    The correction is the shelf's: pieces found go on it (an order takes them
+    once someone marks them as had for it), pieces thrown away come off it
+    first.
+    """
     product = await _get_product(db, product_id)
     if data.part_id not in {p.id for p in product.parts}:
         raise HTTPException(400, "The part is not a part of this product")
-    db.add(
-        ProductStockAdjustment(
-            part_id=data.part_id,
-            printer_id=data.printer_id or None,
-            delta=data.delta,
-            note=data.note,
-            created_by_id=actor.id if actor is not None else None,
-        )
+    await svc.correct_stock(
+        db,
+        product,
+        data.part_id,
+        data.printer_id or None,
+        data.delta,
+        note=data.note,
+        actor_id=actor.id if actor is not None else None,
     )
-    await db.flush()
     return await _plan_response(db, product_id, actor, review_required, printer_scope)
 
 
@@ -2489,17 +2508,14 @@ async def move_stock(
     there = (await svc.stock_pool(db, product)).get(part.id, {}).get(source, 0)
     if there < data.pieces:
         raise HTTPException(400, f"Only {max(0, there)} pieces of {part.name} are counted on that printer")
-    note = data.note or "moved"
-    actor_id = actor.id if actor is not None else None
-    db.add(
-        ProductStockAdjustment(
-            part_id=part.id, printer_id=source or None, delta=-data.pieces, note=note, created_by_id=actor_id
-        )
+    await svc.move_stock_pieces(
+        db,
+        product,
+        part.id,
+        source,
+        target,
+        data.pieces,
+        note=data.note or "moved",
+        actor_id=actor.id if actor is not None else None,
     )
-    db.add(
-        ProductStockAdjustment(
-            part_id=part.id, printer_id=target or None, delta=data.pieces, note=note, created_by_id=actor_id
-        )
-    )
-    await db.flush()
     return await _plan_response(db, product_id, actor, review_required, printer_scope)

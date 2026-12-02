@@ -609,8 +609,12 @@ async def reconcile(
     ``refresh_due`` (its ship-by deadline was just read, or ``handling_days``
     changed) sets the open ones' due date again; otherwise a due date set by
     hand stays. The open ones are priority when the order is (``priority``).
+    hand stays. Before a product gets a new product order, what no open order
+    counts goes on its shelf (``products.shelve_free``): the new order does not
+    take it unless someone marks it as had for it.
     """
     from backend.app.models.products import Product
+    from backend.app.services import products as product_service
 
     wanted = wanted_products(lines_started(order), skus)
     held = held_products(order)
@@ -629,6 +633,9 @@ async def reconcile(
     for product_id, quantity in wanted.items():
         po = current.get(product_id)
         if po is None:
+            product = await product_service.load_product(db, product_id)
+            if product is not None:
+                await product_service.shelve_free(db, product, note=f"{_label(order)}: new order")
             db.add(
                 ProductOrder(
                     product_id=product_id,
@@ -674,13 +681,20 @@ async def cancel_orders_of(db: AsyncSession, order: BaseOrder, *, return_done: b
     """Cancel an order's open product orders; returns the products changed.
 
     ``return_done`` cancels its done ones too, and the pieces they took go back
-    to stock: the boxes are still on the shelf (the order was cancelled or
-    withdrawn before it left), ready for the next order of the product.
+    to stock, on its shelf: the boxes are still there (the order was cancelled
+    or withdrawn before it left), for an order that is marked as having them,
+    or for this one when it is sent again (``accept`` takes them back).
     """
+    from backend.app.services import products as product_service
+
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     changed = set()
     for po in await product_orders_of(db, order.order_id):
         if po.status == "open" or (return_done and po.status == "done"):
+            if po.status == "done":
+                product_service.shelve_returned(
+                    db, po, base_order_id=order.order_id, note=f"{_label(order)}: given back"
+                )
             po.status = "cancelled"
             po.completed_at = now
             po.consumed = None
@@ -717,7 +731,7 @@ async def packed_product_orders(db: AsyncSession, product_orders: list[ProductOr
 async def close_packed(db: AsyncSession, product_orders: list[ProductOrder]) -> set[int]:
     """Mark these open product orders of packed orders done; returns the products changed.
 
-    Each takes what is in stock for it, ahead of every other order: printed for
+    Each takes what the open orders' stock holds for it (not the shelf), ahead of every other order: printed for
     it, it went into the box. Pieces of a product it could not complete count
     too. What is missing came from elsewhere, so nothing more is printed for
     it. The caller replans.
@@ -733,7 +747,7 @@ async def close_packed(db: AsyncSession, product_orders: list[ProductOrder]) -> 
         took: planner.Pool = {}
         if product is not None and product.parts:
             specs = product_service.part_specs(product)
-            pool = await product_service.stock_pool(db, product)
+            pool = await product_service.order_pool(db, product)
             allocation = planner.allocate(specs, pool, [planner.OrderNeed(po.id, max(1, po.quantity))])
             took = {part_id: dict(by_printer) for part_id, by_printer in allocation.taken.get(po.id, {}).items()}
             for spec in specs:
@@ -996,9 +1010,14 @@ class ProductChoice:
     product_id: int
     # Products to print; the rest of what the lines want is held back.
     units: int
-    # part id -> pieces on hand for this order, outside the stock Bambuddy
-    # counted before; the whole set for the product (a part left out is 0).
+    # part id -> pieces the order has of it; the whole set for the product (a
+    # part left out is 0). A waiting order: the pieces marked as had. One in
+    # production: everything that counts for it, printed for it or marked (see
+    # ``accept``); less than that gives pieces up to the shelf.
     have: dict[int, int] = field(default_factory=dict)
+    # One in production: what ``have`` was when it was changed (as shown). Only
+    # the difference is applied then, whatever printed meanwhile.
+    had: dict[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -1045,6 +1064,77 @@ def _adjust_on_hand(db: AsyncSession, order: BaseOrder, part_id: int, delta: int
                 note=f"{_label(order)}: on hand"[:255],
             )
         )
+
+
+async def _mark(db: AsyncSession, order: BaseOrder, product, part_id: int, before: int, after: int) -> None:
+    """Change what is marked as had of a part for an order, from ``before`` to ``after`` pieces.
+
+    More pieces come off the product's shelf first (they are the ones lying
+    there), the rest are pieces Bambuddy did not know of, put into stock for
+    the order. Fewer go back to the shelf as far as they came from it; the
+    rest leave stock.
+    """
+    from backend.app.services import products as product_service
+
+    note = f"{_label(order)}: on hand"
+    if after > before:
+        taken = await product_service.take_from_shelf(
+            db, product, part_id, after - before, base_order_id=order.order_id, note=note
+        )
+        _adjust_on_hand(db, order, part_id, after - before - taken)
+    elif after < before:
+        back = await product_service.give_back(db, part_id, before - after, base_order_id=order.order_id, note=note)
+        _adjust_on_hand(db, order, part_id, -(before - after - back))
+
+
+async def _counted(db: AsyncSession, product, po: ProductOrder) -> dict[int, int]:
+    """part id -> pieces that count for a product order now: all of them once it is done, else its share of stock."""
+    from backend.app.services import product_planner as planner, products as product_service
+
+    specs = product_service.part_specs(product)
+    if po.status == "done":
+        return {spec.id: po.quantity * spec.per_unit for spec in specs}
+    if po.status != "open":
+        return {}
+    pool = await product_service.order_pool(db, product)
+    allocation = planner.allocate(
+        specs, pool, product_service.needs_of(await product_service.open_orders(db, product.id))
+    )
+    return {
+        spec.id: min(allocation.pieces.get(po.id, {}).get(spec.id, 0), po.quantity * spec.per_unit) for spec in specs
+    }
+
+
+async def marks_without_order(db: AsyncSession, product) -> dict[int, int]:
+    """part id -> pieces marked as had for orders in production that have no open or done product order of
+    ``product`` to count them (a line not sent to print yet): those orders' own, not the shelf's."""
+    part_ids = {p.id for p in product.parts}
+    if not part_ids:
+        return {}
+    result: dict[int, int] = {}
+    live: set[str] | None = None
+    for row in (await db.execute(select(BaseOrder).where(BaseOrder.state == "accepted"))).scalars():
+        marks = {part_id: n for part_id, n in on_hand_parts(row).items() if part_id in part_ids}
+        if not marks:
+            continue
+        if live is None:
+            live = {
+                po.external_ref or ""
+                for po in (
+                    await db.execute(
+                        select(ProductOrder).where(
+                            ProductOrder.product_id == product.id,
+                            ProductOrder.external_source == EXTERNAL_SOURCE,
+                            ProductOrder.status.in_(("open", "done")),
+                        )
+                    )
+                ).scalars()
+            }
+        if _ref(row.order_id, product.id) in live:
+            continue
+        for part_id, n in marks.items():
+            result[part_id] = result.get(part_id, 0) + n
+    return result
 
 
 async def _part_products(db: AsyncSession, part_ids: set[int]) -> dict[int, int]:
@@ -1164,10 +1254,17 @@ async def accept(
 
     Without choices the choice saved while it waited (``draft``) is sent, or
     every mapped line in full when there is none. A choice holds back
-    the products it does not print and says which parts are on hand for the
-    order: they are in stock as pieces of no known printer (a correction noted
-    with the order). On hand is a total: changing it later puts in or takes
-    out only the difference, so saving twice never counts a piece twice.
+    the products it does not print and says which parts the order has. On a
+    waiting order those are marked as had: they come off the product's shelf
+    as far as it has them, the rest go into stock as pieces of no known
+    printer (a correction noted with the order). Marks are a total: changing
+    them later puts in or takes out only the difference, so saving twice
+    never counts a piece twice. On an order in production ``have`` is all
+    that counts for it, printed for it or marked: more marks the difference
+    as had, less takes back marks first, then puts pieces it counted on the
+    shelf (a done product order opens again), and the plan prints them. A new
+    product order never takes the shelf by itself (see ``reconcile``); one
+    sent again takes back the boxes it gave back when it was withdrawn.
     ``lines`` say how much of a line someone has (a line no product is mapped
     to yet): nothing is printed for it; the draft's go too, ``lines`` over
     them.
@@ -1181,6 +1278,7 @@ async def accept(
     caller replans and commits.
     """
     from backend.app.models.products import ProductPart
+    from backend.app.services import products as product_service
 
     config = await read_config(db)
     skus = await sku_map(db)
@@ -1203,29 +1301,73 @@ async def accept(
         held = held_products(order)
         on_hand = on_hand_parts(order)
         owner = await _part_products(db, set(on_hand))
+        parts_of: dict[int, set[int]] = {}
         for choice in choices:
             if choice.product_id not in wanted:
                 raise ValueError(f"The order has no line for product {choice.product_id}")
-            held[choice.product_id] = max(0, wanted[choice.product_id] - max(0, choice.units))
-            parts = {
+            parts_of[choice.product_id] = {
                 part.id
                 for part in (
                     await db.execute(select(ProductPart).where(ProductPart.product_id == choice.product_id))
                 ).scalars()
             }
             for part_id in choice.have:
-                if part_id not in parts:
+                if part_id not in parts_of[choice.product_id]:
                     raise ValueError(f"Part {part_id} is not a part of product {choice.product_id}")
-            for part_id in parts | {p for p, product_id in owner.items() if product_id == choice.product_id}:
+        in_production = order.state == "accepted"
+        rows = {po.product_id: po for po in await product_orders_of(db, order.order_id)}
+        for choice in choices:
+            held[choice.product_id] = max(0, wanted[choice.product_id] - max(0, choice.units))
+            product = await product_service.load_product(db, choice.product_id)
+            if product is None:
+                continue
+            po = rows.get(choice.product_id)
+            if po is None:
+                # A new order of the product: what no order counts goes on the shelf first,
+                # where marks for this order can take it from.
+                await product_service.shelve_free(db, product, note=f"{_label(order)}: new order")
+            parts = parts_of[choice.product_id] | {p for p, pid in owner.items() if pid == choice.product_id}
+            targets = {part_id: max(0, choice.have.get(part_id, 0)) for part_id in parts}
+            counted = await _counted(db, product, po) if in_production and po is not None and choice.had is None else {}
+            # part id -> (marks after, pieces it counted to give up to the shelf)
+            plan: dict[int, tuple[int, int]] = {}
+            for part_id in sorted(parts):
                 before = on_hand.get(part_id, 0)
-                after = max(0, choice.have.get(part_id, 0))
+                if in_production and choice.had is not None:
+                    change = targets[part_id] - max(0, choice.had.get(part_id, 0))
+                    plan[part_id] = (max(0, before + change), max(0, -change - before))
+                else:
+                    # What counts for it beyond the marks: printed for it, or taken from stock before.
+                    from_stock = max(0, counted.get(part_id, 0) - before)
+                    plan[part_id] = (max(0, targets[part_id] - from_stock), max(0, from_stock - targets[part_id]))
+            if (
+                po is not None
+                and po.status == "done"
+                and any(after < on_hand.get(p, 0) or release for p, (after, release) in plan.items())
+            ):
+                # Something it counted is not there after all: open again, the plan makes what is missing.
+                po.status = "open"
+                po.completed_at = None
+                po.consumed = None
+                await db.flush()
+                changed.add(choice.product_id)
+            releases: dict[int, int] = {}
+            for part_id, (after, release) in plan.items():
+                before = on_hand.get(part_id, 0)
+                if release:
+                    releases[part_id] = release
                 if after != before:
-                    _adjust_on_hand(db, order, part_id, after - before)
+                    await _mark(db, order, product, part_id, before, after)
                     changed.add(choice.product_id)
                 if after:
                     on_hand[part_id] = after
                 else:
                     on_hand.pop(part_id, None)
+            for part_id, n in releases.items():
+                if po is not None and await product_service.release_to_shelf(
+                    db, product, po, part_id, n, base_order_id=order.order_id, note=f"{_label(order)}: not had"
+                ):
+                    changed.add(choice.product_id)
         order.held = {str(pid): n for pid, n in held.items() if n > 0} or None
         order.on_hand = {str(pid): n for pid, n in on_hand.items() if n > 0} or None
     if start_rest:
@@ -1237,6 +1379,14 @@ async def accept(
     order.state = "accepted"
     _settle_started(order, skus)
     changed |= await reconcile(db, order, skus, config)
+    # Sent again after it was withdrawn: the boxes it gave back are its own again, as far as they are on the shelf.
+    for po in await product_orders_of(db, order.order_id):
+        if po.status == "open":
+            product = await product_service.load_product(db, po.product_id)
+            if product is not None and await product_service.reclaim_returned(
+                db, product, order.order_id, note=f"{_label(order)}: sent again"
+            ):
+                changed.add(po.product_id)
     return changed
 
 
@@ -1284,16 +1434,22 @@ async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
     """Take a decision back: the order waits again, as it came from Base; returns the products changed.
 
     Its product orders are cancelled (done ones give their pieces back to
-    stock: it is undone), what was held back (products and lines) is forgotten
-    and the pieces put into stock as on hand for it are taken out again. The
-    caller replans and commits.
+    stock, on the shelf: it is undone), what was held back (products and
+    lines) is forgotten, and the pieces marked as had for it go back to the
+    shelf they came from or out of stock. The caller replans and commits.
     """
+    from backend.app.services import products as product_service
+
     changed = await drop_hold(db, order)
     changed |= await cancel_orders_of(db, order, return_done=True)
     on_hand = on_hand_parts(order)
     owner = await _part_products(db, set(on_hand))
     for part_id, pieces in on_hand.items():
-        _adjust_on_hand(db, order, part_id, -pieces)
+        # What came off the shelf goes back there; the rest leaves stock.
+        back = await product_service.give_back(
+            db, part_id, pieces, base_order_id=order.order_id, note=f"{_label(order)}: taken back"
+        )
+        _adjust_on_hand(db, order, part_id, -(pieces - back))
         if part_id in owner:
             changed.add(owner[part_id])
     order.on_hand = None
@@ -1461,12 +1617,19 @@ async def drop_hold(db: AsyncSession, order: BaseOrder) -> set[int]:
     order.on_hand = before.get("on_hand")
     was_on_hand = on_hand_parts(order)
     owner = await _part_products(db, set(now_on_hand) | set(was_on_hand))
+    from backend.app.services import products as product_service
+
     for part_id in set(now_on_hand) | set(was_on_hand):
-        delta = was_on_hand.get(part_id, 0) - now_on_hand.get(part_id, 0)
-        if delta:
-            _adjust_on_hand(db, order, part_id, delta)
-            if part_id in owner:
-                changed.add(owner[part_id])
+        before_n, after_n = now_on_hand.get(part_id, 0), was_on_hand.get(part_id, 0)
+        if before_n == after_n:
+            continue
+        product = await product_service.load_product(db, owner[part_id]) if part_id in owner else None
+        if product is not None:
+            # As a mark changes: what the Print's marks took off the shelf goes back there.
+            await _mark(db, order, product, part_id, before_n, after_n)
+            changed.add(owner[part_id])
+        else:
+            _adjust_on_hand(db, order, part_id, after_n - before_n)
     for name in _HOLD_FIELDS:
         setattr(order, name, copy.deepcopy(before.get(name)))
     order.state = before.get("state") or "new"

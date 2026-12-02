@@ -53,7 +53,7 @@ const PRODUCT = {
 
 const DETAIL: ProductDetail = {
   ...PRODUCT,
-  stock: [{ part_id: 3, printer_id: 7, printer_name: 'P1S-A', pieces: 1 }],
+  stock: [{ part_id: 3, printer_id: 7, printer_name: 'P1S-A', pieces: 1, shelf: 1 }],
   orders: [
     {
       id: 20,
@@ -181,6 +181,9 @@ describe('ProductsView', () => {
     expect(screen.getByText('Tray: 1/2')).toBeInTheDocument();
     expect(screen.getByText('2× Lid')).toBeInTheDocument();
     expect(screen.getByText(/1× Tray · P1S-A/)).toBeInTheDocument();
+    // On the shelf: no order takes it until it is marked as had in one.
+    expect(screen.getByText('1 on the shelf', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(/no order takes these by itself/)).toBeInTheDocument();
     expect(screen.getByText('Not in the queue: 1× Tray. Replan to queue them again.')).toBeInTheDocument();
   });
 

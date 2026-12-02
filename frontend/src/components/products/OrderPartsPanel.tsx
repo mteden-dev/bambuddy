@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import type { MutableRefObject, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, ImageOff, Info, Loader2, PackageCheck } from 'lucide-react';
+import { AlertTriangle, Archive, Check, ImageOff, Info, Loader2, PackageCheck } from 'lucide-react';
 import { api } from '../../api/client';
 import type { BaseOrder, BaseOrderAcceptProduct, BaseOrderChoice, ProductDetail } from '../../api/client';
 import { Button } from '../Button';
@@ -50,26 +50,36 @@ interface Change {
   before: unknown;
 }
 
-function toBody(productId: number, c: Choice): BaseOrderAcceptProduct {
+function pieceList(have: Record<number, number>): { part_id: number; pieces: number }[] {
+  return Object.entries(have)
+    .filter(([, pieces]) => pieces > 0)
+    .map(([partId, pieces]) => ({ part_id: Number(partId), pieces }));
+}
+
+/** `had`: what was on screen before (an order in production): only the difference is applied. */
+function toBody(productId: number, c: Choice, had?: Choice): BaseOrderAcceptProduct {
   return {
     product_id: productId,
     units: c.units,
-    have: Object.entries(c.have)
-      .filter(([, pieces]) => pieces > 0)
-      .map(([partId, pieces]) => ({ part_id: Number(partId), pieces })),
+    have: pieceList(c.have),
+    ...(had ? { had: pieceList(had.have) } : {}),
   };
 }
 
 const productId = (id: number) => `p:${id}`;
 const lineId = (key: string) => `l:${key}`;
 
-/** The cards' choices as one accept/draft body (what has no card is left out). */
-function bodyOf(choices: [string, unknown][]): BaseOrderChoice {
+/**
+ * The cards' choices as one accept/draft body (what has no card is left out). `from`: an order in
+ * production, the choices they replace, so pieces printed meanwhile are not given up.
+ */
+function bodyOf(choices: [string, unknown][], from?: Map<string, unknown>): BaseOrderChoice {
   const products: BaseOrderAcceptProduct[] = [];
   const lines: { key: string; have: number }[] = [];
   for (const [id, c] of choices) {
-    if (id.startsWith('p:')) products.push(toBody(Number(id.slice(2)), c as Choice));
-    else lines.push({ key: id.slice(2), have: c as number });
+    if (id.startsWith('p:')) {
+      products.push(toBody(Number(id.slice(2)), c as Choice, from?.get(id) as Choice | undefined));
+    } else lines.push({ key: id.slice(2), have: c as number });
   }
   return { ...(products.length ? { products } : {}), ...(lines.length ? { lines } : {}) };
 }
@@ -108,6 +118,11 @@ function asNumbers(record: Record<string, number> | undefined | null): Record<nu
  * saved by itself as a draft (nothing goes to stock or the queue until it is
  * sent); on one in production each change replans, so it waits for the one
  * "Apply" under all the cards, which sends every change at once, with "Undo".
+ *
+ * Bambuddy takes nothing off a product's shelf by itself: pieces lying there
+ * are offered ("on the shelf: 2 · use") and count once marked. In production
+ * "I have" is everything that counts for the order, what was printed for it
+ * too, so all of it can be lowered (to the shelf, printed again) or raised.
  */
 export function OrderPartsPanel({
   order,
@@ -163,7 +178,13 @@ export function OrderPartsPanel({
     for (const c of changes) handles.current.get(c.id)?.settle(c.before, true);
     setApplied(false);
     api
-      .acceptBaseOrder(orderId, bodyOf(changes.map((c) => [c.id, c.before])))
+      .acceptBaseOrder(
+        orderId,
+        bodyOf(
+          changes.map((c) => [c.id, c.before]),
+          new Map(changes.map((c) => [c.id, c.choice])),
+        ),
+      )
       .then(() => invalidatePlanQueries(queryClient))
       .catch((e: Error) => showToast(e.message, 'error'));
   };
@@ -177,7 +198,13 @@ export function OrderPartsPanel({
     if (changes.length === 0) return;
     setApplying(true);
     try {
-      const sent = await api.acceptBaseOrder(orderId, bodyOf(changes.map((c) => [c.id, c.choice])));
+      const sent = await api.acceptBaseOrder(
+        orderId,
+        bodyOf(
+          changes.map((c) => [c.id, c.choice]),
+          new Map(changes.map((c) => [c.id, c.before])),
+        ),
+      );
       // What is on screen counts from here at once, not from when the list is read again.
       for (const c of changes) handles.current.get(c.id)?.settle(c.choice, false);
       setApplied(true);
@@ -505,16 +532,23 @@ interface ProductPartsProps extends CardProps {
   canAct: boolean;
 }
 
-/** The choice the server holds for one product: the draft of a waiting order, what an accepted one applies. */
+/**
+ * The choice the server holds for one product: the draft of a waiting order; on one in production
+ * all that counts for it, the pieces marked as had or, more, its parts there (printed for it).
+ */
 function serverChoice(order: BaseOrder, productId: number, wanted: number, product: ProductDetail): Choice {
   const waiting = order.state !== 'accepted';
   const held = waiting ? asNumbers(order.draft?.held) : asNumbers(order.held);
   const onHand = waiting ? asNumbers(order.draft?.on_hand) : asNumbers(order.on_hand);
-  const parts = new Set(product.parts.map((p) => p.id));
-  return {
-    units: Math.max(0, wanted - (held[productId] ?? 0)),
-    have: Object.fromEntries(Object.entries(onHand).filter(([partId]) => parts.has(Number(partId)))),
-  };
+  const progress = waiting ? undefined : order.progress.find((p) => p.product_id === productId);
+  const units = Math.max(0, wanted - (held[productId] ?? 0));
+  const have: Record<number, number> = {};
+  for (const part of product.parts) {
+    const there = progress?.parts.find((p) => p.part_id === part.id)?.ready ?? 0;
+    const n = Math.max(onHand[part.id] ?? 0, Math.min(there, units * part.quantity));
+    if (n > 0) have[part.id] = n;
+  }
+  return { units, have };
 }
 
 /** Comparable form of a choice: no zero counts, parts in order. */
@@ -559,9 +593,8 @@ function ProductParts({
     onSaving,
     onUnapplied,
   });
-  const inStock = (partId: number) =>
-    (product?.stock ?? []).filter((s) => s.part_id === partId && s.pieces > 0).reduce((sum, s) => sum + s.pieces, 0);
-  const progress = order.progress.find((p) => p.product_id === productId);
+  // Pieces of a part on the product's shelf: offered, never counted until marked.
+  const onShelf = (partId: number) => order.shelf?.[String(partId)] ?? 0;
   const printingOn = (partId: number) =>
     (product?.jobs ?? []).find((j) => j.status === 'printing' && j.pieces.some((p) => p.part_id === partId))
       ?.printer_name;
@@ -645,25 +678,23 @@ function ProductParts({
                 {t('baseSync.parts.partsCaption', { n: choice.units })}
               </p>
               {rows.map(({ part, needed, have, toPrint }) => {
-                const ready = progress?.parts.find((p) => p.part_id === part.id);
                 const busy = accepted ? printingOn(part.id) : undefined;
-                const stock = inStock(part.id);
+                const shelf = onShelf(part.id);
                 const setHave = (pieces: number) => change({ ...choice, have: { ...choice.have, [part.id]: pieces } });
                 return (
                   <PartsRow
                     key={part.id}
                     label={part.name}
-                    meta={
-                      <>
-                        {t('baseSync.parts.needed', { needed })}
-                        {stock > 0 && <> · {t('baseSync.parts.inStock', { stock })}</>}
-                        {ready && (
-                          <span className={ready.ready >= ready.needed ? ' text-bambu-green' : ' text-bambu-gray-light'}>
-                            {' · '}
-                            {t('baseSync.parts.ready', { ready: ready.ready, needed: ready.needed })}
-                          </span>
-                        )}
-                      </>
+                    meta={t('baseSync.parts.needed', { needed })}
+                    suggestion={
+                      shelf > 0 && toPrint > 0 ? (
+                        <ShelfButton
+                          pieces={shelf}
+                          label={t('baseSync.parts.useShelfLabel', { n: Math.min(shelf, toPrint), part: part.name })}
+                          disabled={!canAct}
+                          onClick={() => setHave(Math.min(needed, have + shelf))}
+                        />
+                      ) : null
                     }
                     warning={busy && have > 0 ? t('baseSync.parts.alreadyPrinting', { part: part.name, printer: busy }) : null}
                     toPrint={String(toPrint)}
@@ -690,7 +721,8 @@ function ProductParts({
           <SaveBar
             saving={saving}
             saved={saved}
-            onClear={canAct && touched ? () => change({ units: wanted, have: {} }) : null}
+            // In production "I have" holds what was printed too: clearing it all at once would print it again.
+            onClear={canAct && touched && !accepted ? () => change({ units: wanted, have: {} }) : null}
           />
         </div>
       )}
@@ -849,6 +881,8 @@ const ROW_GRID = 'grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_15r
 interface PartsRowProps {
   label: string;
   meta: ReactNode;
+  /** Under the label: pieces on the shelf, offered to mark as had. */
+  suggestion?: ReactNode;
   warning?: string | null;
   /** The whole-product row stands out from the part rows. */
   strong?: boolean;
@@ -864,13 +898,24 @@ interface PartsRowProps {
  * One line of the table: on a phone the name and "to print" share the first
  * line and the control sits under them; wider, all three are side by side.
  */
-function PartsRow({ label, meta, warning, strong, toPrint, toPrintLabel, printing, children }: PartsRowProps) {
+function PartsRow({
+  label,
+  meta,
+  suggestion,
+  warning,
+  strong,
+  toPrint,
+  toPrintLabel,
+  printing,
+  children,
+}: PartsRowProps) {
   const { t } = useTranslation();
   return (
     <div className={`grid ${ROW_GRID} gap-y-1.5 items-center border-t border-bambu-dark-tertiary py-2`}>
       <div className="min-w-0 col-start-1 row-start-1">
         <span className={`text-sm text-white break-words ${strong ? 'font-semibold' : ''}`}>{label}</span>{' '}
         <span className="text-xs text-bambu-gray">{meta}</span>
+        {suggestion && <div className="mt-1">{suggestion}</div>}
         {warning && <span className="block text-xs text-amber-600 dark:text-amber-300">{warning}</span>}
       </div>
       <div className="col-span-2 row-start-2 sm:col-span-1 sm:col-start-2 sm:row-start-1 flex items-center gap-2">
@@ -887,6 +932,35 @@ function PartsRow({ label, meta, warning, strong, toPrint, toPrintLabel, printin
         <span className="sr-only">{toPrintLabel}</span>
       </div>
     </div>
+  );
+}
+
+/** Pieces of the part on the product's shelf: one tap marks them as had for this order. */
+function ShelfButton({
+  pieces,
+  label,
+  disabled,
+  onClick,
+}: {
+  pieces: number;
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={`inline-flex items-center gap-1.5 rounded-md bg-sky-500/10 px-2 min-h-8 any-pointer-coarse:min-h-[44px] text-xs ${HAVE_TEXT} hover:bg-sky-500/20 disabled:opacity-50`}
+    >
+      <Archive aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+      <span>{t('baseSync.parts.onShelf', { n: pieces })}</span>
+      {!disabled && <span className="font-semibold underline">{t('baseSync.parts.useShelf')}</span>}
+    </button>
   );
 }
 

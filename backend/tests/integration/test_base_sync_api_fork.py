@@ -1588,3 +1588,197 @@ async def test_waiting_and_in_production_orders_are_listed_and_counted_together(
     )
     assert [o["order_id"] for o in await _listed(async_client, "new", {shop.printer})] == [6202, 6205, 6203]
     assert [o["order_id"] for o in await _listed(async_client, "accepted", {shop.printer})] == [6201]
+
+
+# --- the shelf: stock an order counts only once it is marked as had for it -------------------------
+
+
+async def _planned(db_session) -> dict[int, int]:
+    """Part id -> pieces of the planner's waiting jobs."""
+    db_session.expire_all()
+    printed: dict[int, int] = {}
+    for job in (await db_session.execute(select(ProductJob).where(ProductJob.status == "planned"))).scalars():
+        for part_id, n in job.pieces.items():
+            printed[int(part_id)] = printed.get(int(part_id), 0) + n
+    return printed
+
+
+async def _set(client: AsyncClient, order_id: int, product_id: int, units: int, have: dict[int, int]) -> dict:
+    """Send an order, or change one in production, with what it has of each part."""
+    online, status = _live(set())
+    with online, status:
+        response = await client.post(
+            f"/api/v1/base-sync/orders/{order_id}/accept",
+            json={
+                "products": [
+                    {
+                        "product_id": product_id,
+                        "units": units,
+                        "have": [{"part_id": part_id, "pieces": n} for part_id, n in have.items()],
+                    }
+                ]
+            },
+        )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _stock_rows(client: AsyncClient, product_id: int) -> dict[str, tuple[int, int]]:
+    """Part name -> (pieces in stock, of them on the shelf)."""
+    online, status = _live(set())
+    with online, status:
+        detail = (await client.get(f"/api/v1/products/{product_id}")).json()
+    names = {p["id"]: p["name"] for p in detail["parts"]}
+    result: dict[str, tuple[int, int]] = {}
+    for s in detail["stock"]:
+        pieces, shelf = result.get(names[s["part_id"]], (0, 0))
+        result[names[s["part_id"]]] = (pieces + s["pieces"], shelf + s["shelf"])
+    return result
+
+
+async def _box_parts(client: AsyncClient, product_id: int, connected: set[int]) -> dict[str, int]:
+    return dict(zip(("Lid", "Base"), await _part_ids(client, product_id, connected), strict=True))
+
+
+async def test_stock_on_the_shelf_is_not_taken_by_an_order_until_it_is_marked(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    parts = await _box_parts(async_client, shop.product_id, {shop.printer})
+    # A whole box corrected into stock on the product: it lies on the shelf.
+    for part_id in parts.values():
+        online, status = _live({shop.printer})
+        with online, status:
+            response = await async_client.post(
+                f"/api/v1/products/{shop.product_id}/stock",
+                json={"part_id": part_id, "printer_id": shop.printer, "delta": 1, "note": "found"},
+            )
+        assert response.status_code == 200, response.text
+    assert await _stock_rows(async_client, shop.product_id) == {"Lid": (1, 1), "Base": (1, 1)}
+
+    # A new order sees it on the shelf, and sent as it is prints the whole box.
+    fake_base.orders = [_order(5901, [("SKU-BOX-100-B", 1)])]
+    await _sync(async_client, {shop.printer})
+    [waiting] = (await async_client.get("/api/v1/base-sync/orders?state=new")).json()
+    assert waiting["shelf"] == {str(parts["Lid"]): 1, str(parts["Base"]): 1}
+    body = await _accept(async_client, 5901, {shop.printer})
+    [po] = await _product_orders(db_session)
+    assert po.status == "open"
+    [progress] = body["progress"]
+    assert [p["ready"] for p in progress["parts"]] == [0, 0]
+    assert await _planned(db_session) == {parts["Lid"]: 1, parts["Base"]: 1}
+    assert body["shelf"] == {str(parts["Lid"]): 1, str(parts["Base"]): 1}
+
+    # Marked as had in production: the shelf's box, no new pieces; nothing left to print.
+    body = await _set(async_client, 5901, shop.product_id, 1, {parts["Lid"]: 1, parts["Base"]: 1})
+    assert body["on_hand"] == {str(parts["Lid"]): 1, str(parts["Base"]): 1}
+    assert (body["shelf"], body["ready"]) == ({}, True)
+    db_session.expire_all()
+    deltas = [a.delta for a in (await db_session.execute(select(ProductStockAdjustment))).scalars()]
+    assert sum(deltas) == 2  # the two corrections only
+    assert await _planned(db_session) == {}
+
+    # Taken back to none: the box is on the shelf again and the plan prints one.
+    body = await _set(async_client, 5901, shop.product_id, 1, {})
+    assert (body["on_hand"], body["ready"]) == ({}, False)
+    assert body["shelf"] == {str(parts["Lid"]): 1, str(parts["Base"]): 1}
+    [po] = await _product_orders(db_session)
+    assert po.status == "open"
+    assert await _planned(db_session) == {parts["Lid"]: 1, parts["Base"]: 1}
+    assert await _stock_rows(async_client, shop.product_id) == {"Lid": (1, 1), "Base": (1, 1)}
+
+
+async def test_what_counts_for_an_order_in_production_can_be_lowered_to_nothing(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    """The bug: an order counted stock nobody marked for it, its "I have" said 0 and nothing undid it."""
+    fake_base.orders = [_order(5911, [("SKU-BOX-100-B", 1)])]
+    await _sync(async_client, {shop.printer})
+    await _accept(async_client, 5911, {shop.printer})
+    parts = await _box_parts(async_client, shop.product_id, {shop.printer})
+    # A box that counts for it without a mark (taken from stock before the shelf, or printed for it).
+    db_session.add_all(
+        [ProductStockAdjustment(part_id=part_id, printer_id=shop.printer, delta=1) for part_id in parts.values()]
+    )
+    await db_session.commit()
+    [listed] = await _listed(async_client, "accepted", {shop.printer})
+    [progress] = listed["progress"]
+    assert ([p["ready"] for p in progress["parts"]], listed["on_hand"]) == ([1, 1], {})
+    # Looked at, the product closes the order with it.
+    await _stock_rows(async_client, shop.product_id)
+    [listed] = await _listed(async_client, "ready", {shop.printer})
+    assert listed["on_hand"] == {}
+    [po] = await _product_orders(db_session)
+    assert po.status == "done"
+
+    # "I have" goes down to none: the box goes on the shelf, the order opens again and prints it.
+    body = await _set(async_client, 5911, shop.product_id, 1, {parts["Lid"]: 0, parts["Base"]: 0})
+    assert (body["state"], body["ready"], body["on_hand"]) == ("accepted", False, {})
+    [po] = await _product_orders(db_session)
+    assert po.status == "open"
+    [progress] = body["progress"]
+    assert [p["ready"] for p in progress["parts"]] == [0, 0]
+    assert body["shelf"] == {str(parts["Lid"]): 1, str(parts["Base"]): 1}
+    assert await _planned(db_session) == {parts["Lid"]: 1, parts["Base"]: 1}
+
+    # Up again (Undo): the same box comes back off the shelf, as a mark.
+    body = await _set(async_client, 5911, shop.product_id, 1, {parts["Lid"]: 1, parts["Base"]: 1})
+    assert (body["ready"], body["shelf"]) == (True, {})
+    assert await _planned(db_session) == {}
+    deltas = [a.delta for a in (await db_session.execute(select(ProductStockAdjustment))).scalars()]
+    assert sum(deltas) == 2
+
+
+async def test_a_mark_takes_shelf_pieces_first_and_gives_them_back_when_taken_back(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    parts = await _box_parts(async_client, shop.product_id, {shop.printer})
+    online, status = _live({shop.printer})
+    with online, status:
+        await async_client.post(
+            f"/api/v1/products/{shop.product_id}/stock", json={"part_id": parts["Lid"], "delta": 1, "note": "found"}
+        )
+    fake_base.orders = [_order(5921, [("SKU-BOX-100-B", 2)])]
+    await _sync(async_client, {shop.printer})
+    # Two lids had while it waits: the one on the shelf, and one Bambuddy did not know of.
+    lids = [{"part_id": parts["Lid"], "pieces": 2}]
+    response = await async_client.post(
+        "/api/v1/base-sync/orders/5921/draft",
+        json={"products": [{"product_id": shop.product_id, "units": 2, "have": lids}]},
+    )
+    assert response.status_code == 200, response.text
+    body = await _accept(async_client, 5921, {shop.printer})
+    assert body["shelf"] == {}
+    db_session.expire_all()
+    adjustments = list((await db_session.execute(select(ProductStockAdjustment))).scalars())
+    assert sorted(a.delta for a in adjustments) == [1, 1]  # the correction, and the lid from elsewhere
+    assert await _planned(db_session) == {parts["Base"]: 2}
+
+    # Taken back: the shelf's lid lies there again, the other leaves stock.
+    online, status = _live({shop.printer})
+    with online, status:
+        response = await async_client.post("/api/v1/base-sync/orders/5921/reset")
+    assert response.status_code == 200, response.text
+    db_session.expire_all()
+    assert sum(a.delta for a in (await db_session.execute(select(ProductStockAdjustment))).scalars()) == 1
+    assert await _stock_rows(async_client, shop.product_id) == {"Lid": (1, 1)}
+
+
+async def test_pieces_no_order_counts_go_on_the_shelf_before_a_new_order(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    fake_base.orders = [_order(5931, [("SKU-BOX-100-B", 1)])]
+    await _sync(async_client, {shop.printer})
+    await _accept(async_client, 5931, {shop.printer})
+    await _print_everything(db_session, shop.printer)
+    parts = await _box_parts(async_client, shop.product_id, {shop.printer})
+    # A lid printed beyond the order (left over): no order counts it.
+    db_session.add(ProductStockAdjustment(part_id=parts["Lid"], printer_id=shop.printer, delta=1))
+    await db_session.commit()
+
+    # The next order does not take it: it goes on the shelf, and the order prints a whole box.
+    fake_base.orders = [_order(5931, [("SKU-BOX-100-B", 1)]), _order(5932, [("SKU-BOX-100-B", 1)])]
+    await _sync(async_client, {shop.printer})
+    body = await _accept(async_client, 5932, {shop.printer})
+    assert body["shelf"] == {str(parts["Lid"]): 1}
+    assert await _planned(db_session) == {parts["Lid"]: 1, parts["Base"]: 1}
+    assert await _stock_rows(async_client, shop.product_id) == {"Lid": (1, 1)}

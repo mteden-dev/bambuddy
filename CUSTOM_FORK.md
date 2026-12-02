@@ -492,7 +492,22 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     strona ostrzega, że kolejka może nie trzymać kolejności z planu. **Stan części** jest liczony
     na drukarkę (zakończone zadania + korekty − to, co zabrały zrealizowane zamówienia);
     zamówienia biorą z niego po kolei (termin, potem kolejność), a zamówienie z kompletem części
-    samo się zamyka. Góra bez dołu (np. po nieudanym dole) nie przepada: brakujący dół idzie na
+    samo się zamyka. **Półka** (`custom_product_shelf`, „the shelf” w `services/products.py`):
+    zamówienie samo bierze ze stanu tylko to, co plan wydrukował dla otwartych zamówień, i to, co
+    ktoś oznaczył dla niego jako „Mam już”; reszta stanu leży na półce i nic nie bierze jej samo
+    (bez ustawienia). Na półkę trafia: to, czego żadne otwarte zamówienie nie liczy, tuż przed
+    każdym nowym zamówieniem produktu (z Base albo ręcznym), korekta stanu na produkcie (ujemna
+    zdejmuje najpierw z półki, przeniesienie na inną drukarkę przenosi też półkę) i gotowe pudełka
+    wycofanego lub anulowanego zamówienia (wysłane ponownie, np. „Cofnij”, bierze swoje z
+    powrotem). Panel „Części” podpowiada „na półce: N · użyj”; „Mam już” zdejmuje najpierw z półki,
+    reszta to sztuki spoza Bambuddy, a cofnięcie oddaje na półkę to, co z niej wzięło. W produkcji
+    „Mam już” to wszystko, co liczy się dla zamówienia, także wydrukowane: można to zmniejszyć do
+    zera (najpierw oddaje oznaczenia, potem sztuki idą na półkę, zrealizowane zamówienie produktu
+    otwiera się znowu, plan dodrukowuje), a „Zastosuj” wysyła tylko różnicę wobec tego, co było na
+    ekranie (`had`), więc wydrukowane w międzyczasie zostaje. Wadliwa sztuka z kontroli obniża
+    najpierw to, co liczą zamówienia (zamknięte otwiera się znowu); półkę tylko, gdy żadne nie może.
+    Karta produktu pokazuje przy stanie, ile z tego leży na półce. „Mam już cały produkt” (sztuki
+    wstrzymane) z półką się nie łączy. Góra bez dołu (np. po nieudanym dole) nie przepada: brakujący dół idzie na
     tę samą drukarkę. Świadomy rozjazd (góra z jednej drukarki, dół z innej) to **przeniesienie**
     sztuk na drukarkę w korekcie stanu. Sztuki bez drukarki (korekta bez drukarki, „mam już
     górę”) łączą się w komplet z sztukami z dowolnej drukarki. **Kontrola jakości**: przy
