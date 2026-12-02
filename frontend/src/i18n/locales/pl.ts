@@ -9777,8 +9777,7 @@ export default {
     openLines: 'Czeka na „Mam już” w Częściach: {{list}}',
     skip: 'Pomiń',
     filter: {
-      new: 'Czekają',
-      accepted: 'W produkcji',
+      open: 'Do zrobienia',
       ready: 'Gotowe',
       skipped: 'Pominięte',
       cancelled: 'Anulowane',
@@ -9803,7 +9802,7 @@ export default {
     },
     toast: {
       synced: 'Odczytano zamówień: {{seen}}, nowych: {{created}}.',
-      accepted: 'Zamówienie idzie do produkcji.',
+      accepted: 'Wysłane do druku. Zamówienie zostaje na liście, oznaczone „w produkcji”.',
       ready: 'Zamówienie gotowe.',
       skipped: 'Zamówienie pominięte.',
       mapped: 'Zapisano SKU.',
@@ -9879,7 +9878,12 @@ export default {
     printLineLabel: 'Drukuj tylko {{name}}',
     printRemaining: 'Drukuj pozostałe',
     partialBadge: 'w produkcji {{sent}} z {{total}}',
-    printingNow: 'Coś z tego zamówienia właśnie się drukuje',
+    status: {
+      printing: 'Drukuje się',
+      printingOn: 'Drukuje się na {{printer}}',
+      planned: 'Zaplanowane',
+      inProduction: 'W produkcji',
+    },
     unsliced: 'niepocięty',
     unslicedHint: 'Nie ma jeszcze płyt. Włączony czeka i drukuje się, gdy je dostanie.',
     lineStage: {
@@ -9927,8 +9931,7 @@ export default {
     clearSearch: 'Wyczyść wyszukiwanie',
     loadFailed: 'Nie udało się wczytać zamówień.',
     empty: {
-      new: 'Nic nie czeka. Nowe zamówienia pojawią się po odczycie z Base.',
-      accepted: 'Żadne zamówienie nie jest w produkcji.',
+      open: 'Nic nie czeka ani nie jest w produkcji. Nowe zamówienia pojawią się po odczycie z Base.',
       ready: 'Żadne zamówienie nie jest jeszcze gotowe.',
       allegro: 'Brak zamówień z Allegro w tym widoku.',
       shop: 'Brak zamówień ze sklepu w tym widoku.',

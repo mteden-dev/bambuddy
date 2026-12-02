@@ -534,17 +534,22 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (numer, źródło, data i pozycje). Pozycje łączy z produktami po SKU (produkt może mieć kilka
     SKU i zestawy, np. 3 sztuki na SKU; SKU „nie drukujemy” jest pomijane; nieprzypisane są
     wypisane do przypisania jednym kliknięciem). Nowe zamówienie czeka na „Drukuj” (albo od razu
-    idzie do produkcji, jeśli tak ustawiono). Lista jest w kolejności realizacji, w sekcjach:
-    Allegro po terminie wysyłki (dziś, jutro, pojutrze, za 3+ dni), potem sklep od najstarszego;
-    filtr stanu i źródła (Allegro / Sklep) z licznikami i wyszukiwarka (nick, numer, SKU).
+    idzie do produkcji, jeśli tak ustawiono). Czekające i w produkcji są na jednej liście „Do
+    zrobienia” (`state=open`, licznik `open`; wysłane do druku zostaje tam, gdzie było, zamiast
+    przejść do innej zakładki), w kolejności realizacji, w sekcjach:
+    Allegro po terminie wysyłki (dziś, jutro, pojutrze, za 3+ dni), potem sklep od najstarszego.
+    Zamówienie w produkcji (także wysłane w części) ma inny kolor: niebieski pasek z lewej i
+    niebieskie tło, oraz plakietkę „Drukuje się na <drukarka>” z pulsującą kropką, „Zaplanowane”
+    albo „W produkcji”. Filtry: „Do zrobienia”, „Gotowe”, „Pominięte”, „Anulowane”, „Wszystkie”
+    (zapamiętane dawne „Czekają” i „W produkcji” otwierają „Do zrobienia”; API przyjmuje dalej
+    `state=new` i `state=accepted`), źródło (Allegro / Sklep) z licznikami i wyszukiwarka (nick, numer, SKU).
     Wiersz (od 1280 px tabela, węziej karta) ma termin, znak źródła, nick kupującego z Allegro
     albo numer ze sklepu (numer z Base obok), pozycje z miniaturami i postęp części w produkcji.
     „Drukuj” wysyła od razu (z „Cofnij”). Zamówienie z kilkoma pozycjami do druku ma też „Drukuj”
     przy każdej pozycji: wysyła tylko ją, pociętą czy nie (niepocięta czeka i rusza sama, gdy
     produkt dostanie płyty; bez produktu, gdy SKU zostanie przypisane), a reszta czeka na swoje.
-    Takie zamówienie zostaje w „Czekają” z niebieską ramką i plakietką „w produkcji 1 z 3” (z
-    kropką, gdy coś się drukuje), ma „Drukuj pozostałe”, a „Cofnij” cofa tylko wysłaną pozycję; do
-    „W produkcji” przechodzi, gdy wyjdą wszystkie. Pod każdą wysłaną pozycją jest etap według
+    Takie zamówienie ma kolor i plakietkę zamówienia w produkcji, do tego plakietkę „w produkcji
+    1 z 3”, „Drukuj pozostałe”, a „Cofnij” cofa tylko wysłaną pozycję. Pod każdą wysłaną pozycją jest etap według
     planera: drukuje się (drukarka, do kiedy), zaplanowany (drukarka, start), wydrukowany,
     niepocięty albo nic w kolejce, z „gotowe ok.” i plakietką „po terminie”; „Części” rozwija
     panel: ile sztuk drukować (reszta zostaje niedrukowana też przy zmianach w Base) i co jest z półki. Na zamówieniu czekającym

@@ -9621,8 +9621,7 @@ export default {
     openLines: '等待在零件中标记“已有”：{{list}}',
     skip: '跳过',
     filter: {
-      new: '等待中',
-      accepted: '生产中',
+      open: '待完成',
       ready: '已完成',
       skipped: '已跳过',
       cancelled: '已取消',
@@ -9647,7 +9646,7 @@ export default {
     },
     toast: {
       synced: '已读取 {{seen}} 个订单，新增 {{created}} 个。',
-      accepted: '订单已进入生产。',
+      accepted: '已发送打印。订单留在列表中，标记为“生产中”。',
       ready: '订单已完成。',
       skipped: '订单已跳过。',
       mapped: 'SKU 已保存。',
@@ -9723,7 +9722,12 @@ export default {
     printLineLabel: '只打印 {{name}}',
     printRemaining: '打印其余行',
     partialBadge: '生产中 {{sent}}/{{total}}',
-    printingNow: '其中一部分正在打印',
+    status: {
+      printing: '打印中',
+      printingOn: '正在 {{printer}} 上打印',
+      planned: '已排期',
+      inProduction: '生产中',
+    },
     unsliced: '未切片',
     unslicedHint: '还没有打印板。发送打印后会等待，有打印板后即打印。',
     lineStage: {
@@ -9771,8 +9775,7 @@ export default {
     clearSearch: '清除搜索',
     loadFailed: '无法加载订单。',
     empty: {
-      new: '没有等待中的订单。新订单会在读取 Base 后出现。',
-      accepted: '没有生产中的订单。',
+      open: '没有等待中或生产中的订单。新订单会在读取 Base 后出现。',
       ready: '还没有已完成的订单。',
       allegro: '此视图中没有 Allegro 订单。',
       shop: '此视图中没有网店订单。',

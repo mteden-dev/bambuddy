@@ -9623,8 +9623,7 @@ export default {
     openLines: 'In attesa di «Ho già» in Parti: {{list}}',
     skip: 'Salta',
     filter: {
-      new: 'In attesa',
-      accepted: 'In produzione',
+      open: 'Da fare',
       ready: 'Pronti',
       skipped: 'Saltati',
       cancelled: 'Annullati',
@@ -9649,7 +9648,7 @@ export default {
     },
     toast: {
       synced: 'Letti {{seen}} ordini, {{created}} nuovi.',
-      accepted: 'L\'ordine va in produzione.',
+      accepted: 'Inviato in stampa. L\'ordine resta nell\'elenco, segnato «in produzione».',
       ready: 'L\'ordine è pronto.',
       skipped: 'Ordine saltato.',
       mapped: 'SKU salvato.',
@@ -9725,7 +9724,12 @@ export default {
     printLineLabel: 'Stampa solo {{name}}',
     printRemaining: 'Stampa gli altri',
     partialBadge: 'in produzione {{sent}} di {{total}}',
-    printingNow: 'Una parte è in stampa ora',
+    status: {
+      printing: 'In stampa',
+      printingOn: 'In stampa su {{printer}}',
+      planned: 'Pianificato',
+      inProduction: 'In produzione',
+    },
     unsliced: 'non elaborato',
     unslicedHint: 'Ancora senza piatti. Inviato in stampa, attende e si stampa quando li avrà.',
     lineStage: {
@@ -9773,8 +9777,7 @@ export default {
     clearSearch: 'Cancella la ricerca',
     loadFailed: 'Impossibile caricare gli ordini.',
     empty: {
-      new: 'Niente in attesa. I nuovi ordini compaiono dopo una lettura da Base.',
-      accepted: 'Nessun ordine è in produzione.',
+      open: 'Niente in attesa né in produzione. I nuovi ordini compaiono dopo una lettura da Base.',
       ready: 'Nessun ordine è ancora pronto.',
       allegro: 'Nessun ordine Allegro in questa vista.',
       shop: 'Nessun ordine del negozio in questa vista.',

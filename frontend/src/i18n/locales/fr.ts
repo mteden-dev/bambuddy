@@ -9624,8 +9624,7 @@ export default {
     openLines: 'En attente de « J’ai déjà » dans Pièces : {{list}}',
     skip: 'Ignorer',
     filter: {
-      new: 'En attente',
-      accepted: 'En production',
+      open: 'À faire',
       ready: 'Prêtes',
       skipped: 'Ignorées',
       cancelled: 'Annulées',
@@ -9650,7 +9649,7 @@ export default {
     },
     toast: {
       synced: '{{seen}} commandes lues, {{created}} nouvelles.',
-      accepted: 'La commande part en production.',
+      accepted: 'Envoyée à l\'impression. La commande reste dans la liste, marquée « en production ».',
       ready: 'La commande est prête.',
       skipped: 'Commande ignorée.',
       mapped: 'SKU enregistré.',
@@ -9726,7 +9725,12 @@ export default {
     printLineLabel: 'Imprimer seulement {{name}}',
     printRemaining: 'Imprimer les autres',
     partialBadge: 'en production {{sent}} sur {{total}}',
-    printingNow: 'Une partie est en cours d’impression',
+    status: {
+      printing: 'En impression',
+      printingOn: 'En impression sur {{printer}}',
+      planned: 'Planifiée',
+      inProduction: 'En production',
+    },
     unsliced: 'non tranché',
     unslicedHint: 'Pas encore de plateaux. Envoyé à l’impression, il attend et s’imprime dès qu’il en a.',
     lineStage: {
@@ -9774,8 +9778,7 @@ export default {
     clearSearch: 'Effacer la recherche',
     loadFailed: 'Impossible de charger les commandes.',
     empty: {
-      new: 'Rien n\'attend. Les nouvelles commandes apparaissent après une lecture de Base.',
-      accepted: 'Aucune commande n\'est en production.',
+      open: 'Rien n\'attend ni n\'est en production. Les nouvelles commandes apparaissent après une lecture de Base.',
       ready: 'Aucune commande n\'est encore prête.',
       allegro: 'Aucune commande Allegro dans cette vue.',
       shop: 'Aucune commande de la boutique dans cette vue.',
