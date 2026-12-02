@@ -121,8 +121,9 @@ class ProductPlatePart(Base):
 class ProductOrder(Base):
     """An order for some of a product.
 
-    Open orders share the parts in stock in order (due date, then when they
-    came in). An order is done once its parts are all there; ``consumed``
+    Open orders share the parts in stock in order (priority orders first, then
+    due date, then when they came in). An order is done once its parts are all
+    there; ``consumed``
     then records which pieces it took (part id -> printer id -> pieces, both
     as strings, printer "0" for pieces of unknown origin), and they leave the
     stock.
@@ -139,6 +140,10 @@ class ProductOrder(Base):
     # open, done, cancelled
     status: Mapped[str] = mapped_column(String(20), default="open")
     consumed: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # A priority order: it takes the stock and its plates go to the front of
+    # the print queue ahead of every other order, whatever their due dates
+    # (services/products.py, "priority orders"). A Base order's follow it.
+    priority: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # The record in another system (a shop) this order came from; both or neither.
     external_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
     external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)

@@ -31,6 +31,11 @@ the sync:
    sent yet): their boxes go back to stock;
 5. replans every product whose orders changed (services/products.replan).
 
+Priority: an order marked priority (``BaseOrder.priority``, kept on a waiting
+order too and applied when it is sent) has priority product orders, which the
+planner prints before every other order (services/products.py, "priority
+orders"); its product orders follow the mark like its lines.
+
 Due dates: the marketplace's ship-by deadline (``getOrderTransactionData``'s
 ``ship_date_to``; for Allegro the end of the dispatch day), read once per order
 -- at most ``SHIP_DATE_READS`` orders a pass, the rest the next pass. An order
@@ -596,7 +601,7 @@ async def reconcile(
     the line. Only the lines sent to print (``started``) get product orders.
     ``refresh_due`` (its ship-by deadline was just read, or ``handling_days``
     changed) sets the open ones' due date again; otherwise a due date set by
-    hand stays.
+    hand stays. The open ones are priority when the order is (``priority``).
     """
     from backend.app.models.products import Product
 
@@ -613,6 +618,7 @@ async def reconcile(
     }
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     due = order_due(order, config)
+    priority = bool(order.priority)
     for product_id, quantity in wanted.items():
         po = current.get(product_id)
         if po is None:
@@ -623,6 +629,7 @@ async def reconcile(
                     due_date=due,
                     notes=_label(order),
                     status="open",
+                    priority=priority,
                     external_source=EXTERNAL_SOURCE,
                     external_ref=_ref(order.order_id, product_id),
                     created_at=order.date_confirmed or now,
@@ -633,12 +640,16 @@ async def reconcile(
             po.status = "open"
             po.completed_at = None
             po.quantity = quantity
+            po.priority = priority
             if due is not None:
                 po.due_date = due
             changed.add(product_id)
         elif po.status == "open":
             if po.quantity != quantity:
                 po.quantity = quantity
+                changed.add(product_id)
+            if bool(po.priority) != priority:
+                po.priority = priority
                 changed.add(product_id)
             if refresh_due and due is not None and po.due_date != due:
                 po.due_date = due
@@ -848,18 +859,27 @@ async def read_ship_dates(client: BaseClient, rows: list[BaseOrder]) -> set[int]
     return dated
 
 
-async def replan_products(db: AsyncSession, product_ids: set[int], config: BaseConfig) -> PassOutcome | None:
+async def replan_products(
+    db: AsyncSession, product_ids: set[int], config: BaseConfig, *, reposition: bool = False
+) -> PassOutcome | None:
     """Plan each product again, as the system (all printers); None when there are none. The caller commits.
 
     One pass, the most urgent first, with the products behind them in the
-    queue planned again too (see ``products.replan_pass``).
+    queue planned again too (see ``products.replan_pass``). ``reposition``:
+    their kept jobs go where new ones would (an order just stopped being
+    priority).
     """
     from backend.app.services import products as product_service
 
     if not product_ids:
         return None
     return await product_service.replan_pass(
-        db, product_ids, actor_id=None, manual_start=config.manual_start, printer_ids=None
+        db,
+        product_ids,
+        actor_id=None,
+        manual_start=config.manual_start,
+        printer_ids=None,
+        reposition=product_ids if reposition else (),
     )
 
 
@@ -1204,6 +1224,24 @@ async def accept(
     order.state = "accepted"
     _settle_started(order, skus)
     changed |= await reconcile(db, order, skus, config)
+    return changed
+
+
+async def set_priority(db: AsyncSession, order: BaseOrder, priority: bool) -> set[int]:
+    """Mark an order priority, or not; returns the products changed.
+
+    A waiting (or skipped) order keeps the mark for when it is sent; the open
+    product orders of one in production follow it at once (as ``reconcile``
+    keeps them). The caller replans and commits.
+    """
+    order.priority = priority
+    changed: set[int] = set()
+    if order.state == "accepted":
+        for po in await product_orders_of(db, order.order_id):
+            if po.status == "open" and bool(po.priority) != priority:
+                po.priority = priority
+                changed.add(po.product_id)
+    await db.flush()
     return changed
 
 

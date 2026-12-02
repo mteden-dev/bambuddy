@@ -71,6 +71,12 @@ for trays) are the same nudge for every plate of the file, in every plan: each
 such plate off those printers costs its margin (``_fixed_cost``), so moving it
 there or away has to pay for itself.
 
+A *priority* order (``OrderNeed.priority``, marked by someone: "this one
+first") comes first in ``PlanInputs.orders`` (the caller sorts it there), so it
+takes the stock and the first pieces made, and its wait counts
+``PRIORITY_WEIGHT`` times in a plan's cost: where it shares printers with other
+orders (a family, below) its plates go first, whatever the others' due dates.
+
 Several products at once (a *family*: products sharing a mixed plate, such as
 two single and two double magazine holders on one plate): each part and order
 names its product (``PartSpec.product_id``, ``OrderNeed.product_id``). What the
@@ -93,6 +99,10 @@ from itertools import product as cartesian
 UNKNOWN_PRINTER = 0
 # A minute past the due date costs as much as this many minutes of waiting.
 LATE_WEIGHT = 4.0
+# A minute a priority order waits (or is late) costs as much as this many of
+# another order's: more than another's minute of waiting and lateness together
+# (1 + LATE_WEIGHT), so a plan that serves it first wins.
+PRIORITY_WEIGHT = 10.0
 # Stands in for the wait of an order no printer can finish.
 NEVER = timedelta(days=30)
 # A piece made beyond the orders costs this share of its print time.
@@ -193,6 +203,8 @@ class OrderNeed:
     due: datetime | None = None
     # The product it wants (``PartSpec.product_id``), when several are planned together.
     product_id: int = 0
+    # Marked priority: first in the orders, its wait counts ``PRIORITY_WEIGHT`` times.
+    priority: bool = False
 
 
 @dataclass(frozen=True)
@@ -1063,7 +1075,8 @@ def _fixed_cost(
 
 
 def _wait_cost(inputs: PlanInputs, plates: Sequence[PlannedPlate]) -> tuple[float, dict[int, datetime | None]]:
-    """How long until each order can be picked up, lateness counted ``LATE_WEIGHT`` times."""
+    """How long until each order can be picked up, lateness counted ``LATE_WEIGHT`` times,
+    a priority order's both ``PRIORITY_WEIGHT`` times."""
     now = inputs.now
     finish = {p.id: timedelta(seconds=p.finish_s) for p in inputs.parts}
     zero = timedelta(0)
@@ -1088,9 +1101,10 @@ def _wait_cost(inputs: PlanInputs, plates: Sequence[PlannedPlate]) -> tuple[floa
     for order in inputs.orders:
         ready = ready_at[order.id]
         finished = ready if ready is not None else now + NEVER
-        cost += (finished - now).total_seconds()
+        order_cost = (finished - now).total_seconds()
         if order.due is not None and finished > order.due:
-            cost += LATE_WEIGHT * (finished - order.due).total_seconds()
+            order_cost += LATE_WEIGHT * (finished - order.due).total_seconds()
+        cost += PRIORITY_WEIGHT * order_cost if order.priority else order_cost
     return cost, ready_at
 
 

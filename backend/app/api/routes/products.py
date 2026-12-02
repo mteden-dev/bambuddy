@@ -140,6 +140,8 @@ class OrderIn(BaseModel):
     quantity: int = Field(ge=1, le=10000)
     due_date: NaiveUTCDatetime = None
     notes: str | None = Field(None, max_length=5000)
+    # Its plates go to the front of the print queue, ahead of every other order's.
+    priority: bool = False
     external_source: str | None = Field(None, min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$")
     external_ref: str | None = Field(None, min_length=1, max_length=255)
 
@@ -373,6 +375,8 @@ class OrderOut(BaseModel):
     external_ref: str | None = None
     # The Base order it came from: change it on the Orders page, not here.
     base_order_id: int | None = None
+    # A priority order: its plates go to the front of the print queue.
+    priority: bool = False
 
 
 class JobOut(BaseModel):
@@ -574,6 +578,7 @@ def _order_out(order: ProductOrder, **extra) -> OrderOut:
         external_source=order.external_source,
         external_ref=order.external_ref,
         base_order_id=_base_order_id(order),
+        priority=bool(order.priority),
         **extra,
     )
 
@@ -977,16 +982,24 @@ async def _newly_sliced(db: AsyncSession, product_id: int, was_unsliced: bool) -
 
 
 async def _plan_response(
-    db: AsyncSession, product_id: int, actor: User | ApiKeyActor | None, review_required: bool, scope: PrinterScope
+    db: AsyncSession,
+    product_id: int,
+    actor: User | ApiKeyActor | None,
+    review_required: bool,
+    scope: PrinterScope,
+    *,
+    reposition: bool = False,
 ) -> PlanOut:
     # The products behind it in the queue are planned again too (see
-    # replan_pass); the answer is about this one.
+    # replan_pass); the answer is about this one. ``reposition``: its kept
+    # jobs go where new ones would (an order of it stopped being priority).
     done = await svc.replan_pass(
         db,
         [product_id],
         actor_id=actor.id if actor is not None else None,
         manual_start=review_required,
         printer_ids=scope.printer_ids,
+        reposition=[product_id] if reposition else (),
     )
     outcome = done.of(product_id)
     await db.commit()
@@ -1317,6 +1330,8 @@ class OrderTagOut(BaseModel):
     source_kind: str | None = None
     ship_by: UTCDatetime = None
     due: UTCDatetime = None
+    # A priority order: its plates go to the front of the queue.
+    priority: bool = False
 
 
 class JobOrdersOut(BaseModel):
@@ -1381,6 +1396,8 @@ class ManualOrderOut(BaseModel):
     # The plan's waiting and printing plates that print for it, and the printers printing one now.
     plates: int = 0
     printing_on: list[str] = Field(default_factory=list)
+    # A priority order: its plates go to the front of the print queue (PUT .../priority).
+    priority: bool = False
 
 
 def _entered_by_hand():
@@ -1399,7 +1416,7 @@ async def list_manual_orders(
     """Orders entered by hand, of every product: the ones a queue chip labels "#<id>" (or by their notes).
 
     ``open`` (the default): every open one, in the order they share the stock
-    (soonest due first, then arrival), with what is there of it, when it is
+    (priority ones first, then soonest due, then arrival), with what is there of it, when it is
     expected and the plates printing for it. ``closed``: the last done and
     cancelled ones, newest first. A Base order's product orders are on the
     Base tab, not here.
@@ -1459,6 +1476,7 @@ async def list_manual_orders(
                 no_estimate_reason=done.no_estimate_reason if done is not None else None,
                 plates=plates.get(order.id, 0),
                 printing_on=printing_on.get(order.id, []),
+                priority=bool(order.priority),
             )
         )
     return result
@@ -2000,6 +2018,7 @@ async def create_order(
             due_date=data.due_date,
             notes=data.notes,
             status="open",
+            priority=data.priority,
             external_source=data.external_source,
             external_ref=data.external_ref,
             created_by_id=actor.id if actor is not None else None,
@@ -2059,6 +2078,37 @@ async def update_order(
         order.notes = data.notes
     await db.flush()
     return await _plan_response(db, order.product_id, actor, review_required, printer_scope)
+
+
+class OrderPriorityIn(BaseModel):
+    priority: bool
+
+
+@router.put("/orders/{order_id}/priority", response_model=PlanOut)
+async def set_order_priority(
+    order_id: int,
+    data: OrderPriorityIn,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+    actor: User | ApiKeyActor | None = RequestActor,
+    review_required: bool = QueueReviewRequired,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """Mark an open order priority ("this one first"), or not, and plan again: its plates go to the
+    front of the print queue, ahead of every other order's whatever its due date (a print under
+    way is never stopped; jobs queued or moved by hand keep their places); taken off, they go
+    back where its due date puts them. A Base order's is set on the Orders page
+    (``PUT /base-sync/orders/{id}/priority``).
+    """
+    order = await _get_order(db, order_id)
+    _not_from_base(order)
+    if order.status != "open":
+        raise HTTPException(409, "Only an open order can be changed")
+    # Taken off: its plates leave their places up front, back where a new plan puts them.
+    unmarked = bool(order.priority) and not data.priority
+    order.priority = data.priority
+    await db.flush()
+    return await _plan_response(db, order.product_id, actor, review_required, printer_scope, reposition=unmarked)
 
 
 @router.post("/orders/{order_id}/cancel", response_model=PlanOut)
