@@ -13,6 +13,7 @@ import { formatDuration } from '../../utils/date';
 import type { TimeFormat } from '../../utils/date';
 import { shortWhen as when } from '../../utils/baseOrders';
 import { PlateTime } from './PlateTime';
+import { PriorityToggle } from './OrderPriority';
 
 const TOUCH = 'pointer-coarse:min-h-[44px]!';
 // 16 px on a phone: a smaller select makes iOS zoom in on focus.
@@ -25,6 +26,8 @@ export interface ManualOrderRef {
   label: string;
   /** What the dialog's title line says instead of the label ("#23 · Crate ×5"). */
   heading?: string;
+  /** Marked priority (its plates at the front of the print queue): the switch under the title. */
+  priority?: boolean;
 }
 
 interface OrderPlatesModalProps {
@@ -247,6 +250,16 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
             <p className="text-sm text-bambu-gray truncate">
               {'heading' in order && order.heading ? order.heading : order.label}
             </p>
+            {/* Fork: "this one first", chosen as the order goes to print; saved (and replanned) at once. */}
+            {canAct && (
+              <PriorityToggle
+                className="mt-2 w-full sm:w-auto"
+                withHint
+                target={manualId != null ? { kind: 'manual', orderId: manualId } : { kind: 'base', orderId: baseId as number }}
+                priority={!!order.priority}
+                label={order.label}
+              />
+            )}
           </div>
           <button
             type="button"

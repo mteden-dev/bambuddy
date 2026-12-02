@@ -11315,6 +11315,7 @@ export default {
       dayAfter: 'післязавтра',
     },
     section: {
+      priority: 'Пріоритет',
       today: 'Сьогодні',
       tomorrow: 'Завтра',
       dayAfter: 'Післязавтра',
@@ -11322,6 +11323,13 @@ export default {
       allegroNoDate: 'Allegro · без терміну відправки',
       shop: 'Магазин · спершу старші',
       packed: 'Запаковані',
+    },
+    priority: {
+      label: 'Пріоритет',
+      hint: 'на початок черги друку',
+      toggleLabel: 'Пріоритет для замовлення {{label}}',
+      toastOn: 'Пріоритет: {{label}} іде на початок черги друку.',
+      toastOff: 'Без пріоритету: {{label}} повертається на своє місце в черзі.',
     },
     column: {
       when: 'Відправка',

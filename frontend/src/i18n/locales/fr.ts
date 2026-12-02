@@ -11106,6 +11106,7 @@ export default {
       dayAfter: 'après-demain',
     },
     section: {
+      priority: 'Priorité',
       today: 'Aujourd\'hui',
       tomorrow: 'Demain',
       dayAfter: 'Après-demain',
@@ -11113,6 +11114,13 @@ export default {
       allegroNoDate: 'Allegro · sans date d\'expédition',
       shop: 'Boutique · les plus anciennes d\'abord',
       packed: 'Emballées',
+    },
+    priority: {
+      label: 'Priorité',
+      hint: 'en tête de la file d\'impression',
+      toggleLabel: 'Priorité pour la commande {{label}}',
+      toastOn: 'Priorité : {{label}} passe en tête de la file d\'impression.',
+      toastOff: 'Sans priorité : {{label}} reprend sa place dans la file.',
     },
     column: {
       when: 'Expédition',

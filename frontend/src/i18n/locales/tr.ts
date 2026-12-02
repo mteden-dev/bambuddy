@@ -11047,6 +11047,7 @@ export default {
       dayAfter: 'öbür gün',
     },
     section: {
+      priority: 'Öncelik',
       today: 'Bugün',
       tomorrow: 'Yarın',
       dayAfter: 'Öbür gün',
@@ -11054,6 +11055,13 @@ export default {
       allegroNoDate: 'Allegro · gönderim tarihi yok',
       shop: 'Mağaza · en eskiler önce',
       packed: 'Paketlenenler',
+    },
+    priority: {
+      label: 'Öncelik',
+      hint: 'baskı kuyruğunun başına',
+      toggleLabel: '{{label}} siparişi için öncelik',
+      toastOn: 'Öncelik: {{label}} baskı kuyruğunun başına gidiyor.',
+      toastOff: 'Öncelik kaldırıldı: {{label}} kuyruktaki yerine dönüyor.',
     },
     column: {
       when: 'Gönderim',

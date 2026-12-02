@@ -15,6 +15,7 @@ import { isLate, shortWhen } from '../../utils/baseOrders';
 import { invalidatePlanQueries, piecesText, planSummary } from '../../utils/products';
 import { OrderPlatesModal } from './OrderPlatesModal';
 import type { ManualOrderRef } from './OrderPlatesModal';
+import { PriorityBadge, PriorityToggle } from './OrderPriority';
 import { ProductOrderModal } from './ProductOrderModal';
 import { usePlanReport } from './usePlanReport';
 
@@ -189,6 +190,7 @@ export function ManualOrdersView({ hasPermission }: ManualOrdersViewProps) {
                   productOrderId: order.id,
                   label: order.label,
                   heading: `#${order.id} · ${order.product_name} ×${order.quantity}`,
+                  priority: !!order.priority,
                 })
               }
             />
@@ -263,6 +265,7 @@ function ManualOrderRow({ order, highlighted, canEdit, timeFormat, onEdit, onCan
             <span className="text-white font-medium min-w-0 break-words">
               {order.product_name} <span className="text-bambu-gray-light font-normal">×{order.quantity}</span>
             </span>
+            {open && order.priority && <PriorityBadge />}
             {late && (
               <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-600 dark:text-red-300">
                 {t('products.late')}
@@ -319,6 +322,14 @@ function ManualOrderRow({ order, highlighted, canEdit, timeFormat, onEdit, onCan
 
       {open && (order.plates > 0 || canEdit) && (
         <div className="flex flex-wrap justify-end gap-1 mt-2">
+          {canEdit && (
+            <PriorityToggle
+              className="mr-auto"
+              target={{ kind: 'manual', orderId: order.id }}
+              priority={!!order.priority}
+              label={`#${order.id}`}
+            />
+          )}
           {order.plates > 0 && (
             <Button size="sm" variant="secondary" className={TOUCH} onClick={onPlates}>
               <Layers className="w-4 h-4" />

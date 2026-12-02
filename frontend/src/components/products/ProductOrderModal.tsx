@@ -41,6 +41,8 @@ export function ProductOrderModal({ product, products, order, onClose, onPlanned
     return date ? toDateTimeLocalValue(date) : '';
   });
   const [notes, setNotes] = useState(order?.notes ?? '');
+  // Fork: a new order may go to the front of the print queue (an open one: the switch on its row).
+  const [priority, setPriority] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const mutation = useMutation({
@@ -55,7 +57,7 @@ export function ProductOrderModal({ product, products, order, onClose, onPlanned
         });
       }
       if (!chosen) throw new Error(t('products.order.chooseProduct'));
-      return api.createProductOrder(chosen.id, { quantity, due_date: dueDate, notes: notes.trim() || null });
+      return api.createProductOrder(chosen.id, { quantity, due_date: dueDate, notes: notes.trim() || null, priority });
     },
     onSuccess: (result) => {
       // A plan can replan other products and Base orders too.
@@ -69,8 +71,8 @@ export function ProductOrderModal({ product, products, order, onClose, onPlanned
   const pending = mutation.isPending;
 
   // Escape asks before dropping changed fields; a sheet on a phone, so Back closes it too.
-  const [baseline] = useState(() => JSON.stringify([quantity, due, notes, chosenId]));
-  const dirty = JSON.stringify([quantity, due, notes, chosenId]) !== baseline;
+  const [baseline] = useState(() => JSON.stringify([quantity, due, notes, chosenId, priority]));
+  const dirty = JSON.stringify([quantity, due, notes, chosenId, priority]) !== baseline;
   const { requestClose, confirm } = useDiscardGuard(dirty, onClose);
   const overlayRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -154,6 +156,20 @@ export function ProductOrderModal({ product, products, order, onClose, onPlanned
               <span className="block text-sm text-bambu-gray mb-1">{t('products.order.notes')}</span>
               <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </label>
+            {!order && (
+              <label className="flex items-center gap-3 min-h-[44px] cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="w-5 h-5 accent-rose-600 shrink-0"
+                  checked={priority}
+                  onChange={(e) => setPriority(e.target.checked)}
+                />
+                <span className="flex flex-col leading-tight">
+                  <span className="text-sm text-white">{t('baseSync.priority.label')}</span>
+                  <span className="text-xs text-bambu-gray">{t('baseSync.priority.hint')}</span>
+                </span>
+              </label>
+            )}
             <p className="text-xs text-bambu-gray">{t('products.order.hint')}</p>
             {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
             {pending && (
