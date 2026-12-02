@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
-from backend.app.models.products import ProductOrder
+from backend.app.models.products import ProductOrder, ProductStockAdjustment
 from backend.app.services import base_sync, decision_trace
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
@@ -183,9 +183,9 @@ async def test_a_waiting_order_keeps_its_priority_and_goes_before_an_earlier_all
     traced = []
     real = decision_trace.planner_job
 
-    def spy(item, plate, outcome, label, product_id, priority_orders=None):
+    def spy(item, plate, outcome, label, product_id, priority_orders=None, **kwargs):
         traced.append((getattr(item, "id", None), outcome, list(priority_orders or ())))
-        return real(item, plate, outcome, label, product_id, priority_orders=priority_orders)
+        return real(item, plate, outcome, label, product_id, priority_orders=priority_orders, **kwargs)
 
     with patch.object(decision_trace, "planner_job", side_effect=spy):
         sent = await _send(async_client, "POST", f"/api/v1/base-sync/orders/{SHOP}/accept", farm.connected)
@@ -304,8 +304,10 @@ async def test_a_priority_order_of_the_same_product_takes_the_stock_first(
     await _manual(async_client, tag.id, connected, notes="shop", priority=True)
     detail = (await async_client.get(f"/api/v1/products/{tag.id}")).json()
     part = detail["parts"][0]["id"]
-    planned = await _send(
-        async_client, "POST", f"/api/v1/products/{tag.id}/stock", connected, {"part_id": part, "delta": 1}
-    )
-    status = {o["notes"]: o["status"] for o in planned["product"]["orders"]}
+    # A piece that counts for the open orders (printed for them; a correction would lie on the
+    # shelf until someone marks it for one): the priority order takes it first.
+    db_session.add(ProductStockAdjustment(part_id=part, printer_id=printer.id, delta=1))
+    await db_session.commit()
+    detail = (await async_client.get(f"/api/v1/products/{tag.id}")).json()
+    status = {o["notes"]: o["status"] for o in detail["orders"]}
     assert status == {"shop": "done", "allegro": "open"}
