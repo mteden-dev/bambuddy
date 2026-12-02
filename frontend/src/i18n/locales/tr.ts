@@ -2108,8 +2108,6 @@ export default {
         today: 'Bugün',
       },
       window: {
-        back: '{{duration}} geri',
-        forward: '{{duration}} ileri',
         zoom: 'Zaman aralığı',
         hours: '{{count}} sa',
         now: 'Şimdi',

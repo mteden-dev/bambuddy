@@ -797,6 +797,8 @@ const HARDCODED_ALLOWED = new Set([
   'Jade White', 'Basic, Matte, Silk...', 'eyJ...', 'eyJ0eXAiOiJKV1QiLC...', 'openid email profile',
   // ForecastPanel's lead-time formula
   'max(g:', ', sku:',
+  // Fork: the Base marketplace's name, and an example SKU
+  'Base', '· Base', 'SKU-BOX-100-B',
 ]);
 
 function isTechnicalText(value) {
@@ -879,7 +881,11 @@ if (isMainModule) {
   const MAX_REPORT = 20;
   const { reports, warnings } = compareLocales(locales);
   const sources = collectSources(path.join(frontendDir, 'src'));
-  const missingCodeKeys = findMissingCodeKeys(sources, new Set(locales.en.keys()));
+  // Fork: the server's texts are merged in as the `serverMessages` namespace
+  // (src/i18n/index.ts), so their keys exist for t() as well.
+  const serverMessagesEn = loadLocale(path.join(frontendDir, 'src/i18n/serverMessages/en.ts'));
+  const codeKeys = new Set([...locales.en.keys(), ...[...serverMessagesEn.keys()].map((k) => `serverMessages.${k}`)]);
+  const missingCodeKeys = findMissingCodeKeys(sources, codeKeys);
   if (missingCodeKeys.length) {
     reports.push({ label: 'keys used in code but missing from en.ts', items: missingCodeKeys });
   }

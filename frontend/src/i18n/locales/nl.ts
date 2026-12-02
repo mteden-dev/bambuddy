@@ -2125,8 +2125,6 @@ export default {
       },
       // Rolling-24h Gantt window
       window: {
-        back: '{{duration}} terug',
-        forward: '{{duration}} vooruit',
         zoom: 'Bereik',
         hours: '{{count}} uur',
         now: 'Nu',

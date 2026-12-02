@@ -2010,8 +2010,6 @@ export default {
         today: '오늘'
       },
       window: {
-        back: '{{duration}} 이전',
-        forward: '{{duration}} 이후',
         zoom: '표시 범위',
         hours: '{{count}}시간',
         now: '지금',

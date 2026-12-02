@@ -2108,8 +2108,6 @@ export default {
         today: 'Aujourd\'hui',
       },
       window: {
-        back: 'Reculer de {{duration}}',
-        forward: 'Avancer de {{duration}}',
         zoom: 'Plage horaire',
         hours: '{{count}} h',
         now: 'Maintenant',

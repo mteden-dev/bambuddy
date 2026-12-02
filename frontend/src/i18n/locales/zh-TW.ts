@@ -2108,8 +2108,6 @@ export default {
         today: '今天',
       },
       window: {
-        back: '後退 {{duration}}',
-        forward: '前進 {{duration}}',
         zoom: '時間範圍',
         hours: '{{count}} 小時',
         now: '現在',
