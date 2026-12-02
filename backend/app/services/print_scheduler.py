@@ -40,6 +40,7 @@ from backend.app.services import (
     filament_aliases,  # fork: colours and profiles that are the same
     file_colors,  # fork: every job asks for its file's colours
     kprofile_drift,
+    print_confirm,  # fork: nothing of an order prints before its Print is confirmed
     print_dispatch_context,
     printer_hours,  # fork: hours copied from the printer, named in the trace
     start_stagger,  # fork: the whole queue's staggered start
@@ -2405,6 +2406,9 @@ class PrintScheduler:
             reservations = await _load_reservations(db, items, wakeable_printer_ids, tag_routing)
             # Fork: at most N starts in M minutes over the whole queue (services/start_stagger).
             stagger = await start_stagger.load_safe(db, self._inflight.keys())
+            # Fork: jobs printing for an order whose Print is not confirmed yet (services/print_confirm).
+            # Not fail-soft on purpose: without the answer nothing goes out this pass.
+            awaiting_confirm = await print_confirm.awaiting_item_ids(db)
 
             async def _item_scope(item: PrintQueueItem, narrow: bool = True) -> PrinterScope:
                 scope = (await _creator_scope(item.created_by_id)).intersect(tag_routing.scope(item))
@@ -2412,6 +2416,16 @@ class PrintScheduler:
 
             for item in items:
                 dec = dpass.item(item)  # fork: decision trace, closed when the next item starts
+                # Fork (services/print_confirm): before anything else, so neither Start pressed
+                # in the queue nor a filament hold lifted below sends it. Start pressed is undone:
+                # the queue, the timeline and the card go on showing it held, not next.
+                if item.id in awaiting_confirm:
+                    if not item.manual_start:
+                        item.manual_start = True
+                        await db.commit()
+                    await hold_item(item, print_confirm.WAITING_REASON, notify=False)
+                    skip_reasons["awaiting_confirm"] = skip_reasons.get("awaiting_confirm", 0) + 1
+                    continue
                 # Check scheduled time first (scheduled_time is stored in UTC from ISO string)
                 if item.scheduled_time:
                     sched = item.scheduled_time
@@ -3302,6 +3316,12 @@ class PrintScheduler:
                     logger.info("Queue item %s vanished after claim — skipping", item_id)
                     return
                 item_printer_id = item.printer_id
+                # Fork (services/print_confirm): a plan made it wait for its order's
+                # confirmation while the pass that picked it was running. (A row is always a
+                # PrintQueueItem; the check leaves the tests' stand-ins alone.)
+                if isinstance(item, PrintQueueItem) and await print_confirm.awaits(item_db, item):
+                    logger.warning("Queue item %s waits for its order's print to be confirmed — not sent", item_id)
+                    return
                 await self._start_print(item_db, item)
             finally:
                 # Undo an expected-print registration whose print command never

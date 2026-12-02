@@ -9665,6 +9665,18 @@ export default {
       more: '更多',
       loadFailed: '无法加载产品。',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: '确认之前不会打印任何东西。取消会让订单保持原样。',
+      confirm: '确认打印',
+      noPlates: '现在无法规划任何打印板（产品尚未切片，或没有打印机能接）。确认后订单仍会进入生产，一旦可以就会打印。',
+      awaiting: '等待确认打印',
+      awaitingHint: '打印尚未确认：不会打印任何东西。如不确认，订单将在 {{time}} 回到等待状态。',
+      continue: '继续',
+      cancelPrint: '取消打印',
+      confirmed: '已确认 – 订单进入生产。',
+      cancelled: '打印已取消 – 订单照旧等待。',
+    },
     settings: {
       title: 'Base 连接',
       readOnly: 'Bambuddy 只从 Base 读取：所选状态下的订单及其编号、来源和订单行。不会更改 Base 中的状态，也不保存买家信息。',

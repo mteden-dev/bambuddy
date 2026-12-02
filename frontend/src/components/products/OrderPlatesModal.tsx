@@ -32,6 +32,16 @@ interface OrderPlatesModalProps {
   order: BaseOrder | ManualOrderRef;
   /** May set a preferred printer (queue:create). */
   canAct: boolean;
+  /**
+   * 'info' (default): the plates of an order in production, closed with Done.
+   * 'confirm': right after Print, whose plates print nothing until `onConfirm`; every other
+   * way out (Cancel, X, backdrop, Escape, Back) is `onClose`, which cancels the Print.
+   */
+  mode?: 'info' | 'confirm';
+  /** Confirm mode: the Print is confirmed. */
+  onConfirm?: () => void;
+  /** Confirm mode: the confirmation is under way (nothing closes the dialog meanwhile). */
+  confirming?: boolean;
   onClose: () => void;
 }
 
@@ -194,8 +204,20 @@ function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, 
  * printer ("Automatic" by default). A preference is a nudge the plan weighs
  * now and at every later replan; another printer still takes the plate when
  * it is done clearly sooner or has the filament the preferred one lacks.
+ *
+ * Right after Print it is the confirmation (`mode="confirm"`): the plates are
+ * planned but print nothing until "Confirm print"; closing it any other way
+ * cancels the Print (services/print_confirm.py).
  */
-export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalProps) {
+export function OrderPlatesModal({
+  order,
+  canAct,
+  mode = 'info',
+  onConfirm,
+  confirming = false,
+  onClose,
+}: OrderPlatesModalProps) {
+  const confirm = mode === 'confirm';
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
@@ -221,15 +243,19 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
     onError: (e: Error) => showToast(e.message, 'error'),
   });
 
-  // A sheet on a phone: Back closes it.
+  // A sheet on a phone: Back closes it. Waiting for a confirmation, Back anywhere cancels the
+  // Print rather than leave the page with it pending, and nothing closes it while it confirms.
   const overlayRef = useRef<HTMLDivElement>(null);
-  useModalBehavior(onClose, overlayRef, { backCloses: 'narrow' });
+  const requestClose = useModalBehavior(onClose, overlayRef, {
+    backCloses: confirm ? true : 'narrow',
+    busy: confirm && confirming,
+  });
 
   return (
     <div
       ref={overlayRef}
       className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center sm:p-4"
-      onClick={onClose}
+      onClick={requestClose}
     >
       <Card
         tabIndex={-1}
@@ -250,7 +276,8 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
+            disabled={confirm && confirming}
             aria-label={t('baseSync.plates.close')}
             className="p-2 -m-2 text-bambu-gray hover:text-white pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px] flex items-center justify-center"
           >
@@ -274,7 +301,9 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
               </Button>
             </div>
           ) : !plates.data?.length ? (
-            <p className="text-sm text-bambu-gray py-6 text-center">{t('baseSync.plates.empty')}</p>
+            <p className="text-sm text-bambu-gray py-6 text-center">
+              {t(confirm ? 'baseSync.confirmPrint.noPlates' : 'baseSync.plates.empty')}
+            </p>
           ) : (
             <ul className="space-y-2">
               {plates.data.map((plate) => (
@@ -295,11 +324,36 @@ export function OrderPlatesModal({ order, canAct, onClose }: OrderPlatesModalPro
 
         {/* A sheet on a touch phone: a fixed bottom padding keeps the button off the home-indicator
             zone (env(safe-area-inset-bottom) is 0 without viewport-fit=cover). */}
-        <div className="p-4 border-t border-bambu-dark-tertiary flex justify-end max-sm:any-pointer-coarse:pb-8">
-          <Button className={`${TOUCH} w-full sm:w-auto`} onClick={onClose}>
-            {t('baseSync.plates.done')}
-          </Button>
-        </div>
+        {confirm ? (
+          <div className="p-4 border-t border-bambu-dark-tertiary space-y-3 max-sm:any-pointer-coarse:pb-8">
+            <p className="text-xs text-bambu-gray">{t('baseSync.confirmPrint.hint')}</p>
+            <div className="flex gap-2 sm:justify-end">
+              <Button
+                variant="secondary"
+                className={`${TOUCH} flex-1 sm:flex-none`}
+                onClick={requestClose}
+                disabled={confirming}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button
+                className={`${TOUCH} flex-1 sm:flex-none`}
+                onClick={onConfirm}
+                // Not while the plates load or a preferred printer is being saved (it replans).
+                disabled={confirming || plates.isLoading || prefer.isPending}
+              >
+                {confirming && <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />}
+                {t('baseSync.confirmPrint.confirm')}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 border-t border-bambu-dark-tertiary flex justify-end max-sm:any-pointer-coarse:pb-8">
+            <Button className={`${TOUCH} w-full sm:w-auto`} onClick={onClose}>
+              {t('baseSync.plates.done')}
+            </Button>
+          </div>
+        )}
       </Card>
     </div>
   );

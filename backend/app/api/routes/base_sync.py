@@ -296,6 +296,11 @@ class BaseOrderOut(AlsoReplanned):
     partial: bool = False
     # Every product order is done: the order can be packed.
     ready: bool = False
+    # Its Print waits for confirmation (``POST .../confirm``; ``.../cancel-print`` takes it
+    # back): nothing it added prints until then. Listed as it was before the Print (with
+    # the waiting ones), and back to that by itself at ``confirm_by``.
+    awaiting_confirm: bool = False
+    confirm_by: UTCDatetime = None
 
 
 async def _sliced_parts(db: AsyncSession) -> set[int]:
@@ -365,7 +370,13 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
         ).scalars()
     }
     names = {pid: p.name for pid, p in products.items()}
-    product_orders = await _product_orders_by_order(db, {row.order_id for row in rows})
+    # An order whose Print waits for its confirmation shows as it was before it.
+    rows = [svc.listed(row) for row in rows]
+    listed_rows = {row.order_id: row for row in rows}
+    product_orders = {
+        order_id: svc.listed_product_orders(listed_rows[order_id], found)
+        for order_id, found in (await _product_orders_by_order(db, set(listed_rows))).items()
+    }
     refs = {
         order_id: [
             ProductOrderRef(id=po.id, product_id=po.product_id, quantity=po.quantity, status=po.status) for po in found
@@ -460,6 +471,8 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                 held=svc.held_products(row),
                 on_hand=svc.on_hand_parts(row),
                 ready=_ready(row, skus, wanted, live),
+                awaiting_confirm=row.confirm_by is not None,
+                confirm_by=row.confirm_by,
             )
         )
     return result
@@ -553,21 +566,30 @@ async def order_counts(db: AsyncSession = Depends(get_db, scope="function"), _=R
     Accepted orders that are ready count under ``ready``, not ``accepted``; so
     do waiting and accepted ones packed in Base (gone from the statuses).
     Accepted ones sent to print only in part count under ``new``, where they
-    are listed.
+    are listed, and so do the ones whose Print waits for its confirmation.
     """
     counts = {state: {"allegro": 0, "shop": 0} for state in ("new", "accepted", "ready", "skipped", "cancelled")}
     rows = await db.execute(
-        select(BaseOrder.state, BaseOrder.source, BaseOrder.in_status, func.count()).group_by(
-            BaseOrder.state, BaseOrder.source, BaseOrder.in_status
-        )
+        select(BaseOrder.state, BaseOrder.source, BaseOrder.in_status, func.count())
+        .where(BaseOrder.confirm_by.is_(None))
+        .group_by(BaseOrder.state, BaseOrder.source, BaseOrder.in_status)
     )
     for state, source, in_status, n in rows.all():
         if state in ("new", "accepted") and not in_status:
             state = "ready"
         counts.setdefault(state, {"allegro": 0, "shop": 0})["allegro" if source == "allegro" else "shop"] += n
+    held = await db.execute(
+        select(BaseOrder.source, func.count()).where(BaseOrder.confirm_by.is_not(None)).group_by(BaseOrder.source)
+    )
+    for source, n in held.all():
+        counts["new"]["allegro" if source == "allegro" else "shop"] += n
     accepted = list(
         (
-            await db.execute(select(BaseOrder).where(BaseOrder.state == "accepted", BaseOrder.in_status.is_(True)))
+            await db.execute(
+                select(BaseOrder).where(
+                    BaseOrder.state == "accepted", BaseOrder.in_status.is_(True), BaseOrder.confirm_by.is_(None)
+                )
+            )
         ).scalars()
     )
     ready = await _ready_orders(db, accepted)
@@ -599,7 +621,8 @@ async def list_orders(
     statuses; ``packed``), which ``new`` and ``accepted`` leave out. ``new``
     lists with the waiting ones the accepted ones sent to print only in part
     (``partial``), which ``accepted`` leaves out: some of their lines still
-    wait for their Print.
+    wait for their Print. So are the ones whose Print waits for its
+    confirmation (``awaiting_confirm``), as they were before it.
 
     Waiting and accepted ones come in the order they are to be made: by ship-by
     deadline (today and tomorrow first, then the day after, then later), then
@@ -617,9 +640,14 @@ async def list_orders(
     else:
         query = select(BaseOrder).order_by(BaseOrder.date_confirmed.desc().nulls_last(), BaseOrder.order_id.desc())
     if state == "new":
-        # With the ones sent in part (``started`` is NULL on every other accepted one, or JSON null).
+        # With the ones sent in part (``started`` is NULL on every other accepted one, or JSON null),
+        # and the ones whose Print waits for its confirmation.
         query = query.where(
-            or_(BaseOrder.state == "new", and_(BaseOrder.state == "accepted", BaseOrder.started.is_not(None)))
+            or_(
+                BaseOrder.state == "new",
+                and_(BaseOrder.state == "accepted", BaseOrder.started.is_not(None)),
+                BaseOrder.confirm_by.is_not(None),
+            )
         )
     elif state:
         query = query.where(BaseOrder.state == state)
@@ -633,8 +661,9 @@ async def list_orders(
     rows = list((await db.execute(query)).scalars())
     skus = await svc.sku_map(db)
     if state == "new":
-        rows = [row for row in rows if row.state == "new" or svc.is_partial(row, skus)]
+        rows = [row for row in rows if row.state == "new" or row.confirm_by is not None or svc.is_partial(row, skus)]
         return await _orders_out(db, rows[:300])
+    rows = [row for row in rows if row.confirm_by is None]
     ready = await _ready_orders(db, rows)
     return await _orders_out(
         db, [row for row in rows if row.order_id not in ready and not svc.is_partial(row, skus)][:300]
@@ -653,7 +682,7 @@ async def _ready_list(db: AsyncSession, source: str | None) -> list[BaseOrderOut
     """The ready orders in the statuses in the order of making, then the packed ones newest first."""
     in_status = _of_source(
         select(BaseOrder)
-        .where(BaseOrder.state == "accepted", BaseOrder.in_status.is_(True))
+        .where(BaseOrder.state == "accepted", BaseOrder.in_status.is_(True), BaseOrder.confirm_by.is_(None))
         .order_by(
             BaseOrder.ship_by.asc().nulls_last(),
             BaseOrder.date_confirmed.asc().nulls_last(),
@@ -731,6 +760,9 @@ class AcceptIn(BaseModel):
     start: list[str] | None = Field(None, min_length=1, max_length=100)
     # Send every line (an order sent in part: the rest of it).
     start_rest: bool = False
+    # Print waits for its confirmation (``POST .../confirm``): what it adds is planned but
+    # prints nothing until then; ``POST .../cancel-print`` puts the order back as it was.
+    hold: bool = False
 
 
 def _choices(products: list[AcceptProduct] | None) -> list[svc.ProductChoice] | None:
@@ -771,6 +803,16 @@ async def accept_order(
     its order and prints once it has plates, a line no product is mapped to
     once its SKU is mapped. ``start_rest`` sends every line. Without either,
     what was sent stays as it was (all of a waiting order).
+
+    ``hold`` makes it a Print that waits for its confirmation: the order is
+    accepted and planned the same way (``GET .../plates`` shows its plates and
+    takes a preferred printer each), but the product orders it opens, reopens
+    or enlarges print nothing until ``POST .../confirm``; ``POST
+    .../cancel-print``, or nobody confirming within 15 minutes, puts the order
+    back exactly as it was. The answer says ``awaiting_confirm`` (it lists as it
+    was before); a Print that adds nothing to print (all of it on hand or held
+    back) holds nothing and is accepted as it is. A held order is changed by
+    confirming or cancelling first (409).
     """
     choices = _choices(data.products) if data is not None else None
     lines = _line_choices(data.lines) if data is not None else None
@@ -784,13 +826,63 @@ async def accept_order(
             raise HTTPException(409, "The order was cancelled in Base")
         if svc.is_packed(row):
             raise HTTPException(409, "The order is packed in Base: nothing to print for it")
+        _not_held(row)
         try:
-            changed = await svc.accept(db, row, choices, lines, start=start, start_rest=start_rest)
+            if data is not None and data.hold:
+                changed = await svc.hold(db, row, choices, lines, start=start, start_rest=start_rest)
+            else:
+                changed = await svc.accept(db, row, choices, lines, start=start, start_rest=start_rest)
         except ValueError as exc:
             # Undone before the next save on the order goes ahead.
             await db.rollback()
             raise HTTPException(400, str(exc)) from exc
         done = await _replan(db, changed)
+        await svc.settle_hold(db, row)
+        await db.commit()
+    await _announce(done)
+    return await _order_answer(db, order_id, done)
+
+
+def _not_held(row: BaseOrder) -> None:
+    if row.confirm_by is not None:
+        raise HTTPException(409, "The order's print waits for confirmation: confirm or cancel it first")
+
+
+@router.post("/orders/{order_id}/confirm", response_model=BaseOrderOut)
+async def confirm_print(
+    order_id: int,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+):
+    """Confirm a Print that waits for it (``accept`` with ``hold``): what it added prints now, then replan.
+
+    409 when nothing of the order waits (cancelled, or back by itself after 15 minutes).
+    """
+    async with svc.order_lock(order_id):
+        row = await _get_order(db, order_id)
+        if row.confirm_by is None:
+            raise HTTPException(409, "Nothing of the order waits for confirmation")
+        done = await _replan(db, await svc.confirm(db, row))
+        await db.commit()
+    await _announce(done)
+    return await _order_answer(db, order_id, done)
+
+
+@router.post("/orders/{order_id}/cancel-print", response_model=BaseOrderOut)
+async def cancel_print(
+    order_id: int,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+):
+    """Cancel a Print that waits for its confirmation: the order is exactly as it was before it, then replan.
+
+    Its draft, what was held back and on hand and the lines sent before are
+    back; the product orders the Print opened are cancelled and its plates
+    leave the queue. Nothing to do (the order as it is) when nothing waits.
+    """
+    async with svc.order_lock(order_id):
+        row = await _get_order(db, order_id)
+        done = await _replan(db, await svc.drop_hold(db, row))
         await db.commit()
     await _announce(done)
     return await _order_answer(db, order_id, done)
@@ -818,6 +910,7 @@ async def stop_lines(
             raise HTTPException(409, "The order is packed in Base: nothing to print for it")
         if row.state != "accepted":
             raise HTTPException(409, "Only an order in production prints lines")
+        _not_held(row)
         try:
             changed = await svc.stop_lines(db, row, data.keys)
         except ValueError as exc:
@@ -845,6 +938,7 @@ async def save_draft(
         raise HTTPException(400, "Say what to keep: products")
     async with svc.order_lock(order_id):
         row = await _get_order(db, order_id)
+        _not_held(row)
         if row.state not in ("new", "skipped"):
             raise HTTPException(409, "Only a waiting order keeps a draft; change an accepted one with accept")
         try:
@@ -866,7 +960,8 @@ async def reset_order(
     """Take back sending (or skipping) an order: it waits again; its product orders are cancelled.
 
     What was held back is forgotten and the parts put into stock as on hand
-    for it are taken out again. Then replan.
+    for it are taken out again (a Print waiting for its confirmation is
+    cancelled first). Then replan.
     """
     async with svc.order_lock(order_id):
         row = await _get_order(db, order_id)
@@ -891,6 +986,7 @@ async def requeue_order(
     Waiting jobs that still fit stay; the plan only adds what is missing.
     """
     row = await _get_order(db, order_id)
+    _not_held(row)
     if row.state != "accepted":
         raise HTTPException(409, "Only an order in production can be sent again")
     products = {po.product_id for po in await svc.product_orders_of(db, order_id) if po.status == "open"}

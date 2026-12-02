@@ -9667,6 +9667,18 @@ export default {
       more: 'Altro',
       loadFailed: 'Impossibile caricare il prodotto.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Non si stampa nulla finché non confermi. Annulla lascia l’ordine com’era.',
+      confirm: 'Conferma stampa',
+      noPlates: 'Ora non si può pianificare nessun piatto (il prodotto non è slicato o nessuna stampante può prenderlo). Confermato, l’ordine va comunque in produzione e si stamperà appena possibile.',
+      awaiting: 'In attesa di conferma della stampa',
+      awaitingHint: 'La stampa non è confermata: non si stampa nulla. Senza conferma, l’ordine torna in attesa alle {{time}}.',
+      continue: 'Continua',
+      cancelPrint: 'Annulla stampa',
+      confirmed: 'Confermato – l’ordine va in produzione.',
+      cancelled: 'Stampa annullata – l’ordine resta in attesa come prima.',
+    },
     settings: {
       title: 'Collegamento a Base',
       readOnly: 'Bambuddy legge soltanto da Base: gli ordini degli stati scelti, i numeri, le provenienze e le righe. Non cambia stati in Base e non salva dati dell\'acquirente.',

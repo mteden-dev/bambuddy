@@ -9733,6 +9733,18 @@ export default {
       more: 'Meer',
       loadFailed: 'Het product kon niet worden geladen.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Er wordt niets geprint tot je bevestigt. Annuleren laat de bestelling zoals ze was.',
+      confirm: 'Print bevestigen',
+      noPlates: 'Er kan nu geen plaat worden gepland (het product is niet gesliced, of geen printer kan het nemen). Na bevestiging gaat de bestelling toch in productie en wordt ze geprint zodra het kan.',
+      awaiting: 'Wacht op printbevestiging',
+      awaitingHint: 'De print is niet bevestigd: er wordt niets geprint. Zonder bevestiging wacht de bestelling om {{time}} weer.',
+      continue: 'Doorgaan',
+      cancelPrint: 'Print annuleren',
+      confirmed: 'Bevestigd – de bestelling gaat in productie.',
+      cancelled: 'Print geannuleerd – de bestelling wacht zoals eerst.',
+    },
     settings: {
       title: 'Koppeling met Base',
       readOnly: 'Bambuddy leest alleen uit Base: bestellingen in de gekozen statussen, hun nummers, bronnen en regels. Er wordt geen status in Base gewijzigd en niets over de koper bewaard.',

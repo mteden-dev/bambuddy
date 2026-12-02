@@ -9681,6 +9681,18 @@ export default {
       more: '詳細',
       loadFailed: '製品を読み込めませんでした。',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: '確認するまで何も印刷されません。キャンセルすると注文は元のままです。',
+      confirm: '印刷を確定',
+      noPlates: '今はプレートを計画できません（製品が未スライス、または受けられるプリンターがありません）。確定すると注文は生産に入り、可能になり次第印刷されます。',
+      awaiting: '印刷の確定待ち',
+      awaitingHint: '印刷が確定されていないため、何も印刷されません。確定しないと注文は {{time}} に待機中に戻ります。',
+      continue: '続ける',
+      cancelPrint: '印刷をキャンセル',
+      confirmed: '確定しました – 注文は生産に入ります。',
+      cancelled: '印刷をキャンセルしました – 注文は以前のまま待機します。',
+    },
     settings: {
       title: 'Baseとの接続',
       readOnly: 'BambuddyはBaseから読み込むだけです：選んだステータスの注文、番号、販売元、明細行。Baseのステータスは変更せず、購入者の情報も保存しません。',

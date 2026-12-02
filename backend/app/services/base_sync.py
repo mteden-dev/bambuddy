@@ -43,12 +43,19 @@ open product orders are done, taking what is in stock for them (that went
 into the box; the rest came from elsewhere), and it is listed with the ready
 ones. A check that finds its pieces bad does not reopen it.
 
+Print from the Orders page is two steps (``hold``): the order is accepted and
+planned at once, so the plates dialog shows where and when each prints, but
+nothing it adds prints until the Print is confirmed (``confirm``;
+services/print_confirm.py). Cancelled (``drop_hold``) or left alone for
+``CONFIRM_MINUTES`` (``expire_holds``), the order is back as it was before.
+
 The token is stored write-only, like the other secrets in settings.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import weakref
@@ -921,7 +928,8 @@ async def sync(db: AsyncSession, client: BaseClient | None = None) -> SyncResult
 
     dated = await read_ship_dates(client, seen_rows)
     for row in seen_rows:
-        if row.state == "accepted":
+        # One whose Print waits for its confirmation follows Base once confirmed (``confirm``).
+        if row.state == "accepted" and row.confirm_by is None:
             changed |= await reconcile(db, row, skus, config, refresh_due=row.order_id in dated)
 
     for order_id, row in tracked.items():
@@ -929,6 +937,9 @@ async def sync(db: AsyncSession, client: BaseClient | None = None) -> SyncResult
         older = config.since is not None and row.date_confirmed is not None and row.date_confirmed < config.since
         if order_id not in seen_ids and row.in_status and not older:
             row.in_status = False
+        if not row.in_status and row.confirm_by is not None:
+            # Packed in Base while its Print waited: nothing more is printed for it.
+            changed |= await drop_hold(db, row)
 
     if config.cancel_status_id is not None:
         open_rows = [r for r in tracked.values() if r.state in ("new", "accepted") and r.order_id not in seen_ids]
@@ -938,6 +949,8 @@ async def sync(db: AsyncSession, client: BaseClient | None = None) -> SyncResult
             for data in cancelled:
                 row = tracked.get(data.order_id)
                 if row is not None and row.state in ("new", "accepted"):
+                    if row.confirm_by is not None:
+                        changed |= await drop_hold(db, row)
                     row.state = "cancelled"
                     row.status_id = data.status_id
                     # Cancelled before it left: what was printed for it is on the shelf.
@@ -1237,7 +1250,8 @@ async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
     and the pieces put into stock as on hand for it are taken out again. The
     caller replans and commits.
     """
-    changed = await cancel_orders_of(db, order, return_done=True)
+    changed = await drop_hold(db, order)
+    changed |= await cancel_orders_of(db, order, return_done=True)
     on_hand = on_hand_parts(order)
     owner = await _part_products(db, set(on_hand))
     for part_id, pieces in on_hand.items():
@@ -1257,11 +1271,243 @@ async def reset(db: AsyncSession, order: BaseOrder) -> set[int]:
 async def skip(db: AsyncSession, order: BaseOrder, *, return_done: bool = False) -> set[int]:
     """Leave an order out (withdraw it); its open product orders are cancelled.
 
-    ``return_done``: its done ones too, their boxes back in stock. The caller
+    ``return_done``: its done ones too, their boxes back in stock. A Print
+    waiting for its confirmation is cancelled first. The caller replans and
+    commits.
+    """
+    changed = await drop_hold(db, order)
+    order.state = "skipped"
+    return changed | await cancel_orders_of(db, order, return_done=return_done)
+
+
+# --- a Print waits for its confirmation ----------------------------------------------------
+
+# A Print nobody confirms (the tab closed, the phone locked) goes back to what it was after this.
+CONFIRM_MINUTES = 15
+# The order's fields a Print changes, put back by its cancel.
+_HOLD_FIELDS = ("state", "draft", "have_lines", "held", "on_hand", "started")
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _product_order_state(po: ProductOrder) -> dict:
+    return {
+        "status": po.status,
+        "quantity": po.quantity,
+        "due_date": _iso(po.due_date),
+        "completed_at": _iso(po.completed_at),
+        "consumed": copy.deepcopy(po.consumed),
+    }
+
+
+async def hold(
+    db: AsyncSession,
+    order: BaseOrder,
+    choices: list[ProductChoice] | None = None,
+    lines: list[LineChoice] | None = None,
+    *,
+    start: list[str] | None = None,
+    start_rest: bool = False,
+) -> set[int]:
+    """Print an order (``accept``), holding what it adds until the Print is confirmed; returns the
+    products changed.
+
+    The order is accepted as ``accept`` does, so the plan places its plates
+    (and the dialog shows them, with a preferred printer each), but the product
+    orders the Print opens, reopens or enlarges wait for the confirmation
+    (``ProductOrder.awaiting_confirm``): no job printing for them starts
+    (services/print_confirm.py). ``confirm`` lets them print; ``drop_hold``
+    puts the order back as it was (its draft, what was held back and on hand,
+    the lines sent before), and so does ``expire_holds`` once
+    ``CONFIRM_MINUTES`` pass. A Print that opens nothing (all of it on hand or
+    held back) holds nothing. The caller replans, calls ``settle_hold`` and
+    commits.
+    """
+    if order.confirm_by is not None:
+        raise ValueError("The order's print waits for confirmation: confirm or cancel it first")
+    before = {name: copy.deepcopy(getattr(order, name)) for name in _HOLD_FIELDS}
+    product_orders = {str(po.id): _product_order_state(po) for po in await product_orders_of(db, order.order_id)}
+    changed = await accept(db, order, choices, lines, start=start, start_rest=start_rest)
+    waiting = []
+    for po in await product_orders_of(db, order.order_id):
+        old = product_orders.get(str(po.id))
+        if po.status == "open" and (old is None or old["status"] != "open" or old["quantity"] < po.quantity):
+            po.awaiting_confirm = True
+            waiting.append(po.id)
+            changed.add(po.product_id)
+    if waiting:
+        order.unconfirmed = {"before": before, "product_orders": product_orders, "held": waiting}
+        order.confirm_by = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=CONFIRM_MINUTES)
+    await db.flush()
+    return changed
+
+
+async def settle_hold(db: AsyncSession, order: BaseOrder) -> None:
+    """After the plan: a held Print whose product orders the stock closed at once (every part on
+    hand) has nothing to confirm, and stays accepted as it is."""
+    if order.confirm_by is None:
+        return
+    product_orders = await product_orders_of(db, order.order_id)
+    if any(po.awaiting_confirm and po.status == "open" for po in product_orders):
+        return
+    for po in product_orders:
+        po.awaiting_confirm = False
+    order.confirm_by = None
+    order.unconfirmed = None
+    await db.flush()
+
+
+async def confirm(db: AsyncSession, order: BaseOrder) -> set[int]:
+    """Confirm a held Print: its product orders print like any other; returns the products to plan.
+
+    Base changes that came while it waited are taken in now (``reconcile``).
+    The caller replans and commits; the plan lets the waiting jobs go.
+    """
+    if order.confirm_by is None:
+        raise ValueError("Nothing of the order waits for confirmation")
+    changed: set[int] = set()
+    for po in await product_orders_of(db, order.order_id):
+        if po.awaiting_confirm:
+            po.awaiting_confirm = False
+            changed.add(po.product_id)
+    order.confirm_by = None
+    order.unconfirmed = None
+    if order.state == "accepted" and order.in_status:
+        changed |= await reconcile(db, order, await sku_map(db), await read_config(db))
+    await db.flush()
+    return changed
+
+
+def _when(value) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+async def drop_hold(db: AsyncSession, order: BaseOrder) -> set[int]:
+    """Cancel a held Print: the order is as it was before it; returns the products changed.
+
+    Its product orders are as they were (the ones it opened cancelled, with
+    whatever they took from stock back in it), the pieces it put into stock as
+    on hand come out again, and the order's draft, held-back products, lines
+    had and lines sent are back. Nothing to do when nothing waits. The caller
     replans and commits.
     """
-    order.state = "skipped"
-    return await cancel_orders_of(db, order, return_done=return_done)
+    if order.confirm_by is None:
+        return set()
+    saved = order.unconfirmed or {}
+    before = saved.get("before") or {}
+    product_orders = saved.get("product_orders") or {}
+    changed: set[int] = set()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    for po in await product_orders_of(db, order.order_id):
+        old = product_orders.get(str(po.id))
+        po.awaiting_confirm = False
+        if old is None:
+            if po.status != "cancelled":
+                po.status = "cancelled"
+                po.completed_at = now
+                po.consumed = None
+                changed.add(po.product_id)
+            continue
+        restored = (old["status"], old["quantity"], _when(old.get("due_date")), _when(old.get("completed_at")))
+        if (po.status, po.quantity, po.due_date, po.completed_at) != restored or po.consumed != old.get("consumed"):
+            po.status, po.quantity, po.due_date, po.completed_at = restored
+            po.consumed = old.get("consumed")
+            changed.add(po.product_id)
+    # The pieces on hand go back to what they were before the Print.
+    now_on_hand = on_hand_parts(order)
+    order.on_hand = before.get("on_hand")
+    was_on_hand = on_hand_parts(order)
+    owner = await _part_products(db, set(now_on_hand) | set(was_on_hand))
+    for part_id in set(now_on_hand) | set(was_on_hand):
+        delta = was_on_hand.get(part_id, 0) - now_on_hand.get(part_id, 0)
+        if delta:
+            _adjust_on_hand(db, order, part_id, delta)
+            if part_id in owner:
+                changed.add(owner[part_id])
+    for name in _HOLD_FIELDS:
+        setattr(order, name, copy.deepcopy(before.get(name)))
+    order.state = before.get("state") or "new"
+    order.confirm_by = None
+    order.unconfirmed = None
+    await db.flush()
+    return changed
+
+
+async def expire_holds() -> None:
+    """Cancel the held Prints nobody confirmed in time (``CONFIRM_MINUTES``), each in its own session."""
+    from backend.app.core import database
+    from backend.app.services.products import announce_replanned
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async with database.async_session() as db:
+        due = list(
+            (
+                await db.execute(
+                    select(BaseOrder.order_id).where(BaseOrder.confirm_by.is_not(None), BaseOrder.confirm_by <= now)
+                )
+            ).scalars()
+        )
+    for order_id in due:
+        async with order_lock(order_id):
+            async with database.async_session() as db:
+                row = await db.get(BaseOrder, order_id)
+                if row is None or row.confirm_by is None or row.confirm_by > now:
+                    continue  # confirmed or cancelled meanwhile
+                changed = await drop_hold(db, row)
+                done = await replan_products(db, changed, await read_config(db))
+                await db.commit()
+            logger.info("[BASE] Order %s: its print was not confirmed in time, it waits again", order_id)
+            if done is not None:
+                await announce_replanned(done.changed_ids)
+
+
+def listed(order: BaseOrder) -> BaseOrder:
+    """The order as the lists show it: one whose Print waits for its confirmation as it was before it.
+
+    A copy that is never saved; any other order as it is.
+    """
+    before = (order.unconfirmed or {}).get("before") if order.confirm_by is not None else None
+    if before is None:
+        return order
+    view = BaseOrder(**{column.name: getattr(order, column.name) for column in BaseOrder.__table__.columns})
+    for name in _HOLD_FIELDS:
+        setattr(view, name, copy.deepcopy(before.get(name)))
+    view.state = before.get("state") or "new"
+    return view
+
+
+def listed_product_orders(order: BaseOrder, product_orders: list[ProductOrder]) -> list[ProductOrder]:
+    """An order's product orders as the lists show them: for a held Print, as they were before it
+    (copies that are never saved); otherwise as they are."""
+    saved = (order.unconfirmed or {}).get("product_orders") if order.confirm_by is not None else None
+    if saved is None:
+        return product_orders
+    result = []
+    for po in product_orders:
+        old = saved.get(str(po.id))
+        if old is None:
+            continue
+        result.append(
+            ProductOrder(
+                id=po.id,
+                product_id=po.product_id,
+                quantity=old["quantity"],
+                due_date=_when(old.get("due_date")),
+                notes=po.notes,
+                status=old["status"],
+                consumed=old.get("consumed"),
+                external_source=po.external_source,
+                external_ref=po.external_ref,
+                created_at=po.created_at,
+                completed_at=_when(old.get("completed_at")),
+            )
+        )
+    return result
 
 
 async def refresh_accepted(db: AsyncSession, sku: str | None = None, *, refresh_due: bool = False) -> set[int]:
@@ -1269,7 +1515,14 @@ async def refresh_accepted(db: AsyncSession, sku: str | None = None, *, refresh_
     config = await read_config(db)
     skus = await sku_map(db)
     rows = (
-        await db.execute(select(BaseOrder).where(BaseOrder.state == "accepted", BaseOrder.in_status.is_(True)))
+        await db.execute(
+            select(BaseOrder).where(
+                BaseOrder.state == "accepted",
+                BaseOrder.in_status.is_(True),
+                # One whose Print waits for its confirmation follows once confirmed (``confirm``).
+                BaseOrder.confirm_by.is_(None),
+            )
+        )
     ).scalars()
     changed: set[int] = set()
     for row in rows:
@@ -1317,6 +1570,13 @@ async def _loop() -> None:
     from backend.app.core import database
 
     while True:
+        try:
+            # Prints nobody confirmed in time go back, whether the sync is on or not.
+            await expire_holds()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("[BASE] Expiring unconfirmed prints failed")
         try:
             async with database.async_session() as db:
                 config = await read_config(db)

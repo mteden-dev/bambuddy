@@ -9305,6 +9305,18 @@ export default {
       more: '더 보기',
       loadFailed: '제품을 불러오지 못했습니다.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: '확인하기 전에는 아무것도 인쇄되지 않습니다. 취소하면 주문이 그대로 유지됩니다.',
+      confirm: '인쇄 확인',
+      noPlates: '지금은 계획할 수 있는 플레이트가 없습니다(제품이 슬라이스되지 않았거나 받을 수 있는 프린터가 없음). 확인하면 주문은 그래도 생산에 들어가고 가능해지면 인쇄됩니다.',
+      awaiting: '인쇄 확인 대기 중',
+      awaitingHint: '인쇄가 확인되지 않아 아무것도 인쇄되지 않습니다. 확인하지 않으면 주문은 {{time}}에 다시 대기 상태가 됩니다.',
+      continue: '계속',
+      cancelPrint: '인쇄 취소',
+      confirmed: '확인됨 – 주문이 생산에 들어갑니다.',
+      cancelled: '인쇄 취소됨 – 주문은 이전처럼 대기합니다.',
+    },
     settings: {
       title: 'Base 연결',
       readOnly: 'Bambuddy는 Base에서 읽기만 합니다: 선택한 상태의 주문, 번호, 출처, 항목. Base의 상태는 바꾸지 않고 구매자 정보도 저장하지 않습니다.',

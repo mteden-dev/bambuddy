@@ -9609,6 +9609,18 @@ export default {
       more: 'Daha fazla',
       loadFailed: 'Ürün yüklenemedi.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Siz onaylayana kadar hiçbir şey basılmaz. İptal, siparişi olduğu gibi bırakır.',
+      confirm: 'Baskıyı onayla',
+      noPlates: 'Şu anda hiçbir tabla planlanamıyor (ürün dilimlenmemiş veya hiçbir yazıcı alamıyor). Onaylanınca sipariş yine de üretime girer ve mümkün olduğunda basılır.',
+      awaiting: 'Baskı onayı bekleniyor',
+      awaitingHint: 'Baskı onaylanmadı: hiçbir şey basılmıyor. Onaylanmazsa sipariş {{time}} saatinde yeniden beklemeye döner.',
+      continue: 'Devam et',
+      cancelPrint: 'Baskıyı iptal et',
+      confirmed: 'Onaylandı – sipariş üretime giriyor.',
+      cancelled: 'Baskı iptal edildi – sipariş eskisi gibi bekliyor.',
+    },
     settings: {
       title: 'Base bağlantısı',
       readOnly: 'Bambuddy Base\'den yalnızca okur: seçilen durumlardaki siparişler, numaraları, kaynakları ve satırları. Base\'de hiçbir durum değişmez ve alıcıya dair hiçbir şey saklanmaz.',

@@ -1041,8 +1041,14 @@ def planner_plan(
         logger.debug("decision trace: planner plan failed: %s", e)
 
 
-def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int | None) -> None:
-    """One queue job of a plan: which printer the planner gave it, and why that one."""
+def planner_job(
+    item: Any, plate: Any, outcome: str, label: str, product_id: int | None, *, waits_for_confirm: bool = False
+) -> None:
+    """One queue job of a plan: which printer the planner gave it, and why that one.
+
+    ``waits_for_confirm``: it prints for an order whose Print is not confirmed
+    yet, so it waits for that (services/print_confirm.py).
+    """
     try:
         code = _plate_code(plate)
         detail = _plate_detail(plate)
@@ -1056,7 +1062,9 @@ def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int
             library_file_id=getattr(item, "library_file_id", None),
         )
         decision.candidate(plate.printer_id, f"printer #{plate.printer_id}", "planned", code, **detail)
-        decision.note(product=product_id, pinned=bool(plate.pinned) or None)
+        decision.note(
+            product=product_id, pinned=bool(plate.pinned) or None, waits_for_confirm=waits_for_confirm or None
+        )
         why = {
             "pinned": "prints matched parts, stays on this printer",
             "preferred": "the printer someone prefers for it",
@@ -1069,10 +1077,11 @@ def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int
         }.get(code)
         if why is None and plate.overruled:
             why = f"preferred printer #{plate.preferred} overruled ({plate.overruled})"
+        waiting = "; waits for its order's print to be confirmed" if waits_for_confirm else ""
         decision.finish(
             outcome,
             code,
-            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)}; {why}",
+            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)}; {why}{waiting}",
         )
     except Exception as e:
         logger.debug("decision trace: planner job failed: %s", e)

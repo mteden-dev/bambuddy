@@ -9821,6 +9821,18 @@ export default {
       more: 'Więcej',
       loadFailed: 'Nie udało się wczytać produktu.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Nic się nie wydrukuje, dopóki nie potwierdzisz. Anuluj zostawia zamówienie tak, jak było.',
+      confirm: 'Potwierdź druk',
+      noPlates: 'Teraz nie da się zaplanować żadnej płyty (produkt niepocięty albo żadna drukarka nie może go wziąć). Po potwierdzeniu zamówienie i tak pójdzie do produkcji i wydrukuje się, gdy będzie można.',
+      awaiting: 'Czeka na potwierdzenie druku',
+      awaitingHint: 'Druk nie jest potwierdzony: nic się nie drukuje. Bez potwierdzenia zamówienie wróci do czekających o {{time}}.',
+      continue: 'Dokończ',
+      cancelPrint: 'Anuluj druk',
+      confirmed: 'Potwierdzono – zamówienie idzie do produkcji.',
+      cancelled: 'Druk anulowany – zamówienie czeka jak wcześniej.',
+    },
     settings: {
       title: 'Połączenie z Base',
       readOnly: 'Bambuddy tylko czyta z Base: zamówienia z wybranych statusów, ich numery, źródła i pozycje. Nie zmienia statusów w Base i nie zapisuje danych kupującego.',

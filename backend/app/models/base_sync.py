@@ -89,6 +89,15 @@ class BaseOrder(Base):
     # line is sent. None: every line, as sending the whole order does (and every
     # order from before this was kept).
     started: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # A Print waiting for its confirmation (services/base_sync.py ``hold``): the
+    # order is accepted, its new product orders are planned but print nothing
+    # until it is confirmed; cancelled, or left alone until then, it goes back
+    # to what it was. None: nothing waits.
+    confirm_by: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # What the cancel puts back: {"before": the order's fields before the Print,
+    # "product_orders": {id: what each of its product orders was}, "held": the
+    # product order ids that wait}.
+    unconfirmed: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # The last sync found it in one of the statuses orders are taken from.
     in_status: Mapped[bool] = mapped_column(Boolean, default=True)
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

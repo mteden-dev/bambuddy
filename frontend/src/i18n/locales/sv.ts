@@ -9764,6 +9764,18 @@ errors: {
       more: 'Mer',
       loadFailed: 'Produkten kunde inte läsas in.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Inget skrivs ut förrän du bekräftar. Avbryt lämnar ordern som den var.',
+      confirm: 'Bekräfta utskrift',
+      noPlates: 'Ingen platta kan planeras just nu (produkten är inte slicad, eller ingen skrivare kan ta den). Bekräftad går ordern ändå till produktion och skrivs ut så snart det går.',
+      awaiting: 'Väntar på bekräftelse av utskrift',
+      awaitingHint: 'Utskriften är inte bekräftad: inget skrivs ut. Utan bekräftelse väntar ordern igen kl. {{time}}.',
+      continue: 'Fortsätt',
+      cancelPrint: 'Avbryt utskrift',
+      confirmed: 'Bekräftad – ordern går till produktion.',
+      cancelled: 'Utskriften avbruten – ordern väntar som förut.',
+    },
     settings: {
       title: 'Anslutning till Base',
       readOnly: 'Bambuddy läser bara från Base: beställningar i valda statusar, deras nummer, källor och rader. Ingen status ändras i Base och inget om köparen sparas.',

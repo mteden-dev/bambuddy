@@ -65,6 +65,7 @@ from backend.app.models.products import (
 from backend.app.models.settings import Settings
 from backend.app.services import (
     decision_trace,  # fork: why the planner chose what it did
+    print_confirm,
     product_filament,
     product_planner as planner,
 )
@@ -1973,8 +1974,17 @@ async def _replan_once(
     for job in printing:
         planner.pool_add(coming, piece_printer(job), counted_pieces(job, part_ids))
     needed = serve_family(products, coming, orders, [counted_pieces(job, part_ids) for job in held])
+    # Orders whose Print waits for its confirmation: a waiting job printing for
+    # any of them waits too (services/print_confirm.py), whoever's job it is.
+    awaiting_orders = {o.id for o in orders if o.awaiting_confirm}
+    held_waits = {
+        job.id: any(o.id in awaiting_orders for o in served) for job, served in zip(held, needed, strict=True)
+    }
     unneeded = [job for job, served in zip(held, needed, strict=True) if not served and not job.by_hand]
     held = [job for job in held if job not in unneeded]
+    for job in held:
+        if not job.by_hand:
+            print_confirm.mark(job, items.get(job.queue_item_id or -1), held_waits[job.id], manual_start)
     waiting = [job for job in waiting if job not in held and job not in unneeded]
     waiting_items = {job.queue_item_id for job in waiting} | {job.queue_item_id for job in unneeded}
     # The printers someone prefers for the waiting jobs the plan replaces: the
@@ -2160,9 +2170,8 @@ async def _replan_once(
     # and the held jobs serve the orders first).
     for job in held:
         planner.pool_add(coming, piece_printer(job), counted_pieces(job, part_ids))
-    plate_dues = [
-        earliest_due(served) for served in serve_family(products, coming, orders, [p.option.pieces for p in planned])
-    ]
+    plate_served = serve_family(products, coming, orders, [p.option.pieces for p in planned])
+    plate_dues = [earliest_due(served) for served in plate_served]
     own_items = {job.queue_item_id for job in jobs}
     other_dues: dict[int, datetime] = {}
     for item_id, entry in (await order_tags(db))[0].items():
@@ -2198,9 +2207,10 @@ async def _replan_once(
 
     after = 0
     created: list[ProductJob] = []
-    for planned_plate, due in zip(planned, plate_dues, strict=True):
+    for planned_plate, due, served in zip(planned, plate_dues, plate_served, strict=True):
         plate = plates_by_id[planned_plate.option.id]
         pinned = planned_plate.pinned
+        waits = any(o.id in awaiting_orders for o in served)
         kept_jobs = reusable.get((plate.id, planned_plate.printer_id, pinned))
         if kept_jobs:
             # Kept where it is in the queue.
@@ -2215,8 +2225,14 @@ async def _replan_once(
                 item.print_time_seconds = planned_plate.option.duration_s
             if not pinned:
                 await reserve(db, item, planned_plate.printer_id, source=SOURCE_PLAN)
+            print_confirm.mark(job, item, waits, manual_start)
             decision_trace.planner_job(
-                item, planned_plate, "kept", _plate_label(plates_by_id, plate.id), plate.product_id
+                item,
+                planned_plate,
+                "kept",
+                _plate_label(plates_by_id, plate.id),
+                plate.product_id,
+                waits_for_confirm=waits,
             )
             waiting.remove(job)
             outcome.kept += 1
@@ -2253,7 +2269,9 @@ async def _replan_once(
             plate_id=plate_id,
             print_time_seconds=planned_plate.option.duration_s,
             estimated_cost=cost,
-            manual_start=manual_start,
+            # Fork (services/print_confirm): it prints for an order whose Print is not confirmed yet.
+            manual_start=manual_start or waits,
+            waiting_reason=print_confirm.WAITING_REASON if waits else None,
             position=place(due, after),
             status="pending",
             created_by_id=actor_id,
@@ -2278,12 +2296,18 @@ async def _replan_once(
             pieces={str(part_id): n for part_id, n in planned_plate.option.pieces},
             preferred_printer_id=planned_plate.preferred,
             plan_info=job_info(planned_plate),
+            awaiting_confirm=waits,
         )
         db.add(new_job)
         created.append(new_job)
         outcome.item_ids.append(item.id)
         decision_trace.planner_job(
-            item, planned_plate, "planned", _plate_label(plates_by_id, plate.id), plate.product_id
+            item,
+            planned_plate,
+            "planned",
+            _plate_label(plates_by_id, plate.id),
+            plate.product_id,
+            waits_for_confirm=waits,
         )
     await db.flush()
     await link_job_products(db, created)

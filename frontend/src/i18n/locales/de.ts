@@ -9682,6 +9682,18 @@ export default {
       more: 'Mehr',
       loadFailed: 'Das Produkt konnte nicht geladen werden.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Es wird nichts gedruckt, bis du bestätigst. Abbrechen lässt den Auftrag, wie er war.',
+      confirm: 'Druck bestätigen',
+      noPlates: 'Gerade lässt sich keine Platte planen (das Produkt ist nicht gesliced oder kein Drucker kann es nehmen). Nach der Bestätigung geht der Auftrag trotzdem in die Produktion und wird gedruckt, sobald es geht.',
+      awaiting: 'Wartet auf Druckbestätigung',
+      awaitingHint: 'Der Druck ist nicht bestätigt: Es wird nichts gedruckt. Ohne Bestätigung wartet der Auftrag ab {{time}} wieder.',
+      continue: 'Fortsetzen',
+      cancelPrint: 'Druck abbrechen',
+      confirmed: 'Bestätigt – der Auftrag geht in die Produktion.',
+      cancelled: 'Druck abgebrochen – der Auftrag wartet wie vorher.',
+    },
     settings: {
       title: 'Base-Verbindung',
       readOnly: 'Bambuddy liest nur aus Base: Bestellungen in den gewählten Status, ihre Nummern, Quellen und Positionen. In Base wird kein Status geändert und über den Käufer nichts gespeichert.',

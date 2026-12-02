@@ -145,6 +145,10 @@ class ProductOrder(Base):
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Sent to print by a Print that waits for its confirmation (services/base_sync.py
+    # ``hold``): planned like any other, but no job printing for it may start
+    # (``ProductJob.awaiting_confirm``) until the Print is confirmed.
+    awaiting_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ProductJob(Base):
@@ -219,6 +223,10 @@ class ProductJob(Base):
     # What the plan worked out for it: the filament it takes and what is left
     # on the spools after it, and why it is not on the preferred printer.
     plan_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # A waiting job printing for an order whose Print is not confirmed yet
+    # (``ProductOrder.awaiting_confirm``): its queue job waits for Start and the
+    # scheduler never sends it (services/print_confirm.py). Set by each plan.
+    awaiting_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ProductJobProduct(Base):

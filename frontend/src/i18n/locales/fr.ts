@@ -9668,6 +9668,18 @@ export default {
       more: 'Plus',
       loadFailed: 'Impossible de charger le produit.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Rien ne s’imprime tant que vous ne confirmez pas. Annuler laisse la commande telle qu’elle était.',
+      confirm: 'Confirmer l’impression',
+      noPlates: 'Aucun plateau ne peut être planifié pour l’instant (produit non tranché, ou aucune imprimante ne peut le prendre). Une fois confirmée, la commande passe quand même en production et s’imprimera dès que possible.',
+      awaiting: 'En attente de confirmation d’impression',
+      awaitingHint: 'L’impression n’est pas confirmée : rien ne s’imprime. Sans confirmation, la commande repasse en attente à {{time}}.',
+      continue: 'Continuer',
+      cancelPrint: 'Annuler l’impression',
+      confirmed: 'Confirmé – la commande passe en production.',
+      cancelled: 'Impression annulée – la commande attend comme avant.',
+    },
     settings: {
       title: 'Connexion Base',
       readOnly: 'Bambuddy ne fait que lire Base : les commandes des statuts choisis, leurs numéros, origines et lignes. Aucun statut n\'est modifié dans Base et rien sur l\'acheteur n\'est enregistré.',

@@ -9735,6 +9735,18 @@ export default {
       more: 'More',
       loadFailed: 'Could not load the product.',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: 'Nothing prints until you confirm. Cancel leaves the order as it was.',
+      confirm: 'Confirm print',
+      noPlates: 'No plate can be planned now (the product is not sliced, or no printer can take it). Confirmed, the order still goes to production and prints once it can.',
+      awaiting: 'Awaiting print confirmation',
+      awaitingHint: 'The print is not confirmed: nothing prints. Unconfirmed, the order goes back to waiting at {{time}}.',
+      continue: 'Continue',
+      cancelPrint: 'Cancel print',
+      confirmed: 'Confirmed – the order goes to production.',
+      cancelled: 'Print cancelled – the order waits as before.',
+    },
     settings: {
       title: 'Base connection',
       readOnly: 'Bambuddy only reads from Base: orders in the chosen statuses, their numbers, sources and lines. No status is changed in Base and nothing about the buyer is stored.',
