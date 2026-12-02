@@ -31,13 +31,13 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     akcji (reszta pod „Więcej”), chipy tagów tylko pokazują tagi, a folderów nie przeciąga się
     (służy do tego „Przenieś”); poniżej 480 px podfoldery chowają się pod przełącznikiem
     „Foldery (N)”,
-  - **przeniesiony z upstream PR [#3643](https://github.com/maziggy/bambuddy/pull/3643)**
-    (jeszcze niezmergowany, stan `f579f75b`): grupa wersji („Grupuj jako wersje”) to jedna
-    karta / wiersz w siatce, liście i kolumnach; wersje otwierają się w miejscu (lista, kolumny)
-    albo w popoverze pod kartą (siatka, na telefonie dolny panel). Backend: lista plików ma
-    `?with_variant_members=true`, a endpointy grup pokazują tylko wersje, które użytkownik
+  - **z upstream PR [#3643](https://github.com/maziggy/bambuddy/pull/3643)** (w upstream od
+    1.3.3, `6f12662e4`; port forka wyrzucony przy rebase): grupa wersji („Grupuj jako wersje”) to
+    jedna karta / wiersz w siatce, liście i kolumnach; wersje otwierają się w miejscu (lista,
+    kolumny) albo w popoverze pod kartą (siatka, na telefonie dolny panel). Backend: lista plików
+    ma `?with_variant_members=true`, a endpointy grup pokazują tylko wersje, które użytkownik
     może czytać, i zmianę grupy pozwalają tylko właścicielowi **wszystkich** jej aktywnych
-    plików (albo z uprawnieniem update-all). Bez migracji bazy; wpis w CHANGELOG pominięty.
+    plików (albo z uprawnieniem update-all). Bez migracji bazy.
     Na wierzchu forka: do istniejącej grupy dodaje się wersję z menu grupy („Dodaj wersję…”:
     pocięte pliki z folderu, poza grupą, na drukarkę, dla której grupa nie ma jeszcze wersji) albo
     z paska zaznaczenia („Dodaj do grupy”: zaznaczone luźne pliki do zaznaczonej grupy); „Usuń z

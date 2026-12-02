@@ -219,6 +219,7 @@ class TestTheGateDoesNotSayItTwice:
         return SimpleNamespace(
             id=427,
             printer_id=1,
+            target_model=None,
             skip_filament_check=False,
             filament_short=False,
             manual_start=False,
@@ -230,7 +231,7 @@ class TestTheGateDoesNotSayItTwice:
     async def _block(self, item):
         scheduler = PrintScheduler()
         scheduler._get_job_name = AsyncMock(return_value="9mm Bottom")
-        scheduler._get_printer = AsyncMock(return_value=SimpleNamespace(model="P1S"))
+        scheduler._get_printer = AsyncMock(return_value=SimpleNamespace(model="P1S", name="005"))
         deficit = [FilamentDeficit(1, 0, 2, "PETG", 111.7, 82.5)]
         with (
             patch(
@@ -252,7 +253,8 @@ class TestTheGateDoesNotSayItTwice:
     async def test_not_said_before_it_still_notifies(self):
         waiting = await self._block(self._item(PLATE))
         waiting.assert_called_once()
-        assert waiting.call_args.kwargs["waiting_reason"] == "filament_short"
+        # Upstream words the wait (#3642): "Not enough filament on 005: PETG in ...".
+        assert waiting.call_args.kwargs["waiting_reason"].startswith("Not enough filament on 005: PETG")
 
 
 # ------------------------------------------------------------- the weighing itself

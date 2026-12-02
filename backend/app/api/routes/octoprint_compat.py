@@ -388,6 +388,8 @@ async def octoprint_upload(
         file=file,
         folder_id=folder.id,
         generate_stl_thumbnails=False,
+        # Called as a function: every Query() default must be given (#3576's flag).
+        clears_plate=False,
         db=db,
         current_user=current_user,
         actor=actor,

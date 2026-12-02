@@ -127,6 +127,7 @@ export default {
     needsWord: 'needs',
     noMatchingFilament: 'No matching material/color. Waiting on {{filaments}}',
     needs: 'Needs {{filaments}}',
+    needsOn: '{{printer}} needs {{filaments}}',
     short: 'Short of filament: {{filaments}}',
     shortAmounts: '({{need}} g needed, {{left}} g left)',
     filamentLoaded: 'Filament loaded — press Start',

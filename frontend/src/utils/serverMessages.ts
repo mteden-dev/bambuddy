@@ -8,6 +8,7 @@
  */
 import i18next from 'i18next';
 import table from '../api/serverMessages.json';
+import { formatWaitingReason } from './waitingReason';
 
 export type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -90,6 +91,9 @@ const SHAPES: Shape[] = [
   { re: /^Waiting for filament: (?<printers>.+)$/, key: 'filament', fix: { printers: needs } },
   { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: nozzleSides } },
   { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: nozzleSides } },
+  // The same hold naming the printer to load it on (#3590): "003 needs PETG #408002". Not
+  // upstream's filament scope hold ("This file needs a filament ...", #3522), nor a sentence.
+  { re: /^(?!This file )(?<printer>[^.|;()]{1,40}?) needs (?<filaments>.+)$/, key: 'needsOn', fix: { filaments: nozzleSides } },
   // Fork: the next job's spool is loaded but too light for it (print_scheduler ``_SHORT_AHEAD_PREFIX``).
   { re: /^Short of filament: (?<filaments>.+)$/, key: 'short', fix: { filaments: shortAmounts } },
   // Fork: a filament hold whose spool is now loaded, on a printer that could start it (print_scheduler).
@@ -193,9 +197,14 @@ export function translateWaitingReason(reason: string | null | undefined, t: Tra
       suffix = t('queue.waiting.priorityIn', { hours: m[2] });
     }
   }
-  const text = body
-    .split(MODEL_SEPARATOR)
-    .map((part) => translateModelPart(part, t))
-    .join('; ');
+  // Upstream's own clauses (#3587) for a language this file does not translate:
+  // its English text is left as it was and upstream's keys translate it.
+  const text = formatWaitingReason(
+    body
+      .split(MODEL_SEPARATOR)
+      .map((part) => translateModelPart(part, t))
+      .join('; '),
+    t,
+  );
   return suffix ? `${text} · ${suffix}` : text;
 }

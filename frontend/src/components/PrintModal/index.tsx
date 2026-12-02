@@ -3495,6 +3495,8 @@ export function PrintModal({
                       printerId={effectivePrinterId!}
                       plateLabel={file.filename}
                       filamentReqs={fileReqs}
+                      // Separate jobs are judged per job by the queue, as upstream's blockedFileFilaments has it (#3522).
+                      blockedFilaments={[]}
                       manualMappings={manualMappingsByFile[key] ?? {}}
                       onManualMappingChange={(next) =>
                         setManualMappingsByFile((prev) => ({ ...prev, [key]: next }))

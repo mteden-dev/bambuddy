@@ -184,7 +184,11 @@ class TestWake:
     @staticmethod
     def _candidate():
         return SimpleNamespace(
-            target_model="P1S", sliced_nozzle=None, required_filament_types=None, filament_overrides=None
+            target_model="P1S",
+            sliced_nozzle=None,
+            extruder_nozzles=None,  # upstream's nozzle per side (#3814)
+            required_filament_types=None,
+            filament_overrides=None,
         )
 
     @pytest.mark.asyncio

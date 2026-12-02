@@ -110,6 +110,9 @@ describe('translateWaitingReason', () => {
     ['Waiting for filament: Lewa (needs PLA (Red)); Prawa (needs PETG)', 'Czeka na filament: Lewa (potrzebuje PLA (Red)); Prawa (potrzebuje PETG)'],
     ['No matching material/color. Waiting on PETG #408002', 'Brak pasującego materiału/koloru. Czeka na PETG #408002'],
     ['Needs PETG #408002 (left nozzle)', 'Potrzebny filament: PETG #408002 (lewa dysza)'],
+    // Upstream's hold names the printer (#3590); its filament scope hold is left as it is.
+    ['003 needs PETG #408002 (left nozzle)', '003 potrzebuje filamentu: PETG #408002 (lewa dysza)'],
+    ['This file needs a filament your group may not use', 'This file needs a filament your group may not use'],
     // Fork: the next job's spool is loaded but too light for it (print_scheduler).
     ['Short of filament: PETG #408002 (112 g needed, 83 g left)', 'Za mało filamentu na szpuli: PETG #408002 (potrzeba 112 g, zostało 83 g)'],
     [

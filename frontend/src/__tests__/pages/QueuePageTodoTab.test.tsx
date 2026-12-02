@@ -87,13 +87,14 @@ afterEach(() => {
 describe('QueuePage To do tab', () => {
   it('sits between Queue and Batches and shows the number of open entries', async () => {
     render(<QueuePage />);
-    await waitFor(() => expect(tabNames().slice(0, 3)).toEqual(['Queue1', 'To do3', 'Batches']));
+    // Fork: the timeline is the first tab.
+    await waitFor(() => expect(tabNames().slice(0, 4)).toEqual(['Timeline', 'Queue1', 'To do3', 'Batches']));
   });
 
   it('shows no count while nothing is to do', async () => {
     server.use(http.get('*/api/v1/queue/todo', () => HttpResponse.json({ count: 0, groups: [] })));
     render(<QueuePage />);
-    await waitFor(() => expect(tabNames().slice(0, 3)).toEqual(['Queue1', 'To do', 'Batches']));
+    await waitFor(() => expect(tabNames().slice(0, 4)).toEqual(['Timeline', 'Queue1', 'To do', 'Batches']));
   });
 
   it('opens on the Queue tab without the list, and lists the entries in the To do tab', async () => {

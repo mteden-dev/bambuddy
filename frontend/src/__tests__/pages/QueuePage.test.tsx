@@ -2916,6 +2916,7 @@ describe('QueuePage duplicate', () => {
     vi.mocked(localStorage.getItem).mockImplementation((key: string) => {
       if (key === 'queue.historyCollapsed') return 'false';
       if (key === 'queue.viewMode') return 'list';
+      if (key === 'queue.tab') return 'queue'; // fork: the list, not the timeline (the default)
       return null;
     });
     requests = [];

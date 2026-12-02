@@ -196,7 +196,8 @@ class TestAHoldIsLookedAtAgain:
 
         item = await _item(ctx, item_id)
         assert item.manual_start is True
-        assert item.waiting_reason == f"Needs {GREEN}"
+        # Upstream's hold names the printer to load it on (#3590).
+        assert item.waiting_reason == f"003 needs {GREEN}"
 
     @pytest.mark.asyncio
     async def test_one_of_two_spools_loaded_drops_off_the_list(self, ctx):
@@ -206,7 +207,7 @@ class TestAHoldIsLookedAtAgain:
 
         item = await _item(ctx, item_id)
         assert item.manual_start is True
-        assert item.waiting_reason == "Needs PETG #FFFFFF"
+        assert item.waiting_reason == "003 needs PETG #FFFFFF"
 
     @pytest.mark.asyncio
     async def test_no_evidence_keeps_the_hold_as_it_is(self, ctx):
@@ -396,6 +397,8 @@ class TestMissingFilamentIsAFinding:
         item.skip_filament_check = False
         item.filament_overrides = None
         item.required_filament_types = None
+        # No creator: upstream's filament scope (#3522) has nothing to look up.
+        item.created_by_id = None
         return item
 
     @pytest.mark.asyncio

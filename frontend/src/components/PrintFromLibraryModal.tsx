@@ -234,6 +234,8 @@ export function PrintFromLibraryModal({ printerId, printerName, printerModel, on
         queryClient.invalidateQueries({ queryKey: ['library-folders'] });
         setPrintFile({
           id: result.id,
+          // Uploaded without the flag (#3576).
+          clears_plate: false,
           folder_id: uploadFolder?.id ?? null,
           is_external: false,
           filename: result.filename,
