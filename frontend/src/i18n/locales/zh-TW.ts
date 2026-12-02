@@ -9752,6 +9752,7 @@ export default {
       dayAfter: '後天',
     },
     section: {
+      priority: '優先',
       today: '今天',
       tomorrow: '明天',
       dayAfter: '後天',
@@ -9759,6 +9760,13 @@ export default {
       allegroNoDate: 'Allegro · 無出貨期限',
       shop: '網店 · 最早的在前',
       packed: '已包裝',
+    },
+    priority: {
+      label: '優先',
+      hint: '排到列印佇列最前',
+      toggleLabel: '訂單 {{label}} 優先',
+      toastOn: '優先：{{label}} 排到列印佇列最前。',
+      toastOff: '已取消優先：{{label}} 回到佇列中的原位置。',
     },
     column: {
       when: '出貨期限',

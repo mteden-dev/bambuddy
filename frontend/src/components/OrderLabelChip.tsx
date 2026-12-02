@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Flame } from 'lucide-react';
 import type { ProductJobOrders, ProductOrderTag } from '../api/client';
 import { useJobOrders } from '../hooks/useJobOrders';
 import { formatDateOnly } from '../utils/date';
@@ -23,6 +23,19 @@ function openOrder(tag: ProductOrderTag) {
   const query = tag.base_order_id != null ? `order=${tag.base_order_id}` : `manual=${tag.product_order_id}`;
   window.history.pushState({}, '', `/orders?${query}`);
   window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+/** Fork: a priority order's flame (its plates at the front of the queue); nothing for another. */
+function PriorityMark({ tag }: { tag: ProductOrderTag | undefined }) {
+  const { t } = useTranslation();
+  if (!tag?.priority) return null;
+  return (
+    <Flame
+      role="img"
+      aria-label={t('baseSync.priority.label')}
+      className="w-3 h-3 text-rose-500 dark:text-rose-400 fill-current shrink-0"
+    />
+  );
 }
 
 function urgency(tag: ProductOrderTag | undefined): string {
@@ -95,6 +108,7 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
                 className="flex items-center gap-1.5 any-pointer-coarse:min-h-[44px] text-left text-white hover:underline"
               >
                 <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${DOT[tag.source_kind ?? ''] ?? 'bg-bambu-gray'}`} />
+                <PriorityMark tag={tag} />
                 <span className={urgency(tag)}>{line}</span>
               </button>
             </li>
@@ -124,6 +138,7 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
             lines.length ? (DOT[main?.source_kind ?? ''] ?? 'bg-bambu-gray') : 'bg-bambu-gray/60'
           }`}
         />
+        {lines.length > 0 && <PriorityMark tag={main} />}
         <span className="truncate">{text}</span>
       </button>
       {open && (
@@ -139,6 +154,7 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
               className="w-full flex items-center gap-2 px-2 min-h-[44px] text-left text-xs rounded hover:bg-bambu-dark-tertiary"
             >
               <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${DOT[tag.source_kind ?? ''] ?? 'bg-bambu-gray'}`} />
+              <PriorityMark tag={tag} />
               <span className={`flex-1 min-w-0 ${urgency(tag)}`}>{line}</span>
               <ChevronRight className="w-4 h-4 text-bambu-gray shrink-0" />
             </button>

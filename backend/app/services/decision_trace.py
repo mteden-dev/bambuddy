@@ -1023,6 +1023,7 @@ def planner_plan(
                     "due": _when(o.due),
                     "ready": _when(result.ready_at.get(o.id)),
                     "product": o.product_id or None,
+                    "priority": True if getattr(o, "priority", False) else None,
                 }
                 for o in inputs.orders
             ],
@@ -1041,11 +1042,24 @@ def planner_plan(
         logger.debug("decision trace: planner plan failed: %s", e)
 
 
-def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int | None) -> None:
-    """One queue job of a plan: which printer the planner gave it, and why that one."""
+def planner_job(
+    item: Any,
+    plate: Any,
+    outcome: str,
+    label: str,
+    product_id: int | None,
+    priority_orders: Iterable[int] | None = None,
+) -> None:
+    """One queue job of a plan: which printer the planner gave it, and why that one.
+
+    ``priority_orders``: the priority orders it prints for (products.py, "priority
+    orders"): it went to the front of the queue for them, which the decision's code
+    (``priority_order``) and summary say; its printer's reason stays on the candidate.
+    """
     try:
         code = _plate_code(plate)
         detail = _plate_detail(plate)
+        priority = sorted(priority_orders or ())
         decision = Decision(
             kind=KIND_PLANNER_JOB,
             source=SOURCE_PLANNER,
@@ -1056,7 +1070,7 @@ def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int
             library_file_id=getattr(item, "library_file_id", None),
         )
         decision.candidate(plate.printer_id, f"printer #{plate.printer_id}", "planned", code, **detail)
-        decision.note(product=product_id, pinned=bool(plate.pinned) or None)
+        decision.note(product=product_id, pinned=bool(plate.pinned) or None, priority_orders=priority or None)
         why = {
             "pinned": "prints matched parts, stays on this printer",
             "preferred": "the printer someone prefers for it",
@@ -1069,10 +1083,13 @@ def planner_job(item: Any, plate: Any, outcome: str, label: str, product_id: int
         }.get(code)
         if why is None and plate.overruled:
             why = f"preferred printer #{plate.preferred} overruled ({plate.overruled})"
+        first = (
+            f"; front of the queue: prints for priority order(s) #{', #'.join(map(str, priority))}" if priority else ""
+        )
         decision.finish(
             outcome,
-            code,
-            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)}; {why}",
+            "priority_order" if priority else code,
+            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)}; {why}{first}",
         )
     except Exception as e:
         logger.debug("decision trace: planner job failed: %s", e)

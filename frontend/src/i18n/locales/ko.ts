@@ -9392,6 +9392,7 @@ export default {
       dayAfter: '모레',
     },
     section: {
+      priority: '우선',
       today: '오늘',
       tomorrow: '내일',
       dayAfter: '모레',
@@ -9399,6 +9400,13 @@ export default {
       allegroNoDate: 'Allegro · 발송 기한 없음',
       shop: '쇼핑몰 · 오래된 순',
       packed: '포장됨',
+    },
+    priority: {
+      label: '우선',
+      hint: '인쇄 대기열 맨 앞으로',
+      toggleLabel: '주문 {{label}} 우선',
+      toastOn: '우선: {{label}}이(가) 인쇄 대기열 맨 앞으로 갑니다.',
+      toastOff: '우선 해제: {{label}}이(가) 대기열의 제자리로 돌아갑니다.',
     },
     column: {
       when: '발송 기한',

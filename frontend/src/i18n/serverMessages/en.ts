@@ -306,6 +306,7 @@ export default {
       overruled_earlier: 'preferred printer would finish much later',
       tag_priority: 'the printer its tags give priority',
       tag_priority_overruled: 'priority printer would finish much later',
+      priority_order: 'priority order: to the front of the queue',
       overruled_filament: 'preferred printer needs a spool change',
       overruled_unavailable: 'preferred printer cannot print it now',
       cheapest: 'cheapest plates',

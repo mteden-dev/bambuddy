@@ -296,6 +296,9 @@ class BaseOrderOut(AlsoReplanned):
     partial: bool = False
     # Every product order is done: the order can be packed.
     ready: bool = False
+    # Marked priority: its plates go to the front of the print queue, ahead of every other
+    # order's whatever its source or due date (kept on a waiting order, applied when sent).
+    priority: bool = False
 
 
 async def _sliced_parts(db: AsyncSession) -> set[int]:
@@ -460,6 +463,7 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                 held=svc.held_products(row),
                 on_hand=svc.on_hand_parts(row),
                 ready=_ready(row, skus, wanted, live),
+                priority=bool(row.priority),
             )
         )
     return result
@@ -610,15 +614,18 @@ async def list_orders(
     ones sent to print only in part (``partial``), which ``accepted`` leaves
     out: some of their lines still wait for their Print.
 
-    Open, waiting and accepted ones come in the order they are to be made: by
-    ship-by deadline (today and tomorrow first, then the day after, then
-    later), then the ones without one (a shop's) oldest first. Ready ones the
-    same, then the packed ones, newest first. The rest newest first.
+    Open, waiting and accepted ones come in the order they are to be made: the
+    ones marked priority first, then by ship-by deadline (today and tomorrow
+    first, then the day after, then later), then the ones without one (a
+    shop's) oldest first (the priority ones among themselves the same way).
+    Ready ones by ship-by deadline the same, then the packed ones, newest
+    first. The rest newest first.
     """
     if state == "ready":
         return await _ready_list(db, source)
     if state in _MAKING:
         query = select(BaseOrder).order_by(
+            BaseOrder.priority.desc(),
             BaseOrder.ship_by.asc().nulls_last(),
             BaseOrder.date_confirmed.asc().nulls_last(),
             BaseOrder.order_id.asc(),
@@ -695,10 +702,12 @@ async def _get_order(db: AsyncSession, order_id: int) -> BaseOrder:
     return row
 
 
-async def _replan(db: AsyncSession, product_ids: set[int]) -> product_service.PassOutcome | None:
+async def _replan(
+    db: AsyncSession, product_ids: set[int], *, reposition: bool = False
+) -> product_service.PassOutcome | None:
     if not product_ids:
         return None
-    return await svc.replan_products(db, product_ids, await svc.read_config(db))
+    return await svc.replan_products(db, product_ids, await svc.read_config(db), reposition=reposition)
 
 
 async def _announce(done: product_service.PassOutcome | None) -> None:
@@ -745,6 +754,9 @@ class AcceptIn(BaseModel):
     start: list[str] | None = Field(None, min_length=1, max_length=100)
     # Send every line (an order sent in part: the rest of it).
     start_rest: bool = False
+    # Mark it priority (or not) as it is sent: its plates go to the front of the print queue.
+    # Without it the mark stays as it is (``PUT /orders/{id}/priority``).
+    priority: bool | None = None
 
 
 def _choices(products: list[AcceptProduct] | None) -> list[svc.ProductChoice] | None:
@@ -784,7 +796,8 @@ async def accept_order(
     whether their product is sliced yet or not: a product with no plates gets
     its order and prints once it has plates, a line no product is mapped to
     once its SKU is mapped. ``start_rest`` sends every line. Without either,
-    what was sent stays as it was (all of a waiting order).
+    what was sent stays as it was (all of a waiting order). ``priority`` marks
+    it priority (or not) as it is sent, as ``PUT /orders/{id}/priority`` does.
     """
     choices = _choices(data.products) if data is not None else None
     lines = _line_choices(data.lines) if data is not None else None
@@ -798,14 +811,54 @@ async def accept_order(
             raise HTTPException(409, "The order was cancelled in Base")
         if svc.is_packed(row):
             raise HTTPException(409, "The order is packed in Base: nothing to print for it")
+        # Taken off as it is sent again: its plates leave their places up front.
+        unmarked = bool(data is not None and data.priority is False and row.priority and row.state == "accepted")
+        if data is not None and data.priority is not None:
+            # Before the product orders are made or matched: they follow it.
+            row.priority = data.priority
         try:
             changed = await svc.accept(db, row, choices, lines, start=start, start_rest=start_rest)
         except ValueError as exc:
             # Undone before the next save on the order goes ahead.
             await db.rollback()
             raise HTTPException(400, str(exc)) from exc
-        done = await _replan(db, changed)
+        done = await _replan(db, changed, reposition=unmarked)
         await db.commit()
+    await _announce(done)
+    return await _order_answer(db, order_id, done)
+
+
+class PriorityIn(BaseModel):
+    priority: bool
+
+
+@router.put("/orders/{order_id}/priority", response_model=BaseOrderOut)
+async def set_order_priority(
+    order_id: int,
+    data: PriorityIn,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+):
+    """Mark an order priority ("this one first"), or not: its plates go to the front of the print
+    queue, ahead of every other order's whatever its source (Allegro, the shop) or due date.
+
+    A waiting (or skipped) order keeps the mark and is planned so once it is sent; an order in
+    production is planned again at once, its plates moved up the queue (a print under way is
+    never stopped), or, taken off, back where its due date puts them. Several priority orders
+    are made in the usual order among themselves: the soonest ship-by first, then the oldest.
+    Jobs queued or moved by hand keep their places.
+    """
+    async with svc.order_lock(order_id):
+        row = await _get_order(db, order_id)
+        if row.state == "cancelled":
+            raise HTTPException(409, "The order was cancelled in Base")
+        if svc.is_packed(row):
+            raise HTTPException(409, "The order is packed in Base: nothing to print for it")
+        done = None
+        if bool(row.priority) != data.priority:
+            changed = await svc.set_priority(db, row, data.priority)
+            done = await _replan(db, changed, reposition=not data.priority)
+            await db.commit()
     await _announce(done)
     return await _order_answer(db, order_id, done)
 

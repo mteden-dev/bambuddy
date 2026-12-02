@@ -9822,6 +9822,7 @@ export default {
       dayAfter: 'day after tomorrow',
     },
     section: {
+      priority: 'Priority',
       today: 'Today',
       tomorrow: 'Tomorrow',
       dayAfter: 'Day after tomorrow',
@@ -9829,6 +9830,13 @@ export default {
       allegroNoDate: 'Allegro · no ship date',
       shop: 'Shop · oldest first',
       packed: 'Packed',
+    },
+    priority: {
+      label: 'Priority',
+      hint: 'to the front of the print queue',
+      toggleLabel: 'Priority for order {{label}}',
+      toastOn: 'Priority: {{label}} goes to the front of the print queue.',
+      toastOff: 'No priority: {{label}} goes back to its place in the queue.',
     },
     column: {
       when: 'Ship by',

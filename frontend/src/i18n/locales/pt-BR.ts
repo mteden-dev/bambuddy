@@ -9754,6 +9754,7 @@ export default {
       dayAfter: 'depois de amanhã',
     },
     section: {
+      priority: 'Prioridade',
       today: 'Hoje',
       tomorrow: 'Amanhã',
       dayAfter: 'Depois de amanhã',
@@ -9761,6 +9762,13 @@ export default {
       allegroNoDate: 'Allegro · sem prazo de envio',
       shop: 'Loja · mais antigos primeiro',
       packed: 'Embalados',
+    },
+    priority: {
+      label: 'Prioridade',
+      hint: 'para o início da fila de impressão',
+      toggleLabel: 'Prioridade para o pedido {{label}}',
+      toastOn: 'Prioridade: {{label}} vai para o início da fila de impressão.',
+      toastOff: 'Sem prioridade: {{label}} volta ao seu lugar na fila.',
     },
     column: {
       when: 'Envio',
