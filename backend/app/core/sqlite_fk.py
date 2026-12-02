@@ -87,6 +87,7 @@ APPLIED: frozenset[tuple[str, str]] = frozenset(
         ("custom_product_job_products", "job_id"),
         ("custom_product_job_products", "product_id"),
         ("custom_product_stock", "part_id"),
+        ("custom_product_shelf", "part_id"),
         ("custom_product_skus", "product_id"),
         # print_batches
         ("print_batch_plates", "batch_id"),
@@ -154,6 +155,7 @@ APPLIED: frozenset[tuple[str, str]] = frozenset(
         ("custom_products", "created_by_id"),  # fork: products
         ("custom_product_orders", "created_by_id"),
         ("custom_product_stock", "created_by_id"),
+        ("custom_product_shelf", "created_by_id"),
         ("file_variant_groups", "created_by_id"),
         ("library_files", "created_by_id"),
         ("library_folders", "created_by_id"),

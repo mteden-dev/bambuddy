@@ -6,9 +6,11 @@ A product is parts; its plates are sliced files that print pieces of them
 
 - **Stock** is what finished jobs printed, per part and per printer, plus
   corrections, minus what done orders took. Open orders share it in order
-  (priority orders first, then due date, then when they came in); an order is
-  done the moment its parts are all there, and takes them out of stock. A
-  plate printed by hand counts
+  (priority orders first, then due date, then when they came in), less what
+  is on the **shelf** (see "the shelf" below: what no order counted when a new
+  one came in, corrected by hand, given back), which an order counts only once
+  someone marks it as had for it; an order is done the moment its parts
+  are all there, and takes them out of stock. A plate printed by hand counts
   only when the settings say so (``ProductJob.counted``): otherwise it shows,
   but its pieces are neither stock nor coming, and the orders print in full.
 - **Jobs** the planner made are ordinary queue jobs with a row here. A job
@@ -74,6 +76,7 @@ from backend.app.models.products import (
     ProductPart,
     ProductPlate,
     ProductPlatePart,
+    ProductShelfMove,
     ProductStockAdjustment,
 )
 from backend.app.models.settings import Settings
@@ -892,6 +895,396 @@ async def complete_ready_orders(db: AsyncSession, product: Product, pool: planne
     return completed
 
 
+# --- the shelf ---------------------------------------------------------------------
+#
+# What open orders take from stock by themselves is only what the plan made for
+# them (a part printed before the rest of its box, a plate that printed for
+# several orders) and what was marked as had for one. Everything else in stock
+# is on the shelf (ProductShelfMove): pieces no order counted when a new one
+# came in, the product's stock corrected by hand, boxes a withdrawn order gave
+# back. An order counts shelf pieces only when someone marks them as had for it
+# (a Base order's "I have it"); a mark takes them off the shelf before it counts
+# pieces from elsewhere, so nothing is counted twice.
+
+SHELF_SURPLUS = "surplus"  # no open order counted them when a new order came in
+SHELF_CORRECTION = "correction"  # the product's stock corrected or moved by hand
+SHELF_RETURNED = "returned"  # a withdrawn or cancelled order's done boxes
+SHELF_RECLAIM = "reclaim"  # taken back by the order that returned them, sent again
+SHELF_TAKE = "take"  # marked as had for an order, off the shelf
+SHELF_GIVE_BACK = "give_back"  # such a mark taken back
+SHELF_RELEASE = "release"  # an order's "I have it" lowered below what it counted
+SHELF_LOST = "lost"  # the shelf held more than the stock (pieces found bad)
+
+
+def pool_minus(pool: planner.Pool, less: planner.Pool) -> planner.Pool:
+    result = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
+    for part_id, by_printer in less.items():
+        for printer_id, n in by_printer.items():
+            planner.pool_add(result, printer_id, ((part_id, -n),))
+    return result
+
+
+def pool_plus(pool: planner.Pool, more: planner.Pool) -> planner.Pool:
+    result = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
+    for part_id, by_printer in more.items():
+        for printer_id, n in by_printer.items():
+            planner.pool_add(result, printer_id, ((part_id, n),))
+    return result
+
+
+def pool_total(pool: planner.Pool, part_id: int) -> int:
+    return sum(n for n in pool.get(part_id, {}).values() if n > 0)
+
+
+async def stored_shelf(db: AsyncSession, product: Product) -> planner.Pool:
+    """The sum of the product's shelf moves, per part and printer (may be off the stock: see ``stock_split``)."""
+    part_ids = {p.id for p in product.parts}
+    pool: planner.Pool = {}
+    if not part_ids:
+        return pool
+    rows = await db.execute(
+        select(ProductShelfMove.part_id, ProductShelfMove.printer_id, func.sum(ProductShelfMove.delta))
+        .where(ProductShelfMove.part_id.in_(part_ids))
+        .group_by(ProductShelfMove.part_id, ProductShelfMove.printer_id)
+    )
+    for part_id, printer_id, n in rows.all():
+        planner.pool_add(pool, printer_id or planner.UNKNOWN_PRINTER, ((part_id, int(n or 0)),))
+    return pool
+
+
+@dataclass
+class StockSplit:
+    """A product's stock, and how it splits between the shelf and the open orders."""
+
+    stock: planner.Pool
+    # On the shelf: the moves' sum, never below zero nor above the stock there.
+    shelf: planner.Pool
+    # The rest, which the open orders share.
+    orders: planner.Pool
+    # The stock less every piece the moves put on the shelf: below zero where the
+    # shelf holds more than the stock (a piece found bad), which reopens a done order.
+    raw: planner.Pool
+
+
+async def stock_split(db: AsyncSession, product: Product) -> StockSplit:
+    stock = await stock_pool(db, product)
+    stored = await stored_shelf(db, product)
+    shelf: planner.Pool = {}
+    over: planner.Pool = {}
+    for part_id, by_printer in stored.items():
+        for printer_id, n in by_printer.items():
+            there = max(0, stock.get(part_id, {}).get(printer_id, 0))
+            planner.pool_add(shelf, printer_id, ((part_id, min(max(0, n), there)),))
+            planner.pool_add(over, printer_id, ((part_id, max(0, n)),))
+    return StockSplit(stock=stock, shelf=shelf, orders=pool_minus(stock, shelf), raw=pool_minus(stock, over))
+
+
+async def order_pool(db: AsyncSession, product: Product) -> planner.Pool:
+    """The pieces in stock the open orders share (as ``stock_pool`` has them): the stock less the shelf."""
+    return (await stock_split(db, product)).orders
+
+
+async def plan_printers(db: AsyncSession, product: Product) -> set[int]:
+    """The printers a product's waiting or printing jobs are on: the pieces there are the ones its plan pairs with."""
+    return {job.printer_id for job in await active_jobs(db, product.id) if job.printer_id is not None}
+
+
+def holdings(
+    specs: list[planner.PartSpec], pool: planner.Pool, orders: list[ProductOrder], prefer: set[int] | None = None
+) -> tuple[dict[int, planner.Pool], planner.Pool]:
+    """What each open order counts of ``pool``, by printer, and what none counts.
+
+    An order counts its whole products (as ``planner.allocate`` hands them out)
+    and the pieces of the parts it is still short of. Those are taken from
+    printers in ``prefer`` first (the plan pairs with them), then where most
+    are, pieces of no known printer last. ``orders`` in the order they share the
+    stock.
+    """
+    prefer = prefer or set()
+    allocation = planner.allocate(specs, pool, needs_of(orders))
+    free = {part_id: dict(by_printer) for part_id, by_printer in allocation.left.items()}
+    held: dict[int, planner.Pool] = {
+        o.id: {part_id: dict(by_printer) for part_id, by_printer in allocation.taken.get(o.id, {}).items()}
+        for o in orders
+    }
+    for order in orders:
+        for spec in specs:
+            more = allocation.pieces[order.id][spec.id] - allocation.units[order.id] * spec.per_unit
+            holding = free.get(spec.id, {})
+            ranked = sorted(
+                holding,
+                key=lambda r: (r == planner.UNKNOWN_PRINTER, r not in prefer, -holding[r], r),  # noqa: B023
+            )
+            for printer_id in ranked:
+                if more <= 0:
+                    break
+                n = min(max(0, holding[printer_id]), more)
+                if n > 0:
+                    holding[printer_id] -= n
+                    planner.pool_add(held[order.id], printer_id, ((spec.id, n),))
+                    more -= n
+    left = {
+        part_id: {r: n for r, n in by_printer.items() if n > 0}
+        for part_id, by_printer in free.items()
+        if any(n > 0 for n in by_printer.values())
+    }
+    return held, left
+
+
+def _less_reserved(free: planner.Pool, reserved: dict[int, int]) -> planner.Pool:
+    """``free`` less pieces marked as had for orders that have no product order to count them yet."""
+    result = {part_id: dict(by_printer) for part_id, by_printer in free.items()}
+    for part_id, n in reserved.items():
+        holding = result.get(part_id, {})
+        for printer_id in sorted(holding, key=lambda r: (r != planner.UNKNOWN_PRINTER, holding[r], r)):
+            k = min(holding[printer_id], n)
+            holding[printer_id] -= k
+            n -= k
+    return {part_id: {r: n for r, n in by.items() if n > 0} for part_id, by in result.items() if any(by.values())}
+
+
+async def _free(db: AsyncSession, product: Product, split: StockSplit) -> planner.Pool:
+    """What of the open orders' share no order counts, nor is marked for a Base order waiting to count it."""
+    from backend.app.services.base_sync import marks_without_order
+
+    _, free = holdings(
+        part_specs(product), split.orders, await open_orders(db, product.id), await plan_printers(db, product)
+    )
+    return _less_reserved(free, await marks_without_order(db, product))
+
+
+async def shelf_now(db: AsyncSession, product: Product, split: StockSplit | None = None) -> planner.Pool:
+    """The product's shelf as it stands: the shelf, and what no open order counts (set aside when the next one comes)."""
+    split = split or await stock_split(db, product)
+    return pool_plus(split.shelf, await _free(db, product, split))
+
+
+def _shelf_move(
+    db: AsyncSession,
+    part_id: int,
+    printer_id: int,
+    delta: int,
+    kind: str,
+    *,
+    base_order_id: int | None = None,
+    note: str | None = None,
+    actor_id: int | None = None,
+) -> None:
+    if delta:
+        db.add(
+            ProductShelfMove(
+                part_id=part_id,
+                printer_id=printer_id or None,
+                delta=delta,
+                kind=kind,
+                base_order_id=base_order_id,
+                note=(note or "")[:255] or None,
+                created_by_id=actor_id,
+            )
+        )
+
+
+async def shelve_free(db: AsyncSession, product: Product, note: str | None = None) -> planner.Pool:
+    """Put on the shelf what no open order counts, before a new order comes in: it is not that order's.
+
+    Returns what went there. The caller commits.
+    """
+    await db.flush()
+    await settle_shelf(db, product)
+    free = await _free(db, product, await stock_split(db, product))
+    for part_id, by_printer in free.items():
+        for printer_id, n in by_printer.items():
+            _shelf_move(db, part_id, printer_id, n, SHELF_SURPLUS, note=note)
+    await db.flush()
+    if free:
+        logger.info("[PRODUCTS] Product %s: on the shelf before a new order: %s", product.id, free)
+    return free
+
+
+async def settle_shelf(db: AsyncSession, product: Product) -> None:
+    """Moves that bring the shelf of each part and printer back between zero and the stock there."""
+    stock = await stock_pool(db, product)
+    for part_id, by_printer in (await stored_shelf(db, product)).items():
+        for printer_id, n in by_printer.items():
+            target = min(max(0, n), max(0, stock.get(part_id, {}).get(printer_id, 0)))
+            _shelf_move(db, part_id, printer_id, target - n, SHELF_LOST)
+    await db.flush()
+
+
+async def take_from_shelf(
+    db: AsyncSession, product: Product, part_id: int, n: int, *, base_order_id: int | None, note: str | None
+) -> int:
+    """Take up to ``n`` pieces of a part off the shelf for a Base order (marked as had); returns how many there were.
+
+    Pieces of no known printer first (they pair with any), then where most are.
+    """
+    if n <= 0:
+        return 0
+    holding = (await stock_split(db, product)).shelf.get(part_id, {})
+    taken = 0
+    for printer_id in sorted(holding, key=lambda r: (r != planner.UNKNOWN_PRINTER, -holding[r], r)):
+        k = min(max(0, holding[printer_id]), n - taken)
+        if k > 0:
+            _shelf_move(db, part_id, printer_id, -k, SHELF_TAKE, base_order_id=base_order_id, note=note)
+            taken += k
+    await db.flush()
+    return taken
+
+
+async def _order_moves(db: AsyncSession, base_order_id: int, kinds: tuple[str, ...]) -> planner.Pool:
+    rows = await db.execute(
+        select(ProductShelfMove.part_id, ProductShelfMove.printer_id, func.sum(ProductShelfMove.delta))
+        .where(ProductShelfMove.base_order_id == base_order_id, ProductShelfMove.kind.in_(kinds))
+        .group_by(ProductShelfMove.part_id, ProductShelfMove.printer_id)
+    )
+    pool: planner.Pool = {}
+    for part_id, printer_id, n in rows.all():
+        planner.pool_add(pool, printer_id or planner.UNKNOWN_PRINTER, ((part_id, int(n or 0)),))
+    return pool
+
+
+async def taken_for(db: AsyncSession, base_order_id: int) -> planner.Pool:
+    """The pieces a Base order's marks took off the shelf and still has, by part and printer."""
+    moves = await _order_moves(db, base_order_id, (SHELF_TAKE, SHELF_GIVE_BACK))
+    return {part_id: {r: -n for r, n in by.items() if n < 0} for part_id, by in moves.items()}
+
+
+async def give_back(db: AsyncSession, part_id: int, n: int, *, base_order_id: int, note: str | None) -> int:
+    """Put back on the shelf up to ``n`` pieces of a part a Base order's marks took from it; returns how many."""
+    if n <= 0:
+        return 0
+    held = (await taken_for(db, base_order_id)).get(part_id, {})
+    back = 0
+    for printer_id in sorted(held, key=lambda r: (-held[r], r)):
+        k = min(held[printer_id], n - back)
+        if k > 0:
+            _shelf_move(db, part_id, printer_id, k, SHELF_GIVE_BACK, base_order_id=base_order_id, note=note)
+            back += k
+    await db.flush()
+    return back
+
+
+async def release_to_shelf(
+    db: AsyncSession,
+    product: Product,
+    product_order: ProductOrder,
+    part_id: int,
+    n: int,
+    *,
+    base_order_id: int | None,
+    note: str | None,
+) -> int:
+    """Put on the shelf up to ``n`` pieces of a part an open order counts: it no longer has them; returns how many.
+
+    The plan prints them for it again. Pieces the plan pairs with go last.
+    """
+    if n <= 0:
+        return 0
+    split = await stock_split(db, product)
+    prefer = await plan_printers(db, product)
+    held, _ = holdings(part_specs(product), split.orders, await open_orders(db, product.id), prefer)
+    mine = held.get(product_order.id, {}).get(part_id, {})
+    released = 0
+    for printer_id in sorted(mine, key=lambda r: (r in prefer, r != planner.UNKNOWN_PRINTER, mine[r], r)):
+        k = min(max(0, mine[printer_id]), n - released)
+        if k > 0:
+            _shelf_move(db, part_id, printer_id, k, SHELF_RELEASE, base_order_id=base_order_id, note=note)
+            released += k
+    await db.flush()
+    return released
+
+
+def shelve_returned(db: AsyncSession, order: ProductOrder, *, base_order_id: int | None, note: str | None) -> None:
+    """A done order cancelled before it left: the pieces it took (its boxes) go on the shelf."""
+    for part_key, by_printer in (order.consumed or {}).items():
+        for printer_key, n in (by_printer or {}).items():
+            try:
+                part_id, printer_id, count = int(part_key), int(printer_key), int(n)
+            except (TypeError, ValueError):
+                continue
+            if count > 0:
+                _shelf_move(db, part_id, printer_id, count, SHELF_RETURNED, base_order_id=base_order_id, note=note)
+
+
+async def reclaim_returned(db: AsyncSession, product: Product, base_order_id: int, note: str | None) -> int:
+    """Take back off the shelf the boxes a Base order returned there, as far as they still are; returns the pieces."""
+    returned = await _order_moves(db, base_order_id, (SHELF_RETURNED, SHELF_RECLAIM))
+    part_ids = {p.id for p in product.parts}
+    shelf = (await stock_split(db, product)).shelf
+    taken = 0
+    for part_id, by_printer in returned.items():
+        if part_id not in part_ids:
+            continue
+        for printer_id, n in by_printer.items():
+            k = min(n, max(0, shelf.get(part_id, {}).get(printer_id, 0)))
+            if k > 0:
+                _shelf_move(db, part_id, printer_id, -k, SHELF_RECLAIM, base_order_id=base_order_id, note=note)
+                taken += k
+    await db.flush()
+    return taken
+
+
+async def correct_stock(
+    db: AsyncSession,
+    product: Product,
+    part_id: int,
+    printer_id: int | None,
+    delta: int,
+    *,
+    note: str | None,
+    actor_id: int | None,
+) -> None:
+    """A correction of the product's stock, made on the product: it is the shelf's.
+
+    Pieces found go on the shelf (an order takes them only once marked for it);
+    pieces thrown away come off the shelf first, then off what the orders count.
+    The caller replans and commits.
+    """
+    cell = printer_id or planner.UNKNOWN_PRINTER
+    on_shelf = max(0, (await stock_split(db, product)).shelf.get(part_id, {}).get(cell, 0))
+    db.add(
+        ProductStockAdjustment(
+            part_id=part_id, printer_id=printer_id or None, delta=delta, note=note, created_by_id=actor_id
+        )
+    )
+    shelf_delta = delta if delta > 0 else -min(-delta, on_shelf)
+    _shelf_move(db, part_id, cell, shelf_delta, SHELF_CORRECTION, note=note, actor_id=actor_id)
+    await db.flush()
+
+
+async def move_stock_pieces(
+    db: AsyncSession,
+    product: Product,
+    part_id: int,
+    source: int,
+    target: int,
+    pieces: int,
+    *,
+    note: str,
+    actor_id: int | None,
+) -> None:
+    """Count pieces of a part as made on another printer: what the orders count there first, then shelf pieces.
+
+    The caller checks there are as many and replans.
+    """
+    split = await stock_split(db, product)
+    for_orders = max(0, split.orders.get(part_id, {}).get(source, 0))
+    from_shelf = min(max(0, pieces - for_orders), max(0, split.shelf.get(part_id, {}).get(source, 0)))
+    db.add(
+        ProductStockAdjustment(
+            part_id=part_id, printer_id=source or None, delta=-pieces, note=note, created_by_id=actor_id
+        )
+    )
+    db.add(
+        ProductStockAdjustment(
+            part_id=part_id, printer_id=target or None, delta=pieces, note=note, created_by_id=actor_id
+        )
+    )
+    _shelf_move(db, part_id, source, -from_shelf, SHELF_CORRECTION, note=note, actor_id=actor_id)
+    _shelf_move(db, part_id, target, from_shelf, SHELF_CORRECTION, note=note, actor_id=actor_id)
+    await db.flush()
+
+
 # --- which orders a job prints for ---------------------------------------------------
 
 
@@ -1079,7 +1472,7 @@ async def order_tags(db: AsyncSession) -> tuple[dict[int, JobOrders], dict[int, 
             key=lambda j: (j.status != "printing", positions.get(j.queue_item_id or -1, 10**9), j.id),
         )
         serving = serve_in_order(
-            specs, await stock_pool(db, product), orders, [job_pieces(job, part_ids) for job in own]
+            specs, await order_pool(db, product), orders, [job_pieces(job, part_ids) for job in own]
         )
         for job, served_orders in zip(own, serving, strict=True):
             served = [tags[order.id] for order in served_orders]
@@ -1296,7 +1689,10 @@ async def check_job(
     await db.flush()
     reopened = []
     for product in products:
-        reopened += await reopen_short_orders(db, product, await stock_pool(db, product))
+        # Below zero where a bad piece leaves the shelf holding more than the stock:
+        # a done order gives the piece up first, the shelf keeps what it holds.
+        reopened += await reopen_short_orders(db, product, (await stock_split(db, product)).raw)
+        await settle_shelf(db, product)
     return reopened
 
 
@@ -1453,7 +1849,7 @@ async def reprint_job(
 
 
 async def refresh_product(db: AsyncSession, product: Product) -> tuple[planner.Pool, list[ProductJob]]:
-    """Follow the queue and close finished orders; returns the stock and the jobs that just failed.
+    """Follow the queue and close finished orders; returns the open orders' stock and the jobs that just failed.
 
     A job of a plate shared with other products may have finished their orders too.
     """
@@ -1461,13 +1857,13 @@ async def refresh_product(db: AsyncSession, product: Product) -> tuple[planner.P
     jobs = await active_jobs(db, product.id)
     failed = await sync_jobs(db, jobs)
     await db.flush()
-    pool = await stock_pool(db, product)
+    pool = await order_pool(db, product)
     await complete_ready_orders(db, product, pool)
     others = {pid for pids in (await job_products(db, jobs)).values() for pid in pids} - {product.id}
     for other_id in sorted(others):
         other = await load_product(db, other_id)
         if other is not None:
-            await complete_ready_orders(db, other, await stock_pool(db, other))
+            await complete_ready_orders(db, other, await order_pool(db, other))
     return pool, failed
 
 
@@ -1984,7 +2380,7 @@ async def _replan_once(
     pool: planner.Pool = {}
     orders: list[ProductOrder] = []
     for product in products:
-        own_pool = await stock_pool(db, product)
+        own_pool = await order_pool(db, product)
         await complete_ready_orders(db, product, own_pool)
         pool |= own_pool
         orders += await open_orders(db, product.id)
@@ -2976,7 +3372,7 @@ async def after_queue_items_changed(db: AsyncSession, queue_item_ids: list[int])
     for product_id in sorted({pid for pids in printing_for.values() for pid in pids}):
         product = await load_product(db, product_id)
         if product is not None:
-            await complete_ready_orders(db, product, await stock_pool(db, product))
+            await complete_ready_orders(db, product, await order_pool(db, product))
     # A print stopped part way (Stop in the queue, cancelled on the printer)
     # made no pieces either: its orders are short just the same.
     stopped = [

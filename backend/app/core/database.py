@@ -406,6 +406,7 @@ NON_FK_ID_REFERENCES: dict[str, tuple[tuple[str, str], ...]] = {
         ("custom_product_jobs", "planned_printer_id"),
         ("custom_product_jobs", "preferred_printer_id"),
         ("custom_product_stock", "printer_id"),
+        ("custom_product_shelf", "printer_id"),
         ("custom_decision_traces", "printer_id"),  # fork: the queue's decision trace is history too
     ),
     "api_keys": (("auth_ephemeral_tokens", "api_key_id"),),

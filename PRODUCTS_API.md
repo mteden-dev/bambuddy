@@ -279,7 +279,10 @@ curl -s -X POST "$BB/products/7/stock/move" -H "X-API-Key: $KEY" -H 'Content-Typ
 ```
 
 Obie operacje przeliczają plan. Korekta bez `printer_id` to sztuki bez drukarki: łączą się w komplet
-z sztukami z dowolnej drukarki (np. luźna góra plus dół wydrukowany gdziekolwiek).
+z sztukami z dowolnej drukarki (np. luźna góra plus dół wydrukowany gdziekolwiek). Korekta trafia na
+półkę (`stock[].shelf`): żadne zamówienie nie bierze jej samo, tylko gdy ktoś zaznaczy ją w zamówieniu
+jako „mam” (`have`); ujemna zdejmuje najpierw z półki. Przeniesienie bierze najpierw sztuki, które
+liczą zamówienia, potem z półki (półka idzie za nimi).
 
 ## Kontrola jakości
 
@@ -345,15 +348,22 @@ i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuj
   produktu na każdy produkt (`external_source` `base`, `external_ref` `"<order_id>/<product_id>"`)
   i przelicza plan. Bez treści drukuje wszystko; z `products` wybiera pozycja po pozycji:
   `units` to ile sztuk produktu drukować (reszta trafia do `held` zamówienia i zostaje
-  niedrukowana także po zmianach w Base), `have` to części, które już są (idą do stanu jako
-  sztuki bez drukarki, więc drukuje się tylko reszta). `have` to stan na całe zamówienie, nie
-  dokładka: zamówienie pamięta go (`on_hand`) i kolejna zmiana dokłada lub odejmuje tylko różnicę.
+  niedrukowana także po zmianach w Base), `have` to części, które już są (zdejmowane najpierw z
+  półki produktu, reszta idzie do stanu jako sztuki bez drukarki, więc drukuje się tylko reszta).
+  `have` to stan na całe zamówienie, nie dokładka: zamówienie pamięta oznaczone (`on_hand`) i
+  kolejna zmiana dokłada lub odejmuje tylko różnicę. Na zatwierdzonym zamówieniu `have` to
+  wszystko, co się dla niego liczy (także wydrukowane): mniej oddaje najpierw oznaczenia, potem
+  sztuki na półkę i plan je dodrukowuje; z `had` (co było na ekranie) liczy się tylko różnica.
+  Półka (`shelf` zamówienia: część -> sztuki, `shelf` przy stanie produktu) to stan, którego
+  żadne zamówienie nie bierze samo: korekty stanu, to, czego nikt nie liczył, gdy przyszło nowe
+  zamówienie, i zwrócone pudełka.
   To samo wywołanie na zatwierdzonym zamówieniu zmienia wybór (`units: 0` anuluje zamówienie
   produktu). `POST /base-sync/orders/{order_id}/reset` cofa przyjęcie albo pominięcie (zamówienie
-  znowu czeka, części „mam” wychodzą ze stanu, a to, co już było dla niego gotowe, wraca na stan).
+  znowu czeka, części „mam” wracają na półkę albo wychodzą ze stanu, a to, co już było dla niego
+  gotowe, wraca na półkę).
   `POST /base-sync/orders/{order_id}/skip` pomija czekające albo wycofuje zamówienie z produkcji;
-  z `{"return_done": true}` gotowe dla niego produkty wracają na stan (pudełka leżą na półce), a
-  ponowne `accept` cofa wycofanie. `POST /base-sync/orders/{order_id}/skip/preview` z tym samym
+  z `{"return_done": true}` gotowe dla niego produkty wracają na półkę, a ponowne `accept` cofa
+  wycofanie i bierze je z powrotem. `POST /base-sync/orders/{order_id}/skip/preview` z tym samym
   ciałem mówi, co by się stało, niczego nie zapisując: `removed` (czekające wydruki, które znikną),
   `added` (płyty dodane w zamian dla zamówień ze wspólnej płyty), `printing` (drukujące się dla
   niego, dokończą się), `to_stock` (części, które zostaną na stanie bez zamówienia) i `done`

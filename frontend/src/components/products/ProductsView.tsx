@@ -673,9 +673,18 @@ function ProductDetailPanel({ productId, canEdit, timeFormat, onEditOrder, onPla
                 >
                   {entry.pieces}× {partName(detail, entry.part_id)} ·{' '}
                   {entry.printer_id ? entry.printer_name ?? `#${entry.printer_id}` : t('products.unknownPrinter')}
+                  {(entry.shelf ?? 0) > 0 && (
+                    <span className="text-sky-700 dark:text-sky-300">
+                      {' · '}
+                      {t('products.stockOnShelf', { n: entry.shelf })}
+                    </span>
+                  )}
                 </span>
               ))}
             </div>
+          )}
+          {detail.stock.some((entry) => (entry.shelf ?? 0) > 0) && (
+            <p className="text-xs text-bambu-gray mt-2">{t('products.stockShelfHint')}</p>
           )}
           {detail.parts.some((p) => p.matched) && (
             <p className="text-xs text-bambu-gray mt-2 flex items-center gap-1">
