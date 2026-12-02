@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  Hourglass,
   ImageOff,
   Layers,
   Loader2,
@@ -66,6 +67,10 @@ interface OrderRowProps {
   onRequeue: () => void;
   /** Open the plates the plan prints for an order in production (a preferred printer per plate). */
   onPlates: () => void;
+  /** Its Print waits for confirmation: open the plates dialog again to confirm it. */
+  onContinuePrint?: () => void;
+  /** Its Print waits for confirmation: take it back (the order as it was). */
+  onCancelPrint?: () => void;
 }
 
 /** Allegro: an orange "A"; a shop: a bag. The account name says which Allegro account. */
@@ -491,6 +496,8 @@ export function OrderRow(props: OrderRowProps) {
     onWithdraw,
     onRequeue,
     onPlates,
+    onContinuePrint,
+    onCancelPrint,
   } = props;
   const { t } = useTranslation();
   const { data: ui } = useUiSettings();
@@ -514,7 +521,9 @@ export function OrderRow(props: OrderRowProps) {
   const waiting = order.state === 'new' || order.state === 'skipped';
   // Packed in Base: done, listed with the ready ones; nothing to do on it any more.
   const packedState = !!order.packed && (order.state === 'new' || order.state === 'accepted');
-  const act = canAct && !order.packed;
+  // Its Print waits for confirmation: nothing else is done to it until it is confirmed or cancelled.
+  const awaitingConfirm = !!order.awaiting_confirm;
+  const act = canAct && !order.packed && !awaitingConfirm;
   const missing = missingParts(order).length > 0;
   // Sent in part: some lines print, the rest waits for its Print (the order stays with the waiting ones).
   const toPrint = keysToPrint(order);
@@ -545,7 +554,7 @@ export function OrderRow(props: OrderRowProps) {
         className={`grid gap-3 ${ORDER_GRID} xl:items-start cursor-pointer`}
         onClick={(e) => {
           if ((e.target as HTMLElement).closest('button, a, input, select')) return;
-          if (hasParts) onToggle();
+          if (hasParts && !awaitingConfirm) onToggle();
         }}
       >
         <div className="flex items-center gap-2.5 xl:contents">
@@ -573,6 +582,19 @@ export function OrderRow(props: OrderRowProps) {
               {partial && (
                 <span className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
                   {t('baseSync.partialBadge', { sent: sentCount, total: toPrint.length })}
+                </span>
+              )}
+              {awaitingConfirm && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0"
+                  title={
+                    order.confirm_by
+                      ? t('baseSync.confirmPrint.awaitingHint', { time: shortWhen(order.confirm_by, timeFormat) })
+                      : undefined
+                  }
+                >
+                  <Hourglass aria-hidden="true" className="w-3 h-3" />
+                  {t('baseSync.confirmPrint.awaiting')}
                 </span>
               )}
               {showState && !production && (
@@ -626,6 +648,17 @@ export function OrderRow(props: OrderRowProps) {
           <ProgressCell order={order} partNames={partNames} />
         </div>
 
+        {canAct && awaitingConfirm && (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button size="sm" variant="ghost" className={TOUCH} onClick={onCancelPrint} disabled={busy}>
+              {t('baseSync.confirmPrint.cancelPrint')}
+            </Button>
+            <Button size="sm" className={TOUCH} onClick={onContinuePrint} disabled={busy}>
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              {t('baseSync.confirmPrint.continue')}
+            </Button>
+          </div>
+        )}
         {act && (
           <div className="flex flex-wrap justify-end gap-2">
             {/* Fork: waiting (kept for when it is sent) or in production (replans at once). */}
@@ -690,7 +723,7 @@ export function OrderRow(props: OrderRowProps) {
           </div>
         )}
       </div>
-      {expanded && hasParts && (
+      {expanded && hasParts && !awaitingConfirm && (
         <OrderPartsPanel
           order={order}
           canAct={act}

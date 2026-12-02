@@ -58,6 +58,8 @@
     { "text": "SKU not mapped", "key": "skuNotMapped" },
     { "text": "The order was cancelled in Base", "key": "orderCancelledInBase" },
     { "text": "The order is packed in Base: nothing to print for it", "key": "orderPackedInBase" },
+    { "text": "The order's print waits for confirmation: confirm or cancel it first", "key": "printAwaitsConfirm" },
+    { "text": "Nothing of the order waits for confirmation", "key": "nothingAwaitsConfirm" },
     { "text": "Only a waiting order keeps a draft; change an accepted one with accept", "key": "onlyWaitingKeepsDraft" },
     { "text": "Choose the Base statuses orders are taken from", "key": "chooseBaseStatuses" },
     { "pattern": "^Base answered HTTP (?<status>\\d+)$", "key": "baseHttp" },

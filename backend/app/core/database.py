@@ -6180,6 +6180,23 @@ async def _run_migrations(conn):
             conn,
             f"ALTER TABLE {table} ADD COLUMN priority BOOLEAN NOT NULL DEFAULT {'0' if is_sqlite() else 'FALSE'}",
         )
+    # Fork (Base sync): a Print waiting for its confirmation, and what its cancel puts back;
+    # the product orders and planner jobs that wait for it print nothing until then.
+    await _safe_execute(
+        conn,
+        f"ALTER TABLE custom_base_orders ADD COLUMN confirm_by {'DATETIME' if is_sqlite() else 'TIMESTAMP'}",
+    )
+    await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN unconfirmed JSON")
+    await _safe_execute(
+        conn,
+        "ALTER TABLE custom_product_orders ADD COLUMN awaiting_confirm BOOLEAN NOT NULL "
+        f"DEFAULT {'0' if is_sqlite() else 'FALSE'}",
+    )
+    await _safe_execute(
+        conn,
+        "ALTER TABLE custom_product_jobs ADD COLUMN awaiting_confirm BOOLEAN NOT NULL "
+        f"DEFAULT {'0' if is_sqlite() else 'FALSE'}",
+    )
     # Fork (queue): who reserved a job for a printer, the product planner or someone.
     await _safe_execute(conn, "ALTER TABLE custom_queue_reservations ADD COLUMN source VARCHAR(8)")
     # Fork (products): someone checked a finished job's pieces, and the bad ones.

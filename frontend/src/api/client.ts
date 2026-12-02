@@ -4934,6 +4934,13 @@ export interface BaseOrder {
    * theirs: listed with the waiting orders, never ready.
    */
   partial?: boolean;
+  /**
+   * Its Print waits for confirmation (accept with `hold`): nothing it added prints until
+   * confirmBaseOrderPrint; cancelBaseOrderPrint puts it back as it was. Listed (and answered)
+   * as it was before the Print; back to that by itself at `confirm_by` (UTC).
+   */
+  awaiting_confirm?: boolean;
+  confirm_by?: string | null;
   /** From accept, skip, reset and requeue (empty in the list and draft answers). */
   also_replanned?: PlanSideEffects['also_replanned'];
   plan_failed?: PlanSideEffects['plan_failed'];
@@ -5037,6 +5044,8 @@ export interface BaseOrderChoice {
   start_rest?: boolean;
   /** Mark it priority (or not) as it is sent; without it the mark stays as it is. */
   priority?: boolean;
+  /** The Print waits for its confirmation: planned, but nothing of it prints until confirmed. */
+  hold?: boolean;
 }
 
 /** Fork (products): a finished product job waiting to be checked. */
@@ -8448,6 +8457,12 @@ export const api = {
     request<BaseOrder>(`/base-sync/orders/${orderId}/stop`, { method: 'POST', body: JSON.stringify({ keys }) }),
   /** Undo sending or skipping: the order waits again. */
   resetBaseOrder: (orderId: number) => request<BaseOrder>(`/base-sync/orders/${orderId}/reset`, { method: 'POST' }),
+  /** Confirm a Print that waits for it (accept with `hold`): what it added prints now. */
+  confirmBaseOrderPrint: (orderId: number) =>
+    request<BaseOrder>(`/base-sync/orders/${orderId}/confirm`, { method: 'POST' }),
+  /** Cancel a Print that waits for its confirmation: the order is back exactly as it was. */
+  cancelBaseOrderPrint: (orderId: number) =>
+    request<BaseOrder>(`/base-sync/orders/${orderId}/cancel-print`, { method: 'POST' }),
   /** Save a choice on a waiting order without sending it ("I have the base"). */
   saveBaseOrderDraft: (orderId: number, data: BaseOrderChoice) =>
     request<BaseOrder>(`/base-sync/orders/${orderId}/draft`, { method: 'POST', body: JSON.stringify(data) }),

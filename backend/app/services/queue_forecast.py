@@ -43,6 +43,7 @@ from sqlalchemy.orm import selectinload
 from backend.app.core.printer_scope import PrinterScope, resolve_user_id_printer_scope
 from backend.app.models.print_queue import PrintQueueItem, PrintQueueVariant
 from backend.app.models.printer import Printer
+from backend.app.services import print_confirm
 from backend.app.services.start_stagger import is_stagger_reason
 from backend.app.utils.printer_models import is_gcode_compatible, normalize_printer_model
 
@@ -761,6 +762,8 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
     off_timeline: list[OffTimeline] = []
     held: list[ForecastJob] = []
     manual_start_from = turnaround.someone_there()[0]
+    # Fork (services/print_confirm): jobs waiting for their order's Print to be confirmed.
+    awaiting_confirm = await print_confirm.awaiting_item_ids(db)
     for item in pending:
         variant_models = tuple(v.target_model for v in item.variants if v.target_model)
         variants = _forecast_variants(item)
@@ -809,8 +812,11 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
 
         if item.manual_start:
             # Whatever else it waits for (filament to load, #1496/#2799), someone
-            # has to be there to press Start.
-            job.manual_start_from = manual_start_from
+            # has to be there to press Start. Fork: a job waiting for its order's
+            # Print to be confirmed is placed where the plan has it, as it will be
+            # once confirmed (the confirmation is now), and still never counts as
+            # what a printer starts by itself (``assign_on_clear``, ``take_on_clear``).
+            job.manual_start_from = now if item.id in awaiting_confirm else manual_start_from
         if item.dispatching_at is not None and item.printer_id is None:
             off_timeline.append(OffTimeline(item.id, "starting"))
         elif item.manual_start:

@@ -9664,6 +9664,18 @@ export default {
       more: '更多',
       loadFailed: '無法載入產品。',
     },
+    // Fork (Base sync): Print waits for its confirmation; nothing prints before it.
+    confirmPrint: {
+      hint: '確認之前不會列印任何東西。取消會讓訂單保持原樣。',
+      confirm: '確認列印',
+      noPlates: '目前無法規劃任何列印板（產品尚未切片，或沒有印表機能接）。確認後訂單仍會進入生產，一旦可以就會列印。',
+      awaiting: '等待確認列印',
+      awaitingHint: '列印尚未確認：不會列印任何東西。若不確認，訂單將在 {{time}} 回到等待狀態。',
+      continue: '繼續',
+      cancelPrint: '取消列印',
+      confirmed: '已確認 – 訂單進入生產。',
+      cancelled: '列印已取消 – 訂單照舊等待。',
+    },
     settings: {
       title: 'Base 連線',
       readOnly: 'Bambuddy 只從 Base 讀取：所選狀態下的訂單及其編號、來源和訂單行。不會更改 Base 中的狀態，也不儲存買家資訊。',

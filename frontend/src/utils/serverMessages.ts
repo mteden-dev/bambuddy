@@ -94,6 +94,8 @@ const SHAPES: Shape[] = [
   { re: /^Short of filament: (?<filaments>.+)$/, key: 'short', fix: { filaments: shortAmounts } },
   // Fork: a filament hold whose spool is now loaded, on a printer that could start it (print_scheduler).
   { re: /^Filament loaded — press Start$/, key: 'filamentLoaded' },
+  // Fork: a job of an order whose Print is not confirmed yet (services/print_confirm ``WAITING_REASON``).
+  { re: /^Waiting for its order's print to be confirmed on the Orders page$/, key: 'awaitingConfirm' },
   { re: /^Waiting on (?<sensor>.+)$/, key: 'sensor' },
   // Fork: the whole queue's staggered start (services/start_stagger).
   { re: /^Staggered start: starts in (?<minutes>\d+) min \((?<group>\d+) per (?<interval>\d+) min\)$/, key: 'staggered' },
