@@ -296,13 +296,14 @@ describe('BaseOrdersView', () => {
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
     await user.click(await screen.findByRole('button', { name: 'Parts' }));
-    const base = await screen.findByRole('radiogroup', { name: 'Extra Base of 9mm 100 Black on hand' });
+    const base = await screen.findByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' });
     // What is there is the opposite of printing: its picked 0 is not the green "print" fill.
     expect(within(base).getByRole('radio', { name: '0' })).not.toHaveClass('bg-bambu-green');
     expect(screen.getByText('9mm 100 Black: 2 to print')).toBeInTheDocument();
     expect(screen.getByText('Base: 2 to print')).toBeInTheDocument();
-    // Bambuddy's own stock is said only where there is some.
-    expect(screen.getAllByText(/in stock/)).toHaveLength(1);
+    // Nothing is taken from stock by itself: no shelf here, nothing offered.
+    expect(screen.queryByText(/on the shelf/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in stock/)).not.toBeInTheDocument();
     await user.click(within(base).getByRole('radio', { name: '1' }));
     expect(within(base).getByRole('radio', { name: '1' })).toHaveClass('bg-sky-600');
     // Each part says what is left to print.
@@ -331,7 +332,7 @@ describe('BaseOrdersView', () => {
     expect(screen.getByText('Lid: 1 to print')).toBeInTheDocument();
     await user.click(within(whole).getByRole('radio', { name: '2' }));
     expect(screen.getByText('You have the finished product – nothing to print.')).toBeInTheDocument();
-    expect(screen.queryByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' })).not.toBeInTheDocument();
     await waitFor(() =>
       expect(drafts).toEqual([{ id: 5001, body: { products: [{ product_id: 4, units: 0, have: [] }] } }]),
     );
@@ -346,8 +347,8 @@ describe('BaseOrdersView', () => {
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
     await user.click(await screen.findByRole('button', { name: 'Parts' }));
-    const base = await screen.findByRole('radiogroup', { name: 'Extra Base of 9mm 100 Black on hand' });
-    const lid = screen.getByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' });
+    const base = await screen.findByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' });
+    const lid = screen.getByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
     await user.click(within(base).getByRole('radio', { name: '2' }));
     await user.click(within(lid).getByRole('radio', { name: '2' }));
     expect(screen.getByText('You have every part – nothing to print.')).toBeInTheDocument();
@@ -358,7 +359,7 @@ describe('BaseOrdersView', () => {
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
     await user.click(await screen.findByRole('button', { name: 'Parts' }));
-    const base = await screen.findByRole('group', { name: 'Extra Base of 9mm 100 Black on hand' });
+    const base = await screen.findByRole('group', { name: 'Base of 9mm 100 Black on hand' });
     await user.click(within(base.parentElement as HTMLElement).getByRole('button', { name: 'all' }));
     expect(screen.getByText('Base: 0 to print')).toBeInTheDocument();
     await waitFor(() =>
@@ -449,15 +450,32 @@ describe('BaseOrdersView', () => {
     render(<BaseOrdersView hasPermission={allowAll} />);
     expect(await screen.findByText(/Lid 0\/2/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Parts' }));
-    const lid = await screen.findByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' });
+    const lid = await screen.findByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
     await user.click(within(lid).getByRole('radio', { name: '1' }));
     // Each change replans: nothing is sent until Apply.
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(accepted).toEqual([]);
+    // The bases there count as had too; the lid is what changed.
+    expect(within(screen.getByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' })).getByRole('radio', { name: '2' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() =>
       expect(accepted).toEqual([
-        { id: 5001, body: { products: [{ product_id: 4, units: 2, have: [{ part_id: 41, pieces: 1 }] }] } },
+        {
+          id: 5001,
+          body: {
+            products: [
+              {
+                product_id: 4,
+                units: 2,
+                have: [
+                  { part_id: 41, pieces: 1 },
+                  { part_id: 42, pieces: 2 },
+                ],
+                had: [{ part_id: 42, pieces: 2 }],
+              },
+            ],
+          },
+        },
       ]),
     );
     // Taking it out of production asks first.
@@ -741,11 +759,11 @@ describe('BaseOrdersView', () => {
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       await user.click(await screen.findByRole('button', { name: 'Parts' }));
-      const base = await screen.findByRole('radiogroup', { name: 'Extra Base of 9mm 100 Black on hand' });
+      const base = await screen.findByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' });
       await user.click(within(base).getByRole('radio', { name: '1' }));
       await waitFor(() => expect(drafts).toHaveLength(1));
       // While the first save is under way: two more changes.
-      const lid = screen.getByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' });
+      const lid = screen.getByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
       await user.click(within(lid).getByRole('radio', { name: '1' }));
       await user.click(within(lid).getByRole('radio', { name: '2' }));
       await new Promise((resolve) => setTimeout(resolve, 600));
@@ -771,7 +789,7 @@ describe('BaseOrdersView', () => {
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       await user.click(await screen.findByRole('button', { name: 'Parts' }));
-      const base = await screen.findByRole('radiogroup', { name: 'Extra Base of 9mm 100 Black on hand' });
+      const base = await screen.findByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' });
       await user.click(within(base).getByRole('radio', { name: '2' }));
       // Before the draft is saved: the row's own Print.
       await user.click(screen.getAllByRole('button', { name: 'Print' })[0]);
@@ -795,7 +813,7 @@ describe('BaseOrdersView', () => {
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       await user.click(await screen.findByRole('button', { name: 'Parts' }));
-      const lid = await screen.findByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' });
+      const lid = await screen.findByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
       await user.click(within(lid).getByRole('radio', { name: '1' }));
       await user.click(screen.getByRole('button', { name: 'Apply' }));
       await waitFor(() => expect(accepted).toHaveLength(1));
@@ -804,7 +822,15 @@ describe('BaseOrdersView', () => {
       await user.click(screen.getByRole('button', { name: 'Parts' }));
       await user.click(undo);
       await waitFor(() => expect(accepted).toHaveLength(2));
-      expect(accepted[1]).toEqual({ id: 5001, body: { products: [{ product_id: 4, units: 2, have: [] }] } });
+      expect(accepted[0]).toEqual({
+        id: 5001,
+        body: { products: [{ product_id: 4, units: 2, have: [{ part_id: 41, pieces: 1 }], had: [] }] },
+      });
+      // Only the difference goes back: what printed meanwhile is not given up.
+      expect(accepted[1]).toEqual({
+        id: 5001,
+        body: { products: [{ product_id: 4, units: 2, have: [], had: [{ part_id: 41, pieces: 1 }] }] },
+      });
     });
 
     it('one Apply under all the products sends every change at once and goes until the next change', async () => {
@@ -852,8 +878,8 @@ describe('BaseOrdersView', () => {
         id: 5001,
         body: {
           products: [
-            { product_id: 4, units: 1, have: [] },
-            { product_id: 6, units: 0, have: [] },
+            { product_id: 4, units: 1, have: [], had: [] },
+            { product_id: 6, units: 0, have: [], had: [] },
           ],
         },
       });
@@ -876,14 +902,79 @@ describe('BaseOrdersView', () => {
         id: 5001,
         body: {
           products: [
-            { product_id: 4, units: 2, have: [] },
-            { product_id: 6, units: 1, have: [] },
+            { product_id: 4, units: 2, have: [], had: [] },
+            { product_id: 6, units: 1, have: [], had: [] },
           ],
         },
       });
       expect(within(box).getByRole('radio', { name: '0' })).toBeChecked();
       expect(within(holder).getByRole('radio', { name: '0' })).toBeChecked();
       expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+    });
+
+    it('in production all that counts is "I have", and it can go down to nothing', async () => {
+      // A base printed for it (or taken from stock before) and a lid marked: both count, both can be lowered.
+      const counted = {
+        ...IN_PRODUCTION,
+        parts: [
+          { ...IN_PRODUCTION.parts[0], ready: 1, on_hand: 1 },
+          { ...IN_PRODUCTION.parts[1], ready: 2 },
+        ],
+      };
+      orders = [{ ...ORDER, state: 'accepted', on_hand: { '41': 1 }, progress: [counted] }];
+      const user = userEvent.setup();
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      await user.click(await screen.findByRole('button', { name: 'Parts' }));
+      const base = await screen.findByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' });
+      const lid = screen.getByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
+      expect(within(base).getByRole('radio', { name: '2' })).toBeChecked();
+      expect(within(lid).getByRole('radio', { name: '1' })).toBeChecked();
+      expect(screen.getByText('Base: 0 to print')).toBeInTheDocument();
+      await user.click(within(base).getByRole('radio', { name: '0' }));
+      expect(screen.getByText('Base: 2 to print')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
+      await waitFor(() => expect(accepted).toHaveLength(1));
+      expect(accepted[0]).toEqual({
+        id: 5001,
+        body: {
+          products: [
+            {
+              product_id: 4,
+              units: 2,
+              have: [{ part_id: 41, pieces: 1 }],
+              had: [
+                { part_id: 41, pieces: 1 },
+                { part_id: 42, pieces: 2 },
+              ],
+            },
+          ],
+        },
+      });
+    });
+
+    it('offers pieces on the shelf and takes them only when asked', async () => {
+      orders = [{ ...ORDER, state: 'accepted', shelf: { '41': 3 }, progress: [IN_PRODUCTION] }];
+      const user = userEvent.setup();
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      await user.click(await screen.findByRole('button', { name: 'Parts' }));
+      const lid = await screen.findByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
+      // On the shelf, not counted: two lids still to print, nothing to apply.
+      expect(within(lid).getByRole('radio', { name: '0' })).toBeChecked();
+      expect(screen.getByText('Lid: 2 to print')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+      const use = screen.getByRole('button', { name: 'Use 2 from the shelf for Lid' });
+      expect(use).toHaveTextContent('3 on the shelf');
+      await user.click(use);
+      expect(within(lid).getByRole('radio', { name: '2' })).toBeChecked();
+      expect(screen.getByText('Lid: 0 to print')).toBeInTheDocument();
+      // Nothing left to print of the lid: nothing offered any more.
+      expect(screen.queryByRole('button', { name: /from the shelf/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Apply' }));
+      await waitFor(() => expect(accepted).toHaveLength(1));
+      expect(accepted[0]).toEqual({
+        id: 5001,
+        body: { products: [{ product_id: 4, units: 2, have: [{ part_id: 41, pieces: 2 }], had: [] }] },
+      });
     });
 
     it('a failed Apply keeps the change and its Apply', async () => {
@@ -896,7 +987,7 @@ describe('BaseOrdersView', () => {
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       await user.click(await screen.findByRole('button', { name: 'Parts' }));
-      const lid = await screen.findByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' });
+      const lid = await screen.findByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
       await user.click(within(lid).getByRole('radio', { name: '1' }));
       await user.click(screen.getByRole('button', { name: 'Apply' }));
       expect(await screen.findByText(/packed in Base/)).toBeInTheDocument();
@@ -925,15 +1016,15 @@ describe('BaseOrdersView', () => {
       expect(within(whole).getByRole('radio', { name: '0' })).toBeChecked();
 
       // Changed and not applied: Base changes again, the panel says so and reloads on request.
-      const lid = screen.getByRole('radiogroup', { name: 'Extra Lid of 9mm 100 Black on hand' });
+      const lid = screen.getByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
       await user.click(within(lid).getByRole('radio', { name: '1' }));
       orders = [{ ...orders[0], lines: [{ ...LINE, quantity: 4 }, ORDER.lines[1]] }];
       await user.click(screen.getByRole('button', { name: 'Read now' }));
-      expect(await screen.findByText('The order changed in Base.')).toBeInTheDocument();
+      expect(await screen.findByText('The order changed meanwhile, in Base or as it printed.')).toBeInTheDocument();
       expect(screen.getByText('9mm 100 Black: 3 to print')).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Reload' }));
       expect(screen.getByText('9mm 100 Black: 4 to print')).toBeInTheDocument();
-      expect(screen.queryByText('The order changed in Base.')).not.toBeInTheDocument();
+      expect(screen.queryByText('The order changed meanwhile, in Base or as it printed.')).not.toBeInTheDocument();
       expect(accepted).toEqual([]);
     });
   });

@@ -4708,6 +4708,8 @@ export interface ProductStockEntry {
   printer_id: number;
   printer_name: string | null;
   pieces: number;
+  /** Fork: of them, on the shelf (no order counts them until one is marked as having them). */
+  shelf?: number;
 }
 
 export interface ProductOrder {
@@ -4908,8 +4910,13 @@ export interface BaseOrder {
   ready: boolean;
   /** Product id -> products held back from printing for this order. */
   held: Record<string, number>;
-  /** Part id -> pieces on hand put into stock for this order. */
+  /** Part id -> pieces marked as had for this order (off the shelf, or from elsewhere). */
   on_hand: Record<string, number>;
+  /**
+   * Part id -> pieces of its products' parts on the shelf now: no order takes them by itself,
+   * this one only once they are marked as had for it.
+   */
+  shelf?: Record<string, number>;
   /** "allegro" for every Allegro account, "shop" for the rest. */
   source_kind: 'allegro' | 'shop';
   /**
@@ -5007,8 +5014,13 @@ export interface BaseOrderAcceptProduct {
   product_id: number;
   /** Products to print; the rest of what the order wants is held back. */
   units: number;
-  /** Pieces on hand outside the stock Bambuddy counts (they go into stock). */
+  /**
+   * Pieces the order has. Waiting: marked as had (off the shelf first, the rest into stock).
+   * In production: all that counts for it, printed for it too; less gives pieces up to the shelf.
+   */
   have: { part_id: number; pieces: number }[];
+  /** In production: what `have` was on screen when it was changed (only the difference is applied). */
+  had?: { part_id: number; pieces: number }[];
 }
 
 /** Fork (Base sync): units of a line no product is mapped to yet that someone has already. */

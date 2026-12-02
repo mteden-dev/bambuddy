@@ -253,5 +253,31 @@ class ProductStockAdjustment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class ProductShelfMove(Base):
+    """Pieces in stock put on the shelf (+) or taken off it (-).
+
+    The shelf is the part of the stock no order takes by itself: pieces left
+    over when a new order comes in, the product's stock corrected by hand,
+    boxes a withdrawn order gave back. An order counts shelf pieces only when
+    someone marks them as had for it ("I have it"). The shelf of a part on a
+    printer is the sum of its moves, never more than the stock there.
+    """
+
+    __tablename__ = "custom_product_shelf"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    part_id: Mapped[int] = mapped_column(ForeignKey("custom_product_parts.id", ondelete="CASCADE"), index=True)
+    # The printer that made the pieces; None when unknown.
+    printer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    delta: Mapped[int] = mapped_column(Integer)
+    # Why (services/products.py SHELF_*): surplus, correction, returned, reclaim, take, give_back, release, lost.
+    kind: Mapped[str] = mapped_column(String(16))
+    # The Base order a take, give back, return or release was for.
+    base_order_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 from backend.app.models.base_sync import ProductSku  # noqa: E402
 from backend.app.models.library import LibraryFile  # noqa: E402

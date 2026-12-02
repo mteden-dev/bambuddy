@@ -283,8 +283,11 @@ class BaseOrderOut(AlsoReplanned):
     product_orders: list[ProductOrderRef]
     # product id -> products held back from printing for this order.
     held: dict[int, int] = Field(default_factory=dict)
-    # part id -> pieces on hand put into stock for this order.
+    # part id -> pieces marked as had for this order (off the shelf, or from elsewhere).
     on_hand: dict[int, int] = Field(default_factory=dict)
+    # part id -> pieces of its products' parts on the shelf now: no order counts
+    # them, this one only once they are marked as had for it.
+    shelf: dict[int, int] = Field(default_factory=dict)
     # A waiting order's saved choice, applied when it is sent.
     draft: DraftOut | None = None
     # An order in production: its products' parts there of the ones needed, and when it is expected.
@@ -380,6 +383,21 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
     forecast = await build_queue_forecast(db) if any(po.status == "open" for po in in_production) else None
     progress = await order_progress(db, in_production, forecast)
     stages = await _stages(db, in_production, sliced, forecast)
+    # The shelf of the products the waiting and producing orders want: theirs to mark as had.
+    shelves: dict[int, int] = {}
+    for product_id in sorted(
+        {
+            target.product_id
+            for row in rows
+            if row.state in ("new", "accepted", "skipped") and not svc.is_packed(row)
+            for line in row.items or []
+            if (target := skus.get(str(line.get("sku") or "").casefold())) is not None and target.product_id in products
+        }
+    ):
+        for part_id, by_printer in (await product_service.shelf_now(db, products[product_id])).items():
+            total = sum(n for n in by_printer.values() if n > 0)
+            if total > 0:
+                shelves[part_id] = total
     result = []
     for row in rows:
         lines = []
@@ -459,6 +477,12 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                 product_orders=own,
                 held=svc.held_products(row),
                 on_hand=svc.on_hand_parts(row),
+                shelf={
+                    part.id: shelves[part.id]
+                    for product_id in wanted
+                    for part in products[product_id].parts
+                    if part.id in shelves
+                },
                 ready=_ready(row, skus, wanted, live),
             )
         )
@@ -710,8 +734,12 @@ class AcceptProduct(BaseModel):
     product_id: int
     # Products to print; the rest of what the order's lines want is held back.
     units: int = Field(ge=0, le=10000)
-    # Pieces there already, outside the stock Bambuddy counts (go into stock).
+    # Pieces the order has: a waiting order's marks as had (off the shelf first, the rest
+    # go into stock); an order in production's everything that counts for it.
     have: list[AcceptPart] = Field(default_factory=list, max_length=20)
+    # An order in production: what ``have`` was on screen when it was changed. Only the
+    # difference is applied then, so pieces printed meanwhile are not given up.
+    had: list[AcceptPart] | None = Field(None, max_length=20)
 
 
 class AcceptLine(BaseModel):
@@ -737,7 +765,12 @@ def _choices(products: list[AcceptProduct] | None) -> list[svc.ProductChoice] | 
     if products is None:
         return None
     return [
-        svc.ProductChoice(p.product_id, p.units, {h.part_id: h.pieces for h in p.have if h.pieces > 0})
+        svc.ProductChoice(
+            p.product_id,
+            p.units,
+            {h.part_id: h.pieces for h in p.have if h.pieces > 0},
+            None if p.had is None else {h.part_id: h.pieces for h in p.had if h.pieces > 0},
+        )
         for p in products
     ]
 
@@ -758,8 +791,13 @@ async def accept_order(
     Without a body (or without ``products``) every mapped line is printed in
     full. Per product, ``units`` says how many to print (the rest is held back
     and stays so when Base changes the line) and ``have`` the pieces of parts
-    someone has already: they go into stock as pieces of no known printer,
-    which pair with any printer's, so only the rest is printed. ``lines``
+    the order has. Marked as had, they come off the product's shelf first
+    (nothing else of the shelf counts for an order), the rest go into stock as
+    pieces of no known printer, which pair with any printer's, so only the
+    rest is printed. On an order in production ``have`` is all that counts
+    for it (printed for it too): less gives marks back, then pieces it counted
+    to the shelf, and the plan prints them; with ``had`` (what was on screen)
+    only the difference is applied. ``lines``
     hold lines no product is mapped to yet the same way (``have`` units of
     the line ``key``): nothing is printed for them, and the order is ready
     once all of each is had. Saves on one order run one after the other
@@ -1032,12 +1070,13 @@ async def _withdraw_preview(db: AsyncSession, row: BaseOrder, return_done: bool)
         )
 
     async def surplus() -> dict[int, int]:
-        """Pieces in stock or coming from the queue that no open order takes, per part."""
+        """Pieces in stock or coming from the queue that no open order takes, per part: the shelf too."""
         result: dict[int, int] = {}
         for product in products.values():
             specs = product_service.part_specs(product)
             ids = {spec.id for spec in specs}
-            coming = await product_service.stock_pool(db, product)
+            split = await product_service.stock_split(db, product)
+            coming = {part_id: dict(by_printer) for part_id, by_printer in split.orders.items()}
             for job in await product_service.queued_jobs(db, product.id):
                 planner.pool_add(coming, product_service.piece_printer(job), product_service.counted_pieces(job, ids))
             needs = product_service.needs_of(await product_service.open_orders(db, product.id))
@@ -1045,7 +1084,8 @@ async def _withdraw_preview(db: AsyncSession, row: BaseOrder, return_done: bool)
             for spec in specs:
                 total = sum((coming.get(spec.id) or {}).values())
                 used = sum(by_part.get(spec.id, 0) for by_part in taken.pieces.values())
-                result[spec.id] = result.get(spec.id, 0) + max(0, total - used)
+                shelf = product_service.pool_total(split.shelf, spec.id)
+                result[spec.id] = result.get(spec.id, 0) + max(0, total - used) + shelf
         return result
 
     # Before: what prints for it, and what no order takes yet.

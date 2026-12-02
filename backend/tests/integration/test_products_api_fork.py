@@ -266,17 +266,31 @@ async def test_a_deleted_queue_job_shows_as_unplanned(async_client: AsyncClient,
 
 async def test_a_stock_correction_replans(async_client: AsyncClient, db_session, box):
     connected = {box.a, box.b}
-    # Two trays found on the shelf: the order needs none printed.
-    await _post(
+    result = await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 2}, connected)
+    items = await _queue(db_session)
+    assert any(i.library_file_id in (box.files[("tray", 1)], box.files[("tray", 2)]) for i in items)
+    # Two trays found: they lie on the shelf, the order takes them only once someone
+    # marks them as had for it, so its trays still print.
+    result = await _post(
         async_client,
         f"/api/v1/products/{box.id}/stock",
         {"part_id": box.parts["Tray"], "delta": 2, "note": "found"},
         connected,
     )
-    result = await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 2}, connected)
-    items = await _queue(db_session)
-    assert not any(i.library_file_id in (box.files[("tray", 1)], box.files[("tray", 2)]) for i in items)
     assert result["short"] == []
+    items = await _queue(db_session)
+    assert any(i.library_file_id in (box.files[("tray", 1)], box.files[("tray", 2)]) for i in items)
+    [stock] = result["product"]["stock"]
+    assert (stock["part_id"], stock["pieces"], stock["shelf"]) == (box.parts["Tray"], 2, 2)
+    # One thrown away comes off the shelf.
+    result = await _post(
+        async_client,
+        f"/api/v1/products/{box.id}/stock",
+        {"part_id": box.parts["Tray"], "delta": -1, "note": "broken"},
+        connected,
+    )
+    [stock] = result["product"]["stock"]
+    assert (stock["pieces"], stock["shelf"]) == (1, 1)
 
 
 async def test_a_product_with_open_orders_cannot_be_deleted(async_client: AsyncClient, box):
@@ -555,15 +569,19 @@ async def test_the_picture_falls_back_to_a_plate_and_can_come_from_a_library_fil
 
 
 async def test_moving_a_base_to_the_lids_printer_completes_the_box(async_client: AsyncClient, db_session, box):
+    from backend.app.models.products import ProductStockAdjustment
+
     connected = {box.a, box.b}
-    for part, printer in (("Lid", box.a), ("Base", box.b), ("Tray", box.b)):
-        await _post(
-            async_client,
-            f"/api/v1/products/{box.id}/stock",
-            {"part_id": box.parts[part], "printer_id": printer, "delta": 1},
-            connected,
-        )
-    result = await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 1}, connected)
+    await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 1}, connected)
+    # Printed for the order: a lid on A, a base and a tray on B.
+    db_session.add_all(
+        [
+            ProductStockAdjustment(part_id=box.parts[part], printer_id=printer, delta=1)
+            for part, printer in (("Lid", box.a), ("Base", box.b), ("Tray", box.b))
+        ]
+    )
+    await db_session.commit()
+    result = await _post(async_client, f"/api/v1/products/{box.id}/replan", None, connected)
     # Lid on A and base on B do not pair: the plan prints the missing ones.
     assert result["planned_jobs"] > 0
 
@@ -1148,18 +1166,20 @@ async def test_by_default_a_plate_printed_by_hand_is_shown_but_counts_for_nothin
 async def test_hand_prints_that_stop_counting_take_stock_to_zero_at_most(async_client: AsyncClient, db_session, box):
     connected = {box.a, box.b}
     await _hand_prints_count(async_client)
-    # Counted: a box printed by hand closes an order, two more lids go to stock.
+    # Counted: a box printed by hand while an order waits closes it, two more lids go to stock.
     hand = [
         await _add_by_hand(db_session, box.files[(part, n)], position, printer_id=box.a)
         for position, (part, n) in enumerate((("lid", 1), ("base", 1), ("tray", 1), ("lid", 2)), start=1)
     ]
+    result = await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 1}, connected)
+    # The plan counts them as coming: nothing more is queued.
+    assert (result["created"], result["held"]) == (0, 4)
     for item_id in hand:
         await _finish(db_session, item_id, box.a)
-    result = await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 1}, connected)
-    assert result["planned_jobs"] == 0
-    [order] = result["product"]["orders"]
+    detail = await _detail(async_client, box.id, connected)
+    [order] = detail["orders"]
     assert order["status"] == "done"
-    assert _stock(await _detail(async_client, box.id, connected)) == {(box.parts["Lid"], box.a): 2}
+    assert _stock(detail) == {(box.parts["Lid"], box.a): 2}
 
     # They stop counting (as the jobs linked before the setting did): the lids
     # left are theirs, the box the order took is not taken back.
