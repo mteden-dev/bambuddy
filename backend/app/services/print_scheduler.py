@@ -7931,7 +7931,11 @@ class PrintScheduler:
                     f
                     for f in available
                     if canonical_filament_type((f.get("type") or "").upper()) == want_type
-                    and forced_colors_match(f.get("color", ""), req_color)
+                    # Fork: colours marked as the same compare as one (services/filament_aliases).
+                    and forced_colors_match(
+                        self._normalize_color_for_compare(f.get("color", "")),
+                        self._normalize_color_for_compare(req_color),
+                    )
                     and (
                         not req_tray_info_idx
                         or not f.get("tray_info_idx")
