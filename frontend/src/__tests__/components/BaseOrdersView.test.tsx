@@ -235,7 +235,7 @@ describe('BaseOrdersView', () => {
     await waitFor(() => expect(resets).toEqual([5001]));
   });
 
-  it('printing an order opens the plates the plan chose, and its row opens them again', async () => {
+  it('printing an order opens the plates the plan chose, and the order stays on the list in production', async () => {
     const opened: number[] = [];
     server.use(
       http.get('/api/v1/base-sync/orders/:id/plates', ({ params }) => {
@@ -245,16 +245,112 @@ describe('BaseOrdersView', () => {
     );
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
-    await user.click(await screen.findByRole('button', { name: 'Print' }));
+    const print = await screen.findByRole('button', { name: 'Print' });
+    // The server lists it in production from now on, on the same list.
+    orders = [{ ...ORDER, state: 'accepted' }];
+    await user.click(print);
     const dialog = await screen.findByRole('dialog', { name: 'Planned plates' });
     await waitFor(() => expect(opened).toEqual([5001]));
     await user.click(within(dialog).getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog', { name: 'Planned plates' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Sent to print. The order stays on the list, marked "in production".'),
+    ).toBeInTheDocument();
 
-    orders = [{ ...ORDER, state: 'accepted' }];
-    await user.click(screen.getByRole('button', { name: 'In production' }));
-    await user.click(await screen.findByRole('button', { name: 'Plates' }));
+    // No tab to change: the row turns "in production" where it is, and opens its plates again.
+    expect(await screen.findByText('In production')).toBeInTheDocument();
+    expect(document.getElementById('order-5001')).toHaveAttribute('data-production', 'inProduction');
+    expect(screen.getByRole('button', { name: /^To do/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(listUrls.every((u) => new URL(u).searchParams.get('state') === 'open')).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Plates' }));
     expect(await screen.findByRole('dialog', { name: 'Planned plates' })).toBeInTheDocument();
+  });
+
+  it('lists waiting orders and the ones in production together, these in their own colour with where they print', async () => {
+    orders = [
+      ORDER,
+      {
+        ...ORDER,
+        order_id: 5003,
+        label: 'nick_printing',
+        state: 'accepted',
+        ship_by: at(0, 23),
+        stages: [
+          { product_id: 4, stage: 'printing', printer_name: 'H2S', until: at(0, 22), starts_at: null, plates_printing: 1, plates_planned: 0 },
+        ],
+      },
+      {
+        ...SHOP_ORDER,
+        state: 'accepted',
+        stages: [
+          { product_id: 4, stage: 'planned', printer_name: 'P1S', until: null, starts_at: at(1, 8), plates_printing: 0, plates_planned: 1 },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(await screen.findByText('nick_printing')).toBeInTheDocument();
+    await waitFor(() => expect(listUrls.some((u) => u.includes('state=open'))).toBe(true));
+    // In the order of making, whatever their state: today, tomorrow, then the shop.
+    const texts = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(texts.filter((text) => text?.includes(' · '))).toEqual(['Today · 1', 'Tomorrow · 1', 'Shop · oldest first · 1']);
+
+    const printing = document.getElementById('order-5003')!;
+    const planned = document.getElementById('order-5002')!;
+    const waiting = document.getElementById('order-5001')!;
+    expect(printing).toHaveAttribute('data-production', 'printing');
+    expect(within(printing).getByText('Printing on H2S')).toBeInTheDocument();
+    expect(printing.className).toContain('bg-sky-500/[0.08]!');
+    expect(planned).toHaveAttribute('data-production', 'planned');
+    expect(within(planned).getByText('Planned')).toBeInTheDocument();
+    // A waiting order keeps the plain card and its Print; one in production its Plates.
+    expect(waiting).not.toHaveAttribute('data-production');
+    expect(waiting.className).not.toContain('bg-sky-500');
+    expect(within(waiting).getByRole('button', { name: 'Print' })).toBeInTheDocument();
+    expect(within(printing).getByRole('button', { name: 'Plates' })).toBeInTheDocument();
+    expect(within(printing).queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
+
+    // In "All" the badge says where it prints, not just "in production"; a waiting one says it waits.
+    await user.click(screen.getByRole('button', { name: 'All' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Today · 1' })).not.toBeInTheDocument());
+    expect(within(document.getElementById('order-5003')!).getByText('Printing on H2S')).toBeInTheDocument();
+    expect(within(document.getElementById('order-5003')!).queryByText('in production')).not.toBeInTheDocument();
+    expect(within(document.getElementById('order-5001')!).getByText('waiting')).toBeInTheDocument();
+  });
+
+  it('counts waiting and in production orders on one chip, and per source', async () => {
+    server.use(
+      http.get('/api/v1/base-sync/orders/counts', () =>
+        HttpResponse.json({
+          open: { allegro: 4, shop: 2 },
+          new: { allegro: 3, shop: 1 },
+          accepted: { allegro: 1, shop: 1 },
+          ready: { allegro: 5, shop: 0 },
+        }),
+      ),
+    );
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(await screen.findByRole('button', { name: 'To do 6' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Allegro 4' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Shop 2' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Waiting|^In production/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['new', 'accepted'])('a remembered "%s" tab opens the one list', async (former) => {
+    localStorage.setItem('baseOrders.filter', former);
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(await screen.findByText('nick_5001')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^To do/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(listUrls.map((u) => new URL(u).searchParams.get('state'))).toEqual(['open']);
+  });
+
+  it('an empty list says nothing waits or prints, and offers a read from Base', async () => {
+    orders = [];
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(
+      await screen.findByText('Nothing waits or is in production. New orders turn up after a read from Base.'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Read now' }).length).toBeGreaterThan(0);
   });
 
   it('a ready order has no plates to open', async () => {
@@ -1131,6 +1227,9 @@ describe('BaseOrdersView', () => {
       const user = userEvent.setup();
       render(<BaseOrdersView hasPermission={allowAll} />);
       expect(await screen.findByText('in production 1 of 2')).toBeInTheDocument();
+      // The same colour as one sent whole, and its badge says where it prints.
+      expect(document.getElementById('order-5001')).toHaveAttribute('data-production', 'printing');
+      expect(screen.getByText('Printing on P1S-A')).toBeInTheDocument();
       expect(screen.getByText(/printing on P1S-A/)).toBeInTheDocument();
       expect(screen.getByText(/ready around/)).toBeInTheDocument();
       expect(screen.getByText('not sent to print')).toBeInTheDocument();
@@ -1140,7 +1239,9 @@ describe('BaseOrdersView', () => {
       expect(screen.queryByRole('button', { name: 'Print' })).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Print the remaining' }));
       await waitFor(() => expect(accepted).toEqual([{ id: 5001, body: { start_rest: true } }]));
-      expect(await screen.findByText('The order goes to production.')).toBeInTheDocument();
+      expect(
+        await screen.findByText('Sent to print. The order stays on the list, marked "in production".'),
+      ).toBeInTheDocument();
       // Undo takes back only what was not sent before.
       await user.click(screen.getByRole('button', { name: 'Undo' }));
       await waitFor(() => expect(stops).toEqual([{ id: 5001, body: { keys: ['sku-new'] } }]));

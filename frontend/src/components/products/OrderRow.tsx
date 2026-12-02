@@ -30,12 +30,13 @@ import {
   openLines,
   ORDER_GRID,
   orderLate,
+  productionStatus,
   sendLabel,
   shipKind,
   shortWhen,
   wantedUnits,
 } from '../../utils/baseOrders';
-import type { LineStage } from '../../utils/baseOrders';
+import type { LineStage, ProductionStatus } from '../../utils/baseOrders';
 import { OrderPartsPanel } from './OrderPartsPanel';
 import type { OrderPartsControls } from './OrderPartsPanel';
 
@@ -148,6 +149,32 @@ function LineThumb({ line, had }: { line: BaseOrderLine; had: boolean }) {
     >
       <ImageOff className="w-4 h-4 text-bambu-gray" />
     </div>
+  );
+}
+
+/**
+ * An order in production, next to its nick: printing now on which printer (a pulsing dot),
+ * planned, or in production. Its row has the same colour, apart from the waiting ones.
+ */
+function ProductionBadge({ status }: { status: ProductionStatus }) {
+  const { t } = useTranslation();
+  const label =
+    status.kind === 'printing'
+      ? status.printers.length
+        ? t('baseSync.status.printingOn', { printer: status.printers.join(', ') })
+        : t('baseSync.status.printing')
+      : t(`baseSync.status.${status.kind}`);
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 text-xs font-medium px-1.5 py-0.5 rounded shrink-0 text-sky-700 dark:text-sky-300 ${
+        status.kind === 'printing' ? 'bg-sky-500/25' : 'bg-sky-500/15'
+      }`}
+    >
+      {status.kind === 'printing' && (
+        <span aria-hidden="true" className="w-2 h-2 rounded-full bg-sky-500 animate-pulse" />
+      )}
+      {label}
+    </span>
   );
 }
 
@@ -492,7 +519,10 @@ export function OrderRow(props: OrderRowProps) {
   const toPrint = keysToPrint(order);
   const partial = !!order.partial;
   const sentCount = partial ? toPrint.length - keysNotSent(order).length : 0;
-  const printingNow = (order.stages ?? []).some((stage) => stage.stage === 'printing');
+  // In production (sent whole or in part): listed with the waiting ones, in its own colour and with its badge.
+  const production = productionStatus(order);
+  // Sent in part and nothing printing or planned: "in production 1 of 3" says it all.
+  const productionBadge = !!production && !(partial && production.kind === 'inProduction');
   // A line on its own: only where there is more than one to print.
   const canStartLines = act && toPrint.length > 1 && (order.state === 'new' || partial);
   // Three lines; the rest behind "+N" (all of them once the row is open).
@@ -502,9 +532,13 @@ export function OrderRow(props: OrderRowProps) {
   return (
     <Card
       id={`order-${order.order_id}`}
-      className={`p-3 ${order.packed ? 'opacity-60' : ''} ${
-        expanded ? 'ring-1 ring-bambu-green/40' : ''
-      } ${partial ? 'border-sky-500/70! bg-sky-500/[0.08]!' : ''}`}
+      data-production={production ? production.kind : undefined}
+      className={`${order.packed ? 'opacity-60' : ''} ${expanded ? 'ring-1 ring-bambu-green/40' : ''} ${
+        production
+          ? // A sky band on the left (its padding less by as much, so the columns stay in line) and a sky tint.
+            'py-3 pr-3 pl-[9px] border-sky-500/60! border-l-4! border-l-sky-500! bg-sky-500/[0.08]!'
+          : 'p-3'
+      }`}
     >
       <div
         className={`grid gap-3 ${ORDER_GRID} xl:items-start cursor-pointer`}
@@ -532,16 +566,13 @@ export function OrderRow(props: OrderRowProps) {
                   {t('products.late')}
                 </span>
               )}
+              {production && productionBadge && <ProductionBadge status={production} />}
               {partial && (
-                <span
-                  className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0"
-                  title={printingNow ? t('baseSync.printingNow') : undefined}
-                >
-                  {printingNow && <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse" />}
+                <span className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
                   {t('baseSync.partialBadge', { sent: sentCount, total: toPrint.length })}
                 </span>
               )}
-              {showState && !partial && (
+              {showState && !production && (
                 <span className="text-xs px-1.5 py-0.5 rounded bg-bambu-dark-tertiary text-bambu-gray-light shrink-0">
                   {t(
                     packedState

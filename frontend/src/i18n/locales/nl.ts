@@ -11040,8 +11040,7 @@ export default {
     openLines: 'Wacht op „Heb ik al” bij Onderdelen: {{list}}',
     skip: 'Overslaan',
     filter: {
-      new: 'Wachtend',
-      accepted: 'In productie',
+      open: 'Te doen',
       ready: 'Klaar',
       skipped: 'Overgeslagen',
       cancelled: 'Geannuleerd',
@@ -11066,7 +11065,7 @@ export default {
     },
     toast: {
       synced: '{{seen}} bestellingen gelezen, {{created}} nieuw.',
-      accepted: 'De bestelling gaat in productie.',
+      accepted: 'Naar de printer gestuurd. De bestelling blijft in de lijst, gemarkeerd als "in productie".',
       ready: 'De bestelling is klaar.',
       skipped: 'Bestelling overgeslagen.',
       mapped: 'SKU opgeslagen.',
@@ -11142,7 +11141,12 @@ export default {
     printLineLabel: 'Alleen {{name}} printen',
     printRemaining: 'Overige printen',
     partialBadge: 'in productie {{sent}} van {{total}}',
-    printingNow: 'Een deel ervan wordt nu geprint',
+    status: {
+      printing: 'Wordt geprint',
+      printingOn: 'Wordt geprint op {{printer}}',
+      planned: 'Gepland',
+      inProduction: 'In productie',
+    },
     unsliced: 'niet gesliced',
     unslicedHint: 'Nog geen platen. Naar de printer gestuurd wacht het en print het zodra het platen heeft.',
     lineStage: {
@@ -11190,8 +11194,7 @@ export default {
     clearSearch: 'Zoekopdracht wissen',
     loadFailed: 'De bestellingen konden niet worden geladen.',
     empty: {
-      new: 'Niets wacht. Nieuwe bestellingen verschijnen na het lezen van Base.',
-      accepted: 'Geen bestelling in productie.',
+      open: 'Niets wacht of is in productie. Nieuwe bestellingen verschijnen na het lezen van Base.',
       ready: 'Nog geen bestelling is klaar.',
       allegro: 'Geen Allegro-bestellingen in deze weergave.',
       shop: 'Geen webwinkelbestellingen in deze weergave.',

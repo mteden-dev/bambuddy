@@ -355,6 +355,9 @@ i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuj
   (wydruk usunięty, anulowany albo drukarka go nie przyjęła). `POST /base-sync/orders/{order_id}/requeue`
   wysyła takie zamówienie ponownie: przelicza plan jego produktów (409, gdy nie jest w produkcji).
   `GET /base-sync/orders/counts` zwraca liczby zamówień w każdym stanie, osobno z Allegro i ze sklepu.
+  `state=open` to czekające i w produkcji razem (bez gotowych i spakowanych), w tej samej kolejności
+  realizacji, i liczba `open` (`new` + `accepted`): tak listuje je strona Zamówienia („Do zrobienia”);
+  `state=new` i `state=accepted` działają jak dotąd.
 - **Zamówienie po kawałku**: `accept` z `{"start": ["sku-box-100-b"]}` wysyła do druku tylko te
   pozycje (`lines[].key`), pocięte czy nie, z produktem czy bez: zamówienie dostaje zamówienia
   produktów tylko dla nich, a reszta czeka na swoje „Drukuj” (kolejne `start` dokłada pozycje,
@@ -409,6 +412,7 @@ curl -s -X PUT "$BB/base-sync/settings" -H "X-API-Key: $KEY" -H 'Content-Type: a
 curl -s -X POST "$BB/base-sync/test" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' -d '{}'  # statusy i źródła
 curl -s -X POST "$BB/base-sync/sync" -H "X-API-Key: $KEY"                    # odczyt teraz
 curl -s "$BB/base-sync/orders?state=new" -H "X-API-Key: $KEY"                # czekające
+curl -s "$BB/base-sync/orders?state=open" -H "X-API-Key: $KEY"               # czekające i w produkcji
 curl -s -X POST "$BB/base-sync/orders/10000001/accept" -H "X-API-Key: $KEY"
 # 1 z 2 pudełek, a góra do niego już jest
 curl -s -X POST "$BB/base-sync/orders/10000001/accept" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \

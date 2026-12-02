@@ -10989,8 +10989,7 @@ export default {
     openLines: 'Wartet auf „Habe ich“ unter Teile: {{list}}',
     skip: 'Überspringen',
     filter: {
-      new: 'Wartend',
-      accepted: 'In Produktion',
+      open: 'Zu erledigen',
       ready: 'Fertig',
       skipped: 'Übersprungen',
       cancelled: 'Storniert',
@@ -11015,7 +11014,7 @@ export default {
     },
     toast: {
       synced: '{{seen}} Bestellungen gelesen, {{created}} neu.',
-      accepted: 'Die Bestellung geht in die Produktion.',
+      accepted: 'Zum Druck geschickt. Die Bestellung bleibt in der Liste, markiert als „in Produktion“.',
       ready: 'Die Bestellung ist fertig.',
       skipped: 'Die Bestellung wird übersprungen.',
       mapped: 'SKU gespeichert.',
@@ -11091,7 +11090,12 @@ export default {
     printLineLabel: 'Nur {{name}} drucken',
     printRemaining: 'Übrige drucken',
     partialBadge: 'in Produktion {{sent}} von {{total}}',
-    printingNow: 'Ein Teil davon wird gerade gedruckt',
+    status: {
+      printing: 'Wird gedruckt',
+      printingOn: 'Wird gedruckt auf {{printer}}',
+      planned: 'Geplant',
+      inProduction: 'In Produktion',
+    },
     unsliced: 'nicht gesliced',
     unslicedHint: 'Noch keine Platten. Zum Druck geschickt, wartet es und druckt, sobald es Platten hat.',
     lineStage: {
@@ -11139,8 +11143,7 @@ export default {
     clearSearch: 'Suche leeren',
     loadFailed: 'Die Bestellungen konnten nicht geladen werden.',
     empty: {
-      new: 'Nichts wartet. Neue Bestellungen erscheinen nach einem Abruf aus Base.',
-      accepted: 'Keine Bestellung ist in Produktion.',
+      open: 'Nichts wartet oder ist in Produktion. Neue Bestellungen erscheinen nach einem Abruf aus Base.',
       ready: 'Noch keine Bestellung ist fertig.',
       allegro: 'Keine Allegro-Bestellungen in dieser Ansicht.',
       shop: 'Keine Shop-Bestellungen in dieser Ansicht.',
