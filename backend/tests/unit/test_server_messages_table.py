@@ -39,6 +39,7 @@ MODULES = [
     "services/filament_aliases.py",
     "services/plate_clears.py",
     "services/plate_history.py",
+    "services/plate_move.py",
     "schemas/queue_forecast.py",
 ]
 # print_queue.py is upstream: only the fork's endpoints in it.
@@ -50,7 +51,15 @@ PRINT_QUEUE_FORK_FUNCTIONS = {
     "release_queue_reservation",
     "hold_queue_item",
 }
-EXCEPTIONS = {"HTTPException", "PlanError", "SlotSpoolError", "ValueError", "BaseApiError", "ThumbnailError"}
+EXCEPTIONS = {
+    "HTTPException",
+    "PlanError",
+    "SlotSpoolError",
+    "ValueError",
+    "BaseApiError",
+    "ThumbnailError",
+    "MoveError",
+}
 SAMPLE = "7"  # stands in for every {value} of an f-string
 
 

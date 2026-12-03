@@ -203,6 +203,13 @@ class ProductJob(Base):
     # The printer the plan put it on; a waiting job pinned or reserved elsewhere
     # was moved by hand. None for jobs from before it was kept (printer_id then).
     planned_printer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # A matched part moved by hand (see services/products.piece_printer): True
+    # when its pieces pair with the matched pieces on the printer it was moved
+    # to (its set moved with it, or that printer has the other half), False or
+    # None when they pair with any printer's. Each plan sets it for the moved
+    # jobs not finished yet; a finished job keeps it, so stock already taken by
+    # done orders keeps counting on the printer it was taken from.
+    pairs_here: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     # Queued by hand (a plate's file printed outside the planner), linked so its
     # pieces count; the planner never replaces or removes it.
     by_hand: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

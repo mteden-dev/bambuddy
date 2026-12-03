@@ -244,6 +244,29 @@ plik płyty (400). W `plates`: `overruled` to `earlier` (`overruled_by_s` sekund
 (`load` — trzeba założyć, `change` — szpula się skończy). Płyta ma też `planned_seconds` i `learned`
 jak zadanie produktu.
 
+### Przeniesienie płyty na inną drukarkę (także innego modelu)
+
+```bash
+# dokąd może iść czekająca płyta planera (zadanie kolejki 674): każda drukarka z płytami jej modelu,
+# które wydrukują te same części, albo powodem odmowy
+curl -s "$BB/products/queue-items/674/move-options" -H "X-API-Key: $KEY"
+# przenieś ją (z czekającymi płytami jej kompletu z tej samej drukarki) na drukarkę 1
+curl -s -X POST "$BB/products/queue-items/674/move" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"printer_id": 1}'
+```
+
+`move-options`: `movable` (`reason`: `not_planned` — nie czekająca płyta planera albo dodana
+ręcznie, `being_sent`), `printer_id`/`printer_name` (gdzie jest teraz), `products`, `pieces`
+(wszystko, co się przenosi), `jobs` (ta płyta, potem płyty kompletu, które idą z nią) i `targets[]`:
+`allowed` albo `reason` (`current`, `disabled`, `no_model`, `no_plate`, `tags`, `guard` z `detail`
+bramki modelu), `plates[]` (płyty modelu drukarki: plik, części, `duration_s`), `split` (więcej płyt
+niż teraz), `surplus[]` (sztuki ponad potrzebę, idą na stan), `swap` (inne pliki niż teraz), `pairs`
+(`here` — części parowane tworzą komplet na tej drukarce, `elsewhere` — sparują się z częścią z innej
+drukarki) i `available`. `move` tworzy nowe zadania przypięte do drukarki w miejscu starych w kolejce
+(stare znikają), liczone jako przesunięte ręcznie, potem planuje produkt od nowa; odpowiedź jak z
+`replan` plus `moved` (nowe zadania kolejki) i `removed`. Drukarka, której nie ma w `allowed`: 400 i
+nic się nie zmienia; płyta, która już ruszyła albo jest wysyłana: 409.
+
 ### Wydruk zamówienia anulowany w kolejce
 
 Zwykłe `POST /queue/{id}/cancel` na zadaniu planera zostawia zamówienia bez części i bez niczego w

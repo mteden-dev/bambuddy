@@ -158,6 +158,38 @@ describe('OrderPlatesModal', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  it('moves a waiting plate to another printer from its card (fork)', async () => {
+    server.use(
+      http.get('/api/v1/products/queue-items/:id/move-options', ({ params }) =>
+        HttpResponse.json({
+          queue_item_id: Number(params.id),
+          job_id: 11,
+          movable: true,
+          reason: null,
+          printer_id: 1,
+          printer_name: 'P1S-A',
+          products: ['9mm 100 Black'],
+          pieces: [{ part_id: 41, name: 'Lid', pieces: 2 }],
+          jobs: [{ queue_item_id: 101, filename: 'lid_x2.gcode.3mf', plate_index: null, pieces: [{ part_id: 41, name: 'Lid', pieces: 2 }] }],
+          targets: [],
+        }),
+      ),
+    );
+    plates = [
+      LID,
+      { ...LID, job_id: 12, queue_item_id: 102, filename: 'base_x2.gcode.3mf', status: 'printing', editable: false },
+      { ...LID, job_id: 13, queue_item_id: 103, filename: 'tray_x2.gcode.3mf', by_hand: true, editable: false },
+    ];
+    const user = userEvent.setup();
+    render(<OrderPlatesModal order={ORDER} canAct onClose={() => {}} />);
+    await user.click(await screen.findByTestId('plate-move-11'));
+    expect(await screen.findByTestId('plate-move-sheet')).toBeInTheDocument();
+    expect(await screen.findByText('Now on P1S-A')).toBeInTheDocument();
+    // Printing, or queued by hand: nothing to move.
+    expect(screen.queryByTestId('plate-move-12')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('plate-move-13')).not.toBeInTheDocument();
+  });
+
   it('says when nothing of the order waits in the queue, and closes', async () => {
     plates = [];
     const onClose = vi.fn();

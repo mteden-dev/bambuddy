@@ -5226,6 +5226,70 @@ export interface BaseOrderPlate {
   orders: string[];
 }
 
+/** Fork (products): a plate that would print moved pieces on a printer. */
+export interface PlateMovePlate {
+  plate_id: number;
+  library_file_id: number | null;
+  filename: string | null;
+  plate_index: number | null;
+  product_name: string;
+  pieces: { part_id: number; name: string; pieces: number }[];
+  /** The time the plan counts for it (its history's, else the slicer's). */
+  duration_s: number;
+}
+
+/** Why a printer cannot take moved pieces. */
+export type PlateMoveRefusal = 'current' | 'disabled' | 'no_model' | 'no_plate' | 'tags' | 'guard';
+
+/** Fork (products): a printer a plate may move to, on which of its model's plates, and what that changes. */
+export interface PlateMoveTarget {
+  printer_id: number;
+  name: string;
+  model: string | null;
+  available: boolean;
+  allowed: boolean;
+  reason: PlateMoveRefusal | null;
+  /** The model guard's words, for reason "guard". */
+  detail: string | null;
+  plates: PlateMovePlate[];
+  duration_s: number;
+  /** Pieces printed beyond the ones moved (they go to stock). */
+  surplus: { part_id: number; name: string; pieces: number }[];
+  /** More plates than the plates moved. */
+  split: boolean;
+  /** Other files than now (another model, or other plates of it). */
+  swap: boolean;
+  /** Matched parts: a set on that printer ("here"), or paired with another printer's ("elsewhere"). */
+  pairs: 'here' | 'elsewhere' | null;
+}
+
+/** Fork (products): where a waiting plate of the plan's may move (GET /products/queue-items/{id}/move-options). */
+export interface PlateMoveOptions {
+  queue_item_id: number;
+  job_id: number;
+  movable: boolean;
+  reason: 'not_planned' | 'being_sent' | null;
+  printer_id: number | null;
+  printer_name: string | null;
+  /** The products the moved plates print for (several: a shared plate). */
+  products: string[];
+  pieces: { part_id: number; name: string; pieces: number }[];
+  /** The plate, then the waiting plates of its set that move with it. */
+  jobs: {
+    queue_item_id: number | null;
+    filename: string | null;
+    plate_index: number | null;
+    pieces: { part_id: number; name: string; pieces: number }[];
+  }[];
+  targets: PlateMoveTarget[];
+}
+
+export interface PlateMoveResult extends ProductPlanResult {
+  /** The queue jobs made on the new printer, and the ones they replaced. */
+  moved: number[];
+  removed: number[];
+}
+
 /** Fork (slot spools): a roll taken out of a slot with filament left on it. */
 export interface RestorableSlotSpool {
   id: number;
@@ -8533,6 +8597,15 @@ export const api = {
   setProductJobPreference: (jobId: number, printerId: number | null) =>
     request<ProductPlanResult>(`/products/jobs/${jobId}/preference`, {
       method: 'PUT',
+      body: JSON.stringify({ printer_id: printerId }),
+    }),
+  /** Where a waiting plate of the plan's may move: every printer, with its model's plates for the same pieces. */
+  getPlateMoveOptions: (queueItemId: number) =>
+    request<PlateMoveOptions>(`/products/queue-items/${queueItemId}/move-options`),
+  /** Move a waiting plate (and the rest of its set) to a printer of any model, on that model's plates. */
+  movePlate: (queueItemId: number, printerId: number) =>
+    request<PlateMoveResult>(`/products/queue-items/${queueItemId}/move`, {
+      method: 'POST',
       body: JSON.stringify({ printer_id: printerId }),
     }),
   getRestorableSlotSpools: ({ material, rgba, limit, includeOther, printerId }: RestorableSlotSpoolQuery = {}) => {

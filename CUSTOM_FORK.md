@@ -460,8 +460,16 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     przed pierwsze czekające zadanie innego produktu z późniejszym terminem (inaczej na koniec);
     pozostałe czekające znikają, rozpoczęte zostają i liczą się jako w drodze. Zadanie
     przesunięte ręcznie na inną drukarkę (przypięte albo zarezerwowane na osi czasu) plan
-    zostawia tam, gdzie jest, i planuje wokół niego (część parowana przesunięta ręcznie paruje się z
-    każdą drukarką); znika dopiero, gdy żadne zamówienie go nie potrzebuje. Plik płyty wydrukowany
+    zostawia tam, gdzie jest, i planuje wokół niego; znika dopiero, gdy żadne zamówienie go nie
+    potrzebuje. Część parowana przesunięta ręcznie paruje się najpierw na drukarce, na którą ją
+    przesunięto (`ProductJob.pairs_here`, `products.settle_moved_pairs`): góra i dół przesunięte
+    razem zostają kompletem tam, góra przesunięta na drukarkę drukującą jej dół paruje się z nim, a
+    dopiero góra przesunięta sama od swojego dołu paruje się z dołem z innej drukarki (bez dodruku).
+    Wcześniej każda przesunięta część parowała się z każdą drukarką, więc 3.12.2026 przy zamówieniu
+    priorytetowym dół i góra przesunięte razem z 004 na 005 rozjechały się: dół z 005 dostał nową
+    górę na 006 BigBoy, a dół z 003 górę z 005. Decyzja zapada przy każdym planie dla przesuniętych
+    zadań, które jeszcze nie skończyły druku, a skończone ją zachowują (stan zabrany już przez
+    zrealizowane zamówienia liczy się dalej z tej samej drukarki). Plik płyty wydrukowany
     ręcznie (z biblioteki, z historii, z karty drukarki) jest dołączany do produktu i plan go nie
     usuwa; jego części liczą się na stan i do zamówień tylko przy włączonym ustawieniu „Płyty
     drukowane ręcznie liczą się na stan” (domyślnie wyłączone, włączenie liczy tylko to, co
@@ -488,7 +496,29 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     gdy druk ruszy. To szturchnięcie, nie przypięcie: inna drukarka wygrywa tylko, gdy skończy
     wcześniej o więcej niż większe z dwóch, 30 min albo 25% czasu druku płyty (Planowanie), albo
     gdy preferowana musiałaby wymieniać szpulę, a inna nie; okno mówi wtedy dlaczego. Przy
-    częściach parowanych preferencja jednej płyty przenosi cały komplet. Przy włączonym „najkrótsze najpierw”
+    częściach parowanych preferencja jednej płyty przenosi cały komplet. **Przeniesienie płyty na
+    dowolną drukarkę** (`services/plate_move.py`, `GET/POST /products/queue-items/{id}/move-options`,
+    `…/move`): czekającą płytę planera można przenieść na każdą drukarkę, także innego modelu;
+    części, które drukuje, idą tam na płytach modelu tej drukarki (najmniej płyt, potem najmniej
+    sztuk ponad potrzebę, potem najkrócej), przypięte i „przesunięte ręcznie”, więc kolejne plany je
+    zostawiają i układają resztę wokół nich (np. góra H2S z 006 na 003 staje się płytą górną P1S).
+    Część parowana zabiera czekające płyty swojego kompletu z tej samej drukarki (dół z górą); dół,
+    który już się drukuje albo wydrukował, zostaje. Arkusz „Przenieś płytę” (`PlateMoveSheet`) pokazuje
+    każdą drukarkę z płytami, które by tam wydrukowały, albo powodem odmowy (jest tu, wyłączona, brak
+    modelu, brak płyty tego modelu z tymi częściami, tagi drukarki, odmowa bramki modelu), a wybrana
+    mówi, co się zmieni: inne płyty, **rozbicie na więcej płyt** (np. płyta „komplet” H2S na trzy
+    płyty P1S, także mieszana płyta kilku produktów), sztuki ponad potrzebę (na stan), czy część
+    parowana tworzy komplet na tej drukarce, czy sparuje się z częścią z innej (ściany mogą się
+    różnić), i że drukarka jest niepołączona. Otwiera się z „Przenieś na inną drukarkę…” w
+    szczegółach zadania na osi czasu (dla płyt planera zamiast przypinania; płyta dodana ręcznie
+    dalej się przypina), w oknie „Zaplanowane płyty” i przez upuszczenie płyty planera na torze, na
+    który plan by jej nie wpuścił (przypięta gdzie indziej, inny model): tor mówi „Upuść, by
+    przenieść tu płytę”, a tor bez płyty dla jej części dalej odmawia z powodem. **Nigdy plik na
+    drukarce innego modelu**: brane są tylko płyty modelu tej drukarki, każdą przed zapisem sprawdza
+    bramka modelu (400, nic się nie zmienia), a zapis i tak przechodzi przez `before_flush`. Po
+    przeniesieniu produkt planuje się od nowa (nieprzesunięte płyty mogą się przy tym przestawić),
+    a ślad decyzji ma `planner.job MOVED [user_move]` z drukarką źródłową i zastąpionymi zadaniami.
+    Przy włączonym „najkrótsze najpierw”
     strona ostrzega, że kolejka może nie trzymać kolejności z planu. **Stan części** jest liczony
     na drukarkę (zakończone zadania + korekty − to, co zabrały zrealizowane zamówienia);
     zamówienia biorą z niego po kolei (termin, potem kolejność), a zamówienie z kompletem części

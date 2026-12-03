@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Bookmark,
   BookmarkX,
   CalendarClock,
@@ -22,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 
+import { api } from '../api/client';
 import type { PrintQueueItem, Printer, QueueForecastVariant } from '../api/client';
 import type { QueueHoldKind } from '../utils/queueTimelinePlan';
 import { formatDuration, parseUTCDate } from '../utils/date';
@@ -79,6 +82,12 @@ export interface QueueJobDetailsProps {
   onStop?: () => void;
   /** Fork: press Start on a job waiting for it (manual start). */
   onStart?: () => void;
+  /**
+   * Fork (products): a plate of the product planner's. While it waits it moves
+   * to any printer, its plate changing with the printer's model (PlateMoveSheet),
+   * in place of pinning it.
+   */
+  onMovePlate?: () => void;
   onClose: () => void;
   t: (key: string, options?: Record<string, unknown>) => string;
 }
@@ -134,6 +143,7 @@ export function QueueJobDetails({
   onCancel,
   onStop,
   onStart,
+  onMovePlate,
   onClose,
   t,
 }: QueueJobDetailsProps) {
@@ -170,6 +180,18 @@ export function QueueJobDetails({
     && holdChoices.some((p) => p.id === expected.printerId)
       ? expected.printerId
       : null;
+
+  // Fork (products): a waiting plate of the plan's moves (with its set) instead of being pinned.
+  const moveOptions = useQuery({
+    queryKey: ['products', 'plate-move', item.id],
+    queryFn: () => api.getPlateMoveOptions(item.id),
+    enabled: onMovePlate != null && !isPrinting,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const movable = onMovePlate != null && !isPrinting && moveOptions.data?.movable === true;
+  // Pinning shows once it is known the plate does not move instead (no flash of both).
+  const pinShown = !movable && !moveOptions.isLoading;
 
   const dialogRef = useRef<HTMLDivElement>(null);
   // A sheet on a phone: Back closes it.
@@ -436,8 +458,25 @@ export function QueueJobDetails({
         {/* Fork: why the queue (and the product planner) did what it did with this job. */}
         <QueueJobWhy itemId={item.id} printers={printers} t={t} />
 
+        {/* Fork (products): a plate of the plan's moves to any printer, its plate following the model. */}
+        {movable && onMovePlate && (
+          <div className="px-4 sm:px-5 pb-4 space-y-2" data-testid="queue-job-move-plate">
+            <div className="text-xs font-medium text-bambu-gray">{t('plateMove.detailsTitle')}</div>
+            <Button
+              onClick={onMovePlate}
+              disabled={!canModify}
+              title={!canModify ? t('queue.timeline.details.noPermission') : undefined}
+              className="w-full sm:w-auto any-pointer-coarse:min-h-[44px]"
+            >
+              <ArrowRightLeft className="w-4 h-4" />
+              {t('plateMove.open')}
+            </Button>
+            <p className="text-[11px] text-bambu-gray/80">{t('plateMove.detailsHelp')}</p>
+          </div>
+        )}
+
         {/* Pinning: the one place a job is tied to (or freed from) a printer. */}
-        {!isPrinting && onPin && (
+        {!isPrinting && onPin && pinShown && (
           <div className="px-4 sm:px-5 pb-4 space-y-2" data-testid="queue-job-pin">
             {hasAlternatives ? (
               <>

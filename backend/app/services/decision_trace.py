@@ -1105,6 +1105,40 @@ def planner_job(
         logger.debug("decision trace: planner job failed: %s", e)
 
 
+def planner_move(
+    items: Iterable[Any],
+    labels: list[str],
+    *,
+    from_printer: int | None,
+    to_printer: int,
+    replaced: list[int],
+    product_id: int | None,
+) -> None:
+    """Someone moved a plan's plate to another printer (services/plate_move.py): the new queue jobs,
+    the plates of that printer's model that print the pieces now, and the jobs they replace."""
+    try:
+        for item, label in zip(items, labels, strict=True):
+            decision = Decision(
+                kind=KIND_PLANNER_JOB,
+                source=SOURCE_PLANNER,
+                queue_item_id=getattr(item, "id", None),
+                item_created_at=getattr(item, "created_at", None),
+                printer_id=to_printer,
+                library_file_id=getattr(item, "library_file_id", None),
+            )
+            decision.candidate(to_printer, f"printer #{to_printer}", "chosen", "user_move", plate=label)
+            decision.note(product=product_id, from_printer=from_printer, replaced=replaced)
+            source = f" from printer #{from_printer}" if from_printer is not None else ""
+            decision.finish(
+                "moved",
+                "user_move",
+                f"{label}: moved by hand{source} to printer #{to_printer} (replaces queue job(s) "
+                f"#{', #'.join(map(str, replaced))}); the plan keeps it there",
+            )
+    except Exception as e:
+        logger.debug("decision trace: planner move failed: %s", e)
+
+
 def planner_failed(products: Iterable[int], error: BaseException | None = None) -> None:
     """A plan that failed: what it decided is dropped, the failure stays."""
     try:
