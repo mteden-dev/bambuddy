@@ -116,6 +116,10 @@ export default {
     notSentNoModelInFile: 'Not sent: the file does not say which printer it was sliced for',
     notSentFileUnreadable: 'Not sent: the file could not be read to check which printer it was sliced for',
     notSentPrinterNoModel: 'Not sent: printer {{printer}} has no model set',
+    printerOutsideScope: 'The printer is outside your printers',
+    moveOwnQueueItems: 'You can only move your own queue items',
+    plateMoveWaitingOnly: 'Only a waiting plate of the plan can be moved',
+    printerCannotPrintParts: 'The printer cannot print these parts',
   },
   // A queue job's waiting_reason (print_scheduler.py), one part at a time.
   waiting: {

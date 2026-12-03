@@ -21,6 +21,7 @@ import {
 } from '@dnd-kit/core';
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Bookmark,
   BookmarkX,
   CalendarClock,
@@ -72,6 +73,7 @@ import {
   type QueueHoldKind,
 } from '../utils/queueTimelinePlan';
 import { StaffedHoursDialog } from './StaffedHoursDialog';
+import { PlateMoveSheet } from './products/PlateMoveSheet';
 import { useJobOrders } from '../hooks/useJobOrders';
 import { jobOrdersText, urgentFirst } from '../utils/baseOrders';
 import { fitBarHeight, LANE_BAR_HEIGHT_PX, LANE_PADDING_PX } from '../utils/timelineLayout';
@@ -95,7 +97,13 @@ import { onClearPrintersOf } from '../utils/queueOnClear';
  *  A pinned job stays on its lane; printers an "Any" job may not wait for
  *  (another model, outside its location, printer tags, offline…) refuse the
  *  drop and say why. A click opens the job's details, where it is pinned to a
- *  printer, handed back to any of its model or released from its printer. */
+ *  printer, handed back to any of its model or released from its printer.
+ *
+ *  A plate of the product planner's is the exception (fork): dropped on a lane
+ *  it may not otherwise go to (pinned elsewhere, another model), it moves
+ *  there with its plate following the printer's model, after a confirmation
+ *  that says what changes (PlateMoveSheet); lanes with no plate for its
+ *  pieces still refuse it. Its details move it the same way. */
 
 const HOUR_MS = 60 * 60 * 1000;
 // The printer column and the page around the track, for a guess before it is measured.
@@ -558,6 +566,15 @@ function BarContent({
   );
 }
 
+/** What a lane says while a job is dragged over the timeline. */
+interface LaneDragState {
+  allowed: boolean;
+  reason: string | null;
+  title?: string;
+  /** Fork: a plate of the plan's dropped here moves to this printer (PlateMoveSheet), not into the plan. */
+  move?: boolean;
+}
+
 /** One printer's track: a drop target while a job is dragged. */
 function LaneTrack({
   printerId,
@@ -566,8 +583,8 @@ function LaneTrack({
   children,
 }: {
   printerId: number;
-  /** null when nothing is dragged. */
-  dragState: { allowed: boolean; reason: string | null; title?: string } | null;
+  /** null when nothing is dragged. ``move``: dropped here, a plate of the plan's moves (fork). */
+  dragState: LaneDragState | null;
   /** Where the dragged job would be inserted, in px from the track's left. */
   markerX: number | null;
   children: ReactNode;
@@ -575,9 +592,13 @@ function LaneTrack({
   const { setNodeRef, isOver } = useDroppable({ id: `printer-${printerId}`, data: { printerId } });
   const barHeight = useContext(BarHeightContext);
   const highlight = dragState && dragState.allowed
-    ? isOver
-      ? 'bg-bambu-green/5'
-      : 'ring-1 ring-inset ring-bambu-green/30'
+    ? dragState.move
+      ? isOver
+        ? 'bg-amber-500/10 ring-2 ring-inset ring-amber-400/80'
+        : 'ring-1 ring-inset ring-amber-400/50'
+      : isOver
+        ? 'bg-bambu-green/5'
+        : 'ring-1 ring-inset ring-bambu-green/30'
     : '';
   return (
     <div
@@ -605,6 +626,16 @@ function LaneTrack({
           title={dragState.title}
           data-testid={`lane-refusal-${printerId}`}
         >
+          {dragState.reason}
+        </div>
+      )}
+      {dragState && dragState.allowed && dragState.move && (
+        // Fork: a plate of the plan's dropped here moves (its plate may change with the model).
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center gap-1.5 bg-bambu-dark/50 text-xs text-amber-700 dark:text-amber-200 px-2 text-center pointer-events-none"
+          data-testid={`lane-move-${printerId}`}
+        >
+          <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" aria-hidden />
           {dragState.reason}
         </div>
       )}
@@ -1329,6 +1360,18 @@ export function QueueTimelineView({
     () => (dragItem ? allEvents.find((ev) => ev.item.id === dragItem.id) ?? null : null),
     [dragItem, allEvents],
   );
+  // Fork (products): a plate of the planner's (it prints for orders or stock),
+  // and where the one being dragged may move, fetched as the drag starts.
+  const { data: jobOrders } = useJobOrders();
+  const isPlannerPlate = (item: PrintQueueItem): boolean =>
+    item.status === 'pending' && jobOrders?.items[String(item.id)] != null;
+  const { data: dragMoveOptions } = useQuery({
+    queryKey: ['products', 'plate-move', dragItem?.id ?? 0],
+    queryFn: () => api.getPlateMoveOptions(dragItem?.id ?? 0),
+    enabled: dragItem != null && isPlannerPlate(dragItem),
+    staleTime: 15_000,
+    retry: false,
+  });
   // The gap the dragged job would drop into.
   const [dropTarget, setDropTarget] = useState<{
     printerId: number;
@@ -1342,22 +1385,42 @@ export function QueueTimelineView({
     const refusals = forecast?.reserve_refusals ?? forecast?.refusals;
     return refusals?.[String(item.id)]?.[String(printerId)] ?? null;
   };
-  const laneDragState = (printerId: number) => {
+  const laneDragState = (printerId: number): LaneDragState | null => {
     if (!dragItem) return null;
-    if (dragItem.printer_id != null) {
+    const normal = planDragState(dragItem, printerId);
+    if (normal.allowed || !isPlannerPlate(dragItem)) return normal;
+    // Fork (products): a plate of the plan's moves where the plan may not put
+    // it, its plate following the printer's model; a printer with no plate for
+    // its pieces says so once the move options are in.
+    const target = dragMoveOptions?.targets.find((p) => p.printer_id === printerId);
+    if (dragMoveOptions && (!dragMoveOptions.movable || !target?.allowed)) {
+      return target?.reason === 'current'
+        ? normal
+        : {
+            allowed: false,
+            reason: dragMoveOptions.movable
+              ? t(`plateMove.reason.${target?.reason ?? 'no_plate'}`, { model: target?.model ?? '?', detail: target?.detail ?? '' })
+              : t(`plateMove.notMovable.${dragMoveOptions.reason ?? 'not_planned'}`),
+          };
+    }
+    return { allowed: true, move: true, reason: t('plateMove.dropHere') };
+  };
+  // What the plan alone allows: where the job may go in the laid-out plan.
+  const planDragState = (item: PrintQueueItem, printerId: number): LaneDragState => {
+    if (item.printer_id != null) {
       // A pinned job keeps its printer: on its lane it only changes place.
       // Moving it is a choice made in its details.
-      return dragItem.printer_id === printerId
+      return item.printer_id === printerId
         ? { allowed: true, reason: null }
         : {
             allowed: false,
             reason: t('queue.timeline.drop.pinnedElsewhere', {
-              printer: printersById.get(dragItem.printer_id)?.name ?? `#${dragItem.printer_id}`,
+              printer: printersById.get(item.printer_id)?.name ?? `#${item.printer_id}`,
             }),
           };
     }
     // An "Any" job put on a lane waits for that printer: the scheduler's rule.
-    const refusal = laneRefusal(dragItem, printerId);
+    const refusal = laneRefusal(item, printerId);
     if (refusal) {
       return { allowed: false, reason: refusalText(refusal, t), title: refusal.detail ?? undefined };
     }
@@ -1397,11 +1460,13 @@ export function QueueTimelineView({
     setDropTarget(null);
   };
 
-  // The gap under the pointer on the lane it is over, if the job may go there.
+  // The gap under the pointer on the lane it is over, if the job may go there
+  // in the plan (a lane a plate of the plan's moves to has no gap: fork).
   const gapFor = (event: DragMoveEvent | DragOverEvent | DragEndEvent) => {
     const printerId = (event.over?.data.current as { printerId?: number } | undefined)?.printerId;
     const x = pointerX(event);
-    if (!dragItem || printerId == null || x == null || !laneDragState(printerId)?.allowed) return null;
+    const state = printerId != null ? laneDragState(printerId) : null;
+    if (!dragItem || printerId == null || x == null || !state?.allowed || state.move) return null;
     return gapAt(printerId, x, dragItem.id);
   };
 
@@ -1418,6 +1483,8 @@ export function QueueTimelineView({
 
   // The job whose details are open, and a printer to offer for pinning.
   const [details, setDetails] = useState<{ itemId: number; suggestedPrinterId?: number } | null>(null);
+  // Fork (products): a plate of the plan's being moved, and the printer it was dropped on.
+  const [moveSheet, setMoveSheet] = useState<{ itemId: number; printerId?: number } | null>(null);
 
   // A drop puts the job into the gap, on its lane or another, in the plan.
   const handleDragEnd = (event: DragEndEvent) => {
@@ -1428,6 +1495,13 @@ export function QueueTimelineView({
     // (fork): a drag that hardly moved was a tap, so it opens the job.
     if (item && Math.hypot(event.delta.x, event.delta.y) < TAP_SLOP_PX) {
       setDetails({ itemId: item.id });
+      return;
+    }
+    // Fork (products): a plate of the plan's dropped where the plan may not put
+    // it moves there, once the sheet has said what that changes.
+    const overPrinter = (event.over?.data.current as { printerId?: number } | undefined)?.printerId;
+    if (item && overPrinter != null && laneDragState(overPrinter)?.move) {
+      setMoveSheet({ itemId: item.id, printerId: overPrinter });
       return;
     }
     const target = gapFor(event);
@@ -2374,8 +2448,19 @@ export function QueueTimelineView({
           onCancel={onCancelItem ? () => { setDetails(null); onCancelItem(detailsItem); } : undefined}
           onStop={onStopItem ? () => { setDetails(null); onStopItem(detailsItem); } : undefined}
           onStart={onStartItem ? () => { setDetails(null); onStartItem(detailsItem); } : undefined}
+          onMovePlate={onPinItem && isPlannerPlate(detailsItem)
+            ? () => { setDetails(null); setMoveSheet({ itemId: detailsItem.id }); }
+            : undefined}
           onClose={() => setDetails(null)}
           t={t}
+        />
+      )}
+      {moveSheet && (
+        <PlateMoveSheet
+          key={moveSheet.itemId}
+          queueItemId={moveSheet.itemId}
+          initialPrinterId={moveSheet.printerId ?? null}
+          onClose={() => setMoveSheet(null)}
         />
       )}
     </div>

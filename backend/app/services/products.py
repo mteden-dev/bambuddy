@@ -59,6 +59,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +88,9 @@ from backend.app.services import (
     product_planner as planner,
 )
 from backend.app.services.queue_reservations import YIELD_SETTING_KEY, model_key
+
+if TYPE_CHECKING:
+    from backend.app.services.print_defaults import DefaultPrintOptions
 
 logger = logging.getLogger(__name__)
 
@@ -791,20 +795,86 @@ async def withdraw_orders(db: AsyncSession, product_order_ids: list[int]) -> Wit
 # --- stock and orders ------------------------------------------------------------
 
 
-def piece_printer(job: ProductJob) -> int:
-    """The printer a job's pieces count on: the one that prints them, or none known.
-
-    Matched parts pair by printer. A pinned job someone moved to another
-    printer than the plan's was moved knowingly, as a stock move is: its pieces
-    pair with any printer's.
-    """
-    moved = (
+def moved_matched(job: ProductJob) -> bool:
+    """A job printing matched parts (pinned) that someone moved to another printer than the plan's."""
+    return bool(
         job.pinned
         and job.planned_printer_id is not None
         and job.printer_id is not None
         and job.printer_id != job.planned_printer_id
     )
-    return planner.UNKNOWN_PRINTER if moved else (job.printer_id or planner.UNKNOWN_PRINTER)
+
+
+def piece_printer(job: ProductJob) -> int:
+    """The printer a job's pieces count on: the one that prints them, or none known.
+
+    Matched parts pair by printer. A pinned job someone moved to another
+    printer than the plan's pairs with the matched pieces on the printer it was
+    moved to when it can (``pairs_here``, see ``settle_moved_pairs``: its set
+    moved with it, or that printer has the other half); otherwise it was moved
+    knowingly away from its set, as a stock move is, and its pieces pair with
+    any printer's.
+    """
+    if moved_matched(job) and not job.pairs_here:
+        return planner.UNKNOWN_PRINTER
+    return job.printer_id or planner.UNKNOWN_PRINTER
+
+
+def settle_moved_pairs(
+    specs: list[planner.PartSpec], stock: planner.Pool, jobs: list[ProductJob], part_ids: set[int]
+) -> None:
+    """Decide where the matched pieces of the moved jobs among ``jobs`` pair (``ProductJob.pairs_here``).
+
+    ``jobs`` are the ones that count as coming (printing, and waiting ones the
+    plan keeps); ``stock`` is the pool (finished pieces, as ``stock_pool``
+    counts them). On each printer, the moved jobs' pieces pair there as far as
+    they make more whole sets with what else is there (stock, and the jobs
+    not moved); the moved jobs whose pieces made none pair with any printer's.
+    So a lid and base moved together to another printer stay a set there, a
+    lid moved to the printer printing its base pairs with that base, and a lid
+    moved alone away from its base still pairs with that base (no reprint).
+    Printing jobs are settled first, then the waiting ones in the given order.
+    """
+    by_product: dict[int, list[planner.PartSpec]] = {}
+    for spec in specs:
+        if spec.matched:
+            by_product.setdefault(spec.product_id, []).append(spec)
+    for job in jobs:
+        if not moved_matched(job):
+            job.pairs_here = None
+    for matched in by_product.values():
+        ids = {m.id for m in matched}
+
+        def matched_of(job: ProductJob, ids=ids) -> dict[int, int]:
+            return {part_id: n for part_id, n in counted_pieces(job, part_ids) if part_id in ids}
+
+        moved = [j for j in jobs if moved_matched(j) and matched_of(j)]
+        printers = {j.printer_id for j in moved if j.printer_id is not None}
+        for printer_id in sorted(printers):
+            base = {m.id: max(0, stock.get(m.id, {}).get(printer_id, 0)) for m in matched}
+            for job in jobs:
+                if job.printer_id == printer_id and not moved_matched(job):
+                    for part_id, n in matched_of(job).items():
+                        base[part_id] += n
+            here = sorted((j for j in moved if j.printer_id == printer_id), key=lambda j: j.status != "printing")
+            combined = dict(base)
+            for job in here:
+                for part_id, n in matched_of(job).items():
+                    combined[part_id] += n
+
+            def sets(pool: dict[int, int], matched=matched) -> int:
+                return min(pool[m.id] // m.per_unit for m in matched)
+
+            made = sets(combined)
+            # The moved pieces those sets take, beyond what the printer had.
+            wanted = {m.id: max(0, made * m.per_unit - base[m.id]) for m in matched} if made > sets(base) else {}
+            for job in here:
+                own = matched_of(job)
+                pairs = any(wanted.get(part_id, 0) > 0 for part_id in own)
+                job.pairs_here = pairs
+                if pairs:
+                    for part_id, n in own.items():
+                        wanted[part_id] = max(0, wanted.get(part_id, 0) - n)
 
 
 async def stock_pool(db: AsyncSession, product: Product) -> planner.Pool:
@@ -1888,8 +1958,13 @@ class PlanOutcome:
 def _plate_label(plates_by_id: dict[int, ProductPlate], plate_id: int) -> str:
     """A plate as the log and the decision trace name it: its id and file."""
     plate = plates_by_id.get(plate_id)
-    filename = plate.library_file.filename if plate is not None and plate.library_file is not None else ""
-    return f"{plate_id}:{filename}" if filename else str(plate_id)
+    return plate_label(plate) if plate is not None else str(plate_id)
+
+
+def plate_label(plate: ProductPlate) -> str:
+    """A plate as the log and the decision trace name it: its id and file."""
+    filename = plate.library_file.filename if plate.library_file is not None else ""
+    return f"{plate.id}:{filename}" if filename else str(plate.id)
 
 
 def _log_plan(
@@ -2277,6 +2352,78 @@ async def _misfit_moves(db: AsyncSession, jobs: list[ProductJob], items: dict[in
     return misfits
 
 
+async def new_plate_item(
+    db: AsyncSession,
+    plate: ProductPlate,
+    *,
+    printer_id: int,
+    pinned: bool,
+    duration_s: int,
+    position: int,
+    manual_start: bool,
+    waits: bool,
+    actor_id: int | None,
+    defaults: DefaultPrintOptions,
+    force_color: bool,
+    printer_models: dict[int, str | None],
+    filament_types: dict[tuple[int, int | None], list[str]] | None = None,
+) -> PrintQueueItem:
+    """A queue job printing ``plate`` on ``printer_id``, added and flushed: pinned to the printer,
+    else for any printer of its model (the caller reserves it).
+
+    ``duration_s`` is the time the plan counts for it; ``waits``: it prints for an
+    order whose Print is not confirmed yet (services/print_confirm). The
+    before_flush model guard refuses a pinned job whose file was not sliced for
+    the printer's model (services/printer_model_guard). ``filament_types``
+    caches the file's filament types between calls.
+    """
+    from backend.app.api.routes.library_variants import normalize_model_name
+    from backend.app.api.routes.print_queue import _extract_filament_types_from_3mf
+    from backend.app.services.print_cost_estimate import estimate_queue_source_cost
+
+    library_file = plate.library_file
+    path, plate_id = plate_source(plate)
+    target_model = None if pinned else normalize_model_name(printer_models.get(printer_id))
+    required_types = None
+    if target_model:
+        cache = filament_types if filament_types is not None else {}
+        key = (library_file.id, plate_id)
+        if key not in cache:
+            cache[key] = _extract_filament_types_from_3mf(path, plate_id) if path.exists() else []
+        if cache[key]:
+            required_types = json.dumps(cache[key])
+    try:
+        cost = await estimate_queue_source_cost(db, library_file=library_file, plate_id=plate_id, printer_id=printer_id)
+    except Exception:  # an estimate is a nicety; never block the plan on it
+        cost = None
+    # Asks for the file's colours: the plan counted on them, so the
+    # scheduler holds the job for them rather than print another colour.
+    overrides = (
+        product_filament.force_color_overrides(product_filament.requirements(path, plate_id)) if force_color else None
+    )
+    item = PrintQueueItem(
+        printer_id=printer_id if pinned else None,
+        target_model=target_model,
+        required_filament_types=required_types,
+        filament_overrides=overrides,
+        library_file_id=library_file.id,
+        plate_id=plate_id,
+        print_time_seconds=duration_s,
+        estimated_cost=cost,
+        # Fork (services/print_confirm): it prints for an order whose Print is not confirmed yet.
+        manual_start=manual_start or waits,
+        waiting_reason=print_confirm.WAITING_REASON if waits else None,
+        position=position,
+        status="pending",
+        created_by_id=actor_id,
+        **defaults,
+    )
+    db.add(item)
+    await db.flush()
+    await db.refresh(item, ["created_at"])
+    return item
+
+
 async def _run_planner(inputs: planner.PlanInputs) -> planner.Plan:
     """The planner, in a worker thread: it takes seconds on a small computer,
     and MQTT and the print scheduler must not stand still meanwhile. The inputs
@@ -2418,6 +2565,9 @@ async def _replan_once(
     specs = [spec for product in products for spec in part_specs(product)]
     part_ids = {p.id for p in specs}
     printing = [job for job in jobs if job.status == "printing"]
+    # Where the matched pieces moved by hand pair: on their printer, with the
+    # set they moved with or the other half there, else with any printer's.
+    settle_moved_pairs(specs, pool, printing + held, part_ids)
     coming = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
     for job in printing:
         planner.pool_add(coming, piece_printer(job), counted_pieces(job, part_ids))
@@ -2598,10 +2748,7 @@ async def _replan_once(
         outcome.replaced = await _remove_waiting_jobs(db, waiting + unneeded)
         return outcome
 
-    from backend.app.api.routes.library_variants import normalize_model_name
-    from backend.app.api.routes.print_queue import _extract_filament_types_from_3mf
     from backend.app.models.printer import Printer
-    from backend.app.services.print_cost_estimate import estimate_queue_source_cost
 
     printer_models = dict((await db.execute(select(Printer.id, Printer.model))).all())
     defaults = await default_print_options(db)
@@ -2727,50 +2874,22 @@ async def _replan_once(
             waiting.remove(job)
             outcome.kept += 1
             continue
-        library_file = plate.library_file
-        path, plate_id = plate_source(plate)
-        target_model = None if pinned else normalize_model_name(printer_models.get(planned_plate.printer_id))
-        required_types = None
-        if target_model:
-            key = (library_file.id, plate_id)
-            if key not in filament_types:
-                filament_types[key] = _extract_filament_types_from_3mf(path, plate_id) if path.exists() else []
-            if filament_types[key]:
-                required_types = json.dumps(filament_types[key])
-        try:
-            cost = await estimate_queue_source_cost(
-                db, library_file=library_file, plate_id=plate_id, printer_id=planned_plate.printer_id
-            )
-        except Exception:  # an estimate is a nicety; never block the plan on it
-            cost = None
-        # Asks for the file's colours: the plan counted on them, so the
-        # scheduler holds the job for them rather than print another colour.
-        overrides = (
-            product_filament.force_color_overrides(product_filament.requirements(path, plate_id))
-            if settings.force_color
-            else None
-        )
-        item = PrintQueueItem(
-            printer_id=planned_plate.printer_id if pinned else None,
-            target_model=target_model,
-            required_filament_types=required_types,
-            filament_overrides=overrides,
-            library_file_id=library_file.id,
-            plate_id=plate_id,
-            print_time_seconds=planned_plate.option.duration_s,
-            estimated_cost=cost,
-            # Fork (services/print_confirm): it prints for an order whose Print is not confirmed yet.
-            manual_start=manual_start or waits,
-            waiting_reason=print_confirm.WAITING_REASON if waits else None,
+        item = await new_plate_item(
+            db,
+            plate,
+            printer_id=planned_plate.printer_id,
+            pinned=pinned,
+            duration_s=planned_plate.option.duration_s,
             position=place(due, bool(priority_ids), after),
-            status="pending",
-            created_by_id=actor_id,
-            **defaults,
+            manual_start=manual_start,
+            waits=waits,
+            actor_id=actor_id,
+            defaults=defaults,
+            force_color=settings.force_color,
+            printer_models=printer_models,
+            filament_types=filament_types,
         )
         after = item.position
-        db.add(item)
-        await db.flush()
-        await db.refresh(item, ["created_at"])
         queue.append(item)
         if not pinned:
             await reserve(db, item, planned_plate.printer_id, source=SOURCE_PLAN)

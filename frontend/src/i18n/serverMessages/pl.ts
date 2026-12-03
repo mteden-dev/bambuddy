@@ -113,6 +113,10 @@ export default {
     notSentNoModelInFile: 'Nie wysłano: plik nie mówi, dla jakiej drukarki go pocięto',
     notSentFileUnreadable: 'Nie wysłano: nie udało się odczytać pliku, żeby sprawdzić, dla jakiej drukarki go pocięto',
     notSentPrinterNoModel: 'Nie wysłano: drukarka {{printer}} nie ma ustawionego modelu',
+    printerOutsideScope: 'Ta drukarka jest poza Twoimi drukarkami',
+    moveOwnQueueItems: 'Możesz przenosić tylko własne zadania kolejki',
+    plateMoveWaitingOnly: 'Przenieść można tylko czekającą płytę planu',
+    printerCannotPrintParts: 'Ta drukarka nie wydrukuje tych części',
   },
   waiting: {
     busy: 'Zajęte: {{printers}}',

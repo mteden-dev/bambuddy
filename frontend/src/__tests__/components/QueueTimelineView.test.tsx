@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { QueueTimelineView } from '../../components/QueueTimelineView';
 import { QueueJobDetails } from '../../components/QueueJobDetails';
 import i18n from '../../i18n';
+import { ToastProvider } from '../../contexts/ToastContext';
 import { api } from '../../api/client';
 import type { PrintQueueItem, Printer, QueueForecast, QueueStaffedHoursView } from '../../api/client';
 
@@ -29,6 +30,9 @@ vi.mock('../../api/client', () => ({
     getProductOrderTags: vi.fn().mockResolvedValue({ items: {}, printers: {} }),
     getStaffedHours: vi.fn(),
     updateStaffedHours: vi.fn(),
+    // Fork (products): where a plate of the plan's may move.
+    getPlateMoveOptions: vi.fn(),
+    movePlate: vi.fn(),
     getLibraryFileThumbnailUrl: (id: number) => `/thumb/${id}`,
     getLibraryFilePlateThumbnail: (id: number, plate: number) => `/thumb/${id}/plate/${plate}`,
   },
@@ -123,6 +127,18 @@ function renderTimelineWithClient(props: Partial<Parameters<typeof QueueTimeline
   );
   const view = render(ui(props));
   return { client, rerenderWith: (over: Partial<Parameters<typeof QueueTimelineView>[0]>) => view.rerender(ui(over)) };
+}
+
+/** Like renderTimeline, inside the toasts a plate's move sheet speaks through (fork). */
+function renderWithToasts(props: Partial<Parameters<typeof QueueTimelineView>[0]>) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <QueueTimelineView queueItems={queueItems} printers={printers} printerStatuses={{}} sjfEnabled={false} t={t} {...props} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
 }
 
 function lane(printerId: number): HTMLElement {
@@ -226,6 +242,8 @@ describe('QueueTimelineView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getQueueForecast).mockResolvedValue(forecast());
+    // No job prints for orders unless a test says so (a planner's plate moves instead of pinning: fork).
+    vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: {}, printers: {} });
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
   });
   afterEach(() => {
@@ -1111,6 +1129,50 @@ describe('QueueTimelineView', () => {
       expect(screen.queryByTestId('timeline-plan-bar')).toBeNull();
     });
 
+    // Fork (products): a plate of the plan's moves where the plan may not put it.
+    const moveOptions = (over: Record<string, unknown> = {}) => ({
+      queue_item_id: 1,
+      job_id: 31,
+      movable: true,
+      reason: null,
+      printer_id: 1,
+      printer_name: 'P1S-01',
+      products: ['Box'],
+      pieces: [{ part_id: 1, name: 'Top', pieces: 1 }],
+      jobs: [{ queue_item_id: 1, filename: 'Pinned box.gcode.3mf', plate_index: null, pieces: [{ part_id: 1, name: 'Top', pieces: 1 }] }],
+      targets: [
+        { printer_id: 1, name: 'P1S-01', model: 'P1S', available: true, allowed: false, reason: 'current', detail: null, plates: [], duration_s: 0, surplus: [], split: false, swap: false, pairs: null },
+        { printer_id: 2, name: 'P1S-02', model: 'P1S', available: true, allowed: true, reason: null, detail: null, plates: [{ plate_id: 5, library_file_id: 5, filename: 'Pinned box.gcode.3mf', plate_index: null, product_name: 'Box', pieces: [{ part_id: 1, name: 'Top', pieces: 1 }], duration_s: 3600 }], duration_s: 3600, surplus: [], split: false, swap: false, pairs: 'elsewhere' },
+        { printer_id: 3, name: 'H2D-01', model: 'H2D', available: true, allowed: false, reason: 'no_plate', detail: null, plates: [], duration_s: 0, surplus: [], split: false, swap: false, pairs: null },
+        { printer_id: 4, name: 'P1S-03', model: 'P1S', available: true, allowed: true, reason: null, detail: null, plates: [{ plate_id: 5, library_file_id: 5, filename: 'Pinned box.gcode.3mf', plate_index: null, product_name: 'Box', pieces: [{ part_id: 1, name: 'Top', pieces: 1 }], duration_s: 3600 }], duration_s: 3600, surplus: [], split: false, swap: false, pairs: 'elsewhere' },
+      ],
+      ...over,
+    });
+
+    it('moves a plate of the plan dropped on another printer, after the sheet says what changes (fork)', async () => {
+      vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: { 1: { orders: [], for_stock: true } }, printers: {} } as never);
+      vi.mocked(api.getPlateMoveOptions).mockResolvedValue(moveOptions() as never);
+      renderWithToasts({ onApplyPlan: vi.fn(), onPinItem: vi.fn() });
+      const pinnedBar = await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
+      await waitFor(() => expect(api.getProductOrderTags).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      drag(pinnedBar, 2, 1);
+      // Where a pinned job could not go, a plate of the plan's moves.
+      expect(screen.getByTestId('lane-move-2')).toHaveTextContent('plateMove.dropHere');
+      await waitFor(() => expect(api.getPlateMoveOptions).toHaveBeenCalledWith(1));
+      // No plate of its model prints the pieces: that lane still refuses it.
+      await waitFor(() => expect(screen.getByTestId('lane-refusal-3')).toHaveTextContent('plateMove.reason.no_plate'));
+      drop();
+
+      expect(await screen.findByTestId('plate-move-sheet')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Move to P1S-02' })).toBeEnabled();
+      // Nothing laid out in the plan.
+      expect(screen.queryByTestId('timeline-plan-bar')).toBeNull();
+    });
+
     it('opens the job when a held tap started a drag that hardly moved (fork)', async () => {
       renderTimeline({ onApplyPlan: vi.fn() });
       const anyBar = await within(lane(2)).findByTitle((title) => title.startsWith('Any tray'));
@@ -1240,6 +1302,60 @@ describe('QueueTimelineView', () => {
       fireEvent.click(screen.getByRole('button', { name: /queue\.timeline\.details\.unpin/ }));
 
       expect(onPinItem).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), { target_model: 'P1S' });
+    });
+
+    it('moves a plate of the plan from its details instead of pinning it (fork)', async () => {
+      vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: { 1: { orders: [], for_stock: true } }, printers: {} } as never);
+      vi.mocked(api.getPlateMoveOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        movable: true,
+        reason: null,
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        products: ['Box'],
+        pieces: [],
+        jobs: [{ queue_item_id: 1, filename: 'Pinned box.gcode.3mf', plate_index: null, pieces: [] }],
+        targets: [],
+      });
+      renderWithToasts({ onPinItem: vi.fn() });
+      await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
+      await waitFor(() => expect(api.getProductOrderTags).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      fireEvent.click(bar('Pinned box'));
+      const open = await screen.findByRole('button', { name: /plateMove\.open/ });
+      expect(screen.queryByRole('button', { name: /queue\.timeline\.details\.unpin/ })).toBeNull();
+      fireEvent.click(open);
+      expect(await screen.findByTestId('plate-move-sheet')).toBeInTheDocument();
+    });
+
+    it('keeps pinning for a plate of the plan that cannot move (queued by hand) (fork)', async () => {
+      vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: { 1: { orders: [], for_stock: true } }, printers: {} } as never);
+      vi.mocked(api.getPlateMoveOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        movable: false,
+        reason: 'not_planned',
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        products: ['Box'],
+        pieces: [],
+        jobs: [],
+        targets: [],
+      });
+      renderWithToasts({ onPinItem: vi.fn() });
+      await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
+      await waitFor(() => expect(api.getProductOrderTags).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      fireEvent.click(bar('Pinned box'));
+      expect(await screen.findByRole('button', { name: /queue\.timeline\.details\.unpin/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /plateMove\.open/ })).toBeNull();
     });
 
     it('edits and removes from the details, and stays read-only without the right', async () => {

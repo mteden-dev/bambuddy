@@ -1638,6 +1638,223 @@ async def cancel_queue_job(
     return out
 
 
+# --- moving a plate to another printer (services/plate_move.py) ------------------------------
+
+
+class MovePlateOut(BaseModel):
+    plate_id: int
+    library_file_id: int | None = None
+    filename: str | None = None
+    plate_index: int | None = None
+    product_name: str
+    pieces: list[PlatePieceOut]
+    # The time the plan counts for it (its history's, else the slicer's).
+    duration_s: int
+
+
+class MoveTargetOut(BaseModel):
+    printer_id: int
+    name: str
+    model: str | None = None
+    # Can take work now (connected, or an Auto On plug wakes it).
+    available: bool = False
+    allowed: bool
+    # Why it cannot take the pieces: current, disabled, no_model, no_plate, tags, guard.
+    reason: str | None = None
+    # The model guard's words, for reason "guard".
+    detail: str | None = None
+    # The plates that would print the pieces there, and how long they take.
+    plates: list[MovePlateOut] = Field(default_factory=list)
+    duration_s: int = 0
+    # Pieces printed beyond the ones moved (they go to stock).
+    surplus: list[PlatePieceOut] = Field(default_factory=list)
+    # More plates than the jobs moved.
+    split: bool = False
+    # Other files than now (another model, or other plates of it).
+    swap: bool = False
+    # Matched pieces: "here" (a set on that printer) or "elsewhere" (they pair with another printer's).
+    pairs: Literal["here", "elsewhere"] | None = None
+
+
+class MoveJobOut(BaseModel):
+    queue_item_id: int | None
+    filename: str | None = None
+    plate_index: int | None = None
+    pieces: list[PlatePieceOut]
+
+
+class MoveOptionsOut(BaseModel):
+    queue_item_id: int
+    job_id: int
+    # A waiting plate of the plan's (not started, not being sent, not queued by hand).
+    movable: bool
+    # Why not: not_planned or being_sent.
+    reason: str | None = None
+    printer_id: int | None = None
+    printer_name: str | None = None
+    # The products the moved plates print for (several: a shared plate).
+    products: list[str]
+    # Every piece that moves.
+    pieces: list[PlatePieceOut]
+    # The plate itself, then the waiting plates of its set that move with it (a lid's base).
+    jobs: list[MoveJobOut]
+    targets: list[MoveTargetOut]
+
+
+class MovePlateIn(BaseModel):
+    printer_id: int
+
+
+class MoveResultOut(PlanOut):
+    # The queue jobs made on the new printer, and the ones they replaced.
+    moved: list[int] = Field(default_factory=list)
+    removed: list[int] = Field(default_factory=list)
+
+
+def _move_pieces(pieces, names: dict[int, str]) -> list[PlatePieceOut]:
+    return [PlatePieceOut(part_id=p, name=names.get(p, f"#{p}"), pieces=n) for p, n in sorted(pieces)]
+
+
+async def _move_options_out(db: AsyncSession, options, scope: PrinterScope) -> MoveOptionsOut:
+    names = options.part_names
+    product_names = {product.id: product.name for product in options.products}
+    printer_names = {t.printer.id: t.printer.name for t in options.targets}
+    if options.printer_id is not None and options.printer_id not in printer_names:
+        printer = await db.get(Printer, options.printer_id)
+        printer_names[options.printer_id] = printer.name if printer is not None else f"#{options.printer_id}"
+    jobs = []
+    for job in options.group:
+        item = options.items.get(job.queue_item_id or -1)
+        library_file = await db.get(LibraryFile, item.library_file_id) if item and item.library_file_id else None
+        jobs.append(
+            MoveJobOut(
+                queue_item_id=job.queue_item_id,
+                filename=library_file.filename if library_file is not None else None,
+                plate_index=item.plate_id if item is not None else None,
+                pieces=_move_pieces(svc.job_pieces(job, set(names)), names),
+            )
+        )
+    targets = []
+    for target in options.targets:
+        if not scope.allows(target.printer.id):
+            continue
+        targets.append(
+            MoveTargetOut(
+                printer_id=target.printer.id,
+                name=target.printer.name,
+                model=target.printer.model,
+                available=target.available,
+                allowed=target.allowed,
+                reason=target.reason,
+                detail=target.detail,
+                plates=[
+                    MovePlateOut(
+                        plate_id=option.plate.id,
+                        library_file_id=option.plate.library_file_id,
+                        filename=option.plate.library_file.filename if option.plate.library_file else None,
+                        plate_index=option.plate.plate_id,
+                        product_name=product_names.get(option.plate.product_id)
+                        or next((p.name for p in options.products if p.id == option.plate.product_id), "")
+                        or f"#{option.plate.product_id}",
+                        pieces=_move_pieces(option.pieces, names),
+                        duration_s=option.duration_s,
+                    )
+                    for option in target.plates
+                ],
+                duration_s=target.duration_s,
+                surplus=_move_pieces(target.surplus.items(), names),
+                split=target.split,
+                swap=target.swap,
+                pairs=target.pairs,  # type: ignore[arg-type]
+            )
+        )
+    return MoveOptionsOut(
+        queue_item_id=options.item.id,
+        job_id=options.job.id,
+        movable=options.movable,
+        reason=options.reason,
+        printer_id=options.printer_id,
+        printer_name=printer_names.get(options.printer_id or -1),
+        products=[product.name for product in options.products],
+        pieces=_move_pieces(options.pieces.items(), names),
+        jobs=jobs,
+        targets=targets,
+    )
+
+
+@router.get("/queue-items/{item_id}/move-options", response_model=MoveOptionsOut)
+async def queue_job_move_options(
+    item_id: int,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _=ReadAccess,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """Where a waiting plate of the plan's may go: every printer, with the plates of its model that
+    would print the same pieces there (or why it cannot), and what the move changes: other files,
+    more plates than now (``split``), pieces nobody asked for (``surplus``), and for matched parts
+    whether they still make a set on that printer (``pairs``). The waiting plates of its set on the
+    same printer (a lid's base) move with it and are listed in ``jobs``.
+    """
+    from backend.app.services import plate_move
+
+    try:
+        options = await plate_move.move_options(db, item_id)
+    except plate_move.MoveError as e:
+        raise HTTPException(e.status, e.detail or e.code) from e
+    if not printer_scope.allows(options.item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    return await _move_options_out(db, options, printer_scope)
+
+
+@router.post("/queue-items/{item_id}/move", response_model=MoveResultOut)
+async def move_queue_job(
+    item_id: int,
+    data: MovePlateIn,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(Permission.QUEUE_UPDATE_ALL, Permission.QUEUE_UPDATE_OWN)
+    ),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+    actor: User | ApiKeyActor | None = RequestActor,
+    review_required: bool = QueueReviewRequired,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """Move a waiting plate of the plan's (with the rest of its set on that printer) to another printer,
+    of any model: the pieces go to that printer on its model's plates, pinned there and kept by the
+    next plans as moved by hand; then the product is planned again. Never a file of another model:
+    each plate is the printer's model and passes the model guard, or nothing changes (400).
+    """
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.services import base_sync, plate_move
+
+    user, can_modify_all = auth_result
+    item = await db.get(PrintQueueItem, item_id)
+    if item is None or not printer_scope.allows(item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    if not printer_scope.allows(data.printer_id):
+        raise HTTPException(400, "The printer is outside your printers")
+    if not can_modify_all and item.created_by_id != (user.id if user else None):
+        raise HTTPException(403, "You can only move your own queue items")
+    try:
+        result = await plate_move.move_job(
+            db, item_id, data.printer_id, actor_id=actor.id if actor is not None else None
+        )
+    except plate_move.MoveError as e:
+        await db.rollback()
+        raise HTTPException(e.status, e.detail or e.code) from e
+    # A plan for Base orders makes jobs that wait for Start when the Base settings say so.
+    open_orders = await svc.open_orders(db, result.product_id)
+    manual_start = review_required or (
+        any(o.external_source == base_sync.EXTERNAL_SOURCE for o in open_orders)
+        and (await base_sync.read_config(db)).manual_start
+    )
+    plan = await _plan_response(db, result.product_id, actor, manual_start, printer_scope)
+    # The moved jobs are new queue jobs: the queue's listeners (other screens, devices) hear of them.
+    await svc.announce_planned(result.created)
+    await svc.announce_replanned([result.product_id])
+    return MoveResultOut(**plan.model_dump(), moved=result.created, removed=result.removed)
+
+
 # --- checking finished pieces ------------------------------------------------------------
 
 
