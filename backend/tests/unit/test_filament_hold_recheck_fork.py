@@ -95,8 +95,14 @@ async def _plate_gate_on(ctx):
         await db.commit()
 
 
-async def _run(ctx, scheduler, *, missing, idle=False, awaiting_plate_clear=False, waiting=None, launched=None):
-    """One pass, with ``missing`` as what the printer lacks for each job (by id) or for all."""
+async def _run(
+    ctx, scheduler, *, missing, idle=False, awaiting_plate_clear=False, waiting=None, launched=None, weighed=None
+):
+    """One pass, with ``missing`` as what the printer lacks for each job (by id) or for all.
+
+    ``weighed`` is what the loaded spools weigh against the job (short lines,
+    any amount unknown); left out, nothing is short and every amount is known.
+    """
     launched = launched or MagicMock()
 
     async def fake_missing(_db, item):
@@ -126,6 +132,7 @@ async def _run(ctx, scheduler, *, missing, idle=False, awaiting_plate_clear=Fals
             AsyncMock(),
         ),
         patch.object(scheduler, "_missing_filament", AsyncMock(side_effect=fake_missing)),
+        patch.object(scheduler, "_weigh_filament", AsyncMock(return_value=weighed or ([], False))),
         patch.object(scheduler, "_is_printer_idle", MagicMock(return_value=idle)),
         patch.object(scheduler, "_check_auto_drying", AsyncMock()),
         patch.object(scheduler, "_ensure_ams_mapping", AsyncMock(return_value=None)),
@@ -231,13 +238,18 @@ class TestAHoldIsLookedAtAgain:
         assert item.waiting_reason is None
 
     @pytest.mark.asyncio
-    async def test_a_job_short_on_filament_is_not_lifted_here(self, ctx):
-        """The deficit gate's hold is Start's to lift (or #3137's move), not this one's."""
-        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"Needs {GREEN}", filament_short=True)
+    async def test_a_light_spool_loaded_for_a_missing_filament_is_said_at_once(self, ctx):
+        """Not "loaded, press Start" for Start to refuse: the grams, now."""
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"Needs {GREEN}")
 
-        await _run(ctx, PrintScheduler(), missing=[], idle=False)
+        await _run(
+            ctx, PrintScheduler(), missing=[], idle=True, weighed=([f"{GREEN} (115 g needed, 80 g left)"], False)
+        )
 
-        assert (await _item(ctx, item_id)).manual_start is True
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.filament_short is True
+        assert item.waiting_reason == f"Short of filament: {GREEN} (115 g needed, 80 g left)"
 
     @pytest.mark.asyncio
     async def test_lifting_the_hold_sends_no_notification(self, ctx):
@@ -327,6 +339,114 @@ class TestAMissingSpoolIsSaidInTime:
 
         assert (await _item(ctx, item_id)).waiting_reason == "Busy: 003"
         assert (await _item(ctx, staged)).waiting_reason == f"Needs {GREEN}"
+
+
+SHORT_80 = f"{GREEN} (115 g needed, 80 g left)"
+
+
+class TestAShortSpoolHoldIsLookedAtAgain:
+    """004, 4.12.2026: a job staged by the deficit gate for 80 g of green kept
+    reading "too little filament on the assigned spool" a day later, with no
+    green loaded at all, and still after a full roll went into another slot."""
+
+    @pytest.mark.asyncio
+    async def test_the_reported_case_a_full_roll_on_a_free_printer_waits_for_start_and_says_so(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True)
+        waiting = AsyncMock()
+
+        launched = await _run(ctx, PrintScheduler(), missing=[], idle=True, weighed=([], False), waiting=waiting)
+
+        launched.assert_not_called()
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.filament_short is False
+        assert item.waiting_reason == _FILAMENT_LOADED_REASON
+        waiting.assert_awaited_once()
+        assert waiting.await_args.kwargs["waiting_reason"] == _FILAMENT_LOADED_REASON
+        assert waiting.await_args.kwargs["target_model"] == "003"
+
+    @pytest.mark.asyncio
+    async def test_said_once_not_on_every_pass(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True)
+        waiting = AsyncMock()
+        scheduler = PrintScheduler()
+
+        await _run(ctx, scheduler, missing=[], idle=True, waiting=waiting)
+        await _run(ctx, scheduler, missing=[], idle=True, waiting=waiting)
+
+        assert waiting.await_count == 1
+        assert (await _item(ctx, item_id)).waiting_reason == _FILAMENT_LOADED_REASON
+
+    @pytest.mark.asyncio
+    async def test_the_filament_not_loaded_at_all_is_said_as_missing(self, ctx):
+        """The light spool was taken out: "Needs …", not "too little on the spool"."""
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True)
+
+        await _run(ctx, PrintScheduler(), missing=[GREEN], idle=True)
+
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.waiting_reason == f"Needs {GREEN}"
+        # Still flagged: #3137 may move an "any model" job to a printer that has it.
+        assert item.filament_short is True
+
+    @pytest.mark.asyncio
+    async def test_still_too_light_it_gives_the_grams_now(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True)
+
+        await _run(ctx, PrintScheduler(), missing=[], idle=True, weighed=([SHORT_80], False))
+
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.filament_short is True
+        assert item.waiting_reason == f"Short of filament: {SHORT_80}"
+
+    @pytest.mark.asyncio
+    async def test_enough_on_a_busy_printer_it_goes_back_in_line(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True)
+
+        await _run(ctx, PrintScheduler(), missing=[], idle=False, weighed=([], False))
+
+        item = await _item(ctx, item_id)
+        assert item.manual_start is False
+        assert item.filament_short is False
+        assert item.waiting_reason == "Busy: 003"
+
+    @pytest.mark.asyncio
+    async def test_an_amount_not_on_record_keeps_it_for_start_even_on_a_busy_printer(self, ctx):
+        """Held for its amount: started by someone, not on a guess (as #3137)."""
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True)
+
+        await _run(ctx, PrintScheduler(), missing=[], idle=False, weighed=([], True))
+
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.filament_short is True
+        assert item.waiting_reason == _FILAMENT_LOADED_REASON
+
+    @pytest.mark.asyncio
+    async def test_no_evidence_keeps_the_flag_and_drops_a_reason_from_before_it_was_staged(self, ctx):
+        item_id = await _add_item(
+            ctx,
+            manual_start=True,
+            filament_short=True,
+            waiting_reason=f"Waiting for plate confirmation: 003 | Short of filament: {SHORT_80}",
+        )
+
+        await _run(ctx, PrintScheduler(), missing=None, idle=True)
+
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.filament_short is True
+        assert item.waiting_reason is None
+
+    @pytest.mark.asyncio
+    async def test_print_anyway_is_not_looked_at(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, filament_short=True, skip_filament_check=True)
+
+        await _run(ctx, PrintScheduler(), missing=[], idle=False)
+
+        assert (await _item(ctx, item_id)).manual_start is True
 
 
 class TestTheStagingHoldDoesNotSayItTwice:

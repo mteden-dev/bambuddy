@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Clock, Calendar, ChevronRight, Hand, Shuffle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Calendar, ChevronRight, Hand, Shuffle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
@@ -122,6 +122,8 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
         <div className="flex items-center gap-3 min-w-0 flex-1">
           {hold?.problem || toLoad ? (
             <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0" />
+          ) : hold?.ready ? (
+            <CheckCircle2 className="w-5 h-5 text-bambu-green flex-shrink-0" />
           ) : hold ? (
             <Hand className="w-5 h-5 text-purple-600 dark:text-purple-400 flex-shrink-0" />
           ) : (
@@ -159,7 +161,16 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
               </p>
             )}
             {hold && (
-              <p className={`text-xs mt-0.5 ${hold.problem ? 'text-red-600 dark:text-red-300' : 'text-purple-700 dark:text-purple-300'}`}>
+              <p
+                className={`text-xs mt-0.5 ${
+                  hold.problem
+                    ? 'text-red-600 dark:text-red-300'
+                    : hold.ready
+                      ? 'text-green-700 dark:text-bambu-green'
+                      : 'text-purple-700 dark:text-purple-300'
+                }`}
+                data-testid="printer-queue-widget-hold"
+              >
                 {withColorSquares(hold.text)}
               </p>
             )}
@@ -183,7 +194,8 @@ export function PrinterQueueWidget({ printerId, printerModel, loadedFilamentType
       </Link>
       {hold && nextItem && (
         <div className="mt-2 flex items-center justify-end gap-2">
-          <span className="text-[11px] text-bambu-gray mr-auto">{t('queue.hold.wontStart')}</span>
+          {/* Fork: the filament it was held for is in; its line already says to press Start. */}
+          <span className="text-[11px] text-bambu-gray mr-auto">{hold.ready ? '' : t('queue.hold.wontStart')}</span>
           <QueueStartButton item={nextItem} />
         </div>
       )}

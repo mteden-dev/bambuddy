@@ -2453,9 +2453,10 @@ class PrintScheduler:
                     )
                 keep: str | None = None
                 if item.manual_start:
-                    # Fork: a job staged for a filament no tray had is looked at
-                    # again; once the spool is in, its hold is lifted, or on a
-                    # printer that could start it now it says so (CUSTOM_FORK.md).
+                    # Fork: a job staged for a filament no tray had, or for a
+                    # spool too light, is looked at again; once the spool is in,
+                    # its hold is lifted, or on a printer that could start it now
+                    # it says so (CUSTOM_FORK.md).
                     keep = await self._staged_filament_reason(
                         db,
                         item,
@@ -4903,6 +4904,24 @@ class PrintScheduler:
                 filled = True
         return merged if filled else None
 
+    async def mapping_for_start(self, db: AsyncSession, item: PrintQueueItem) -> list | None:
+        """Fork: the tray mapping a staged item would get on its printer now, or None when there is no saying.
+
+        The Start button weighs the spools with it. The item's stored mapping
+        is the one from when it was held, and a spool moved since would be
+        weighed in its place: 004 had green in A3 when the job was held and
+        green in A2 a day later, and the stored ``[2]`` named the black spool
+        then in A3. A stored mapping that
+        still fits is what this returns too, with any empty slot matched again,
+        so it is the mapping dispatch would send (:meth:`_ensure_ams_mapping`).
+        """
+        if item.skip_filament_check or not item.printer_id:
+            return None
+        # Called from a request, as missing_filament_for_start.
+        self._filament_req_memo.clear()
+        found = await self._filament_on_printer_now(db, item)
+        return found[0] if found is not None else None
+
     async def missing_filament_for_start(self, db: AsyncSession, item: PrintQueueItem) -> list[str] | None:
         """What a staged item would be held for if it were started now (#2799).
 
@@ -4952,21 +4971,34 @@ class PrintScheduler:
         g needed, 83 g left)", the needed grams with the margin. A slot whose
         spool weight is not on record says nothing, as at the gate.
         """
+        weighed = await self._weigh_filament(db, item)
+        return None if weighed is None else weighed[0]
+
+    async def _weigh_filament(self, db: AsyncSession, item: PrintQueueItem) -> tuple[list[str], bool] | None:
+        """Fork: :meth:`_short_filament`'s answer, and whether a printed slot's amount is not on record.
+
+        The second part is what a job held for a light spool needs before it
+        goes back in line on its own (``_staged_filament_reason``): a slot
+        whose spool has no weight on record is not a finding that it is enough.
+        None when there is no saying, as for :meth:`_short_filament`.
+        """
         found = await self._filament_on_printer_now(db, item)
         if found is None:
             return None
         mapping, required = found
-        deficits = await compute_deficit_for_queue_item(db, item, ams_mapping=mapping)
+        deficits = await compute_deficit_for_queue_item(db, item, ams_mapping=mapping, require_known=True)
         by_slot = {req.get("slot_id"): req for req in required}
         short: list[str] = []
+        unknown = False
         for d in deficits:
             if d.remaining_grams is None:
+                unknown = True
                 continue
             what = _describe_filament(by_slot.get(d.slot_id) or {"type": d.filament_type}, "nozzle_id")
             line = f"{what} ({round(d.required_grams)} g needed, {round(d.remaining_grams)} g left)"
             if line not in short:  # two of the file's slots on one spool
                 short.append(line)
-        return short
+        return short, unknown
 
     async def _filament_on_printer_now(self, db: AsyncSession, item: PrintQueueItem) -> tuple[list, list[dict]] | None:
         """Fork: the tray mapping ``item`` would get on its printer now and the filament it prints.
@@ -9873,33 +9905,91 @@ class PrintScheduler:
           Start nobody knows it needs;
         - all there, on a printer that could start it now: it stays staged,
           reading ``_FILAMENT_LOADED_REASON``. Start starts it, as before;
-          whoever loaded the spool may still be at the AMS.
+          whoever loaded the spool may still be at the AMS. The change is
+          notified once: whoever loaded it may have walked off meanwhile.
+
+        The deficit gate's hold (``filament_short``, a spool too light) is
+        looked at the same way (4.12.2026: on 004 a job staged for 80 g of
+        green kept reading "too little filament on the assigned spool" a day
+        later, with no green loaded at all and then with a full roll in another
+        slot). Its filament is weighed too (:meth:`_weigh_filament`), each slot
+        on the spool it would get now:
+
+        - not loaded at all: "Needs …", as the unmatched hold says it (the
+          flag stays for #3137's move of an "any model" job);
+        - still too light: the reason gives the grams now, "Short of
+          filament: …";
+        - enough on record: as above, loaded and waiting for Start, or back in
+          line. A spool whose amount is not on record keeps the job staged:
+          it was held for its amount, so it is started by someone, not on a
+          guess (#3137 releases on the same terms).
+
+        The unmatched hold weighs what was loaded for it as well, so a light
+        spool is said at once rather than at Start.
 
         No evidence (no status, no trays reported, no readable 3MF) keeps the
         reason as it is. Any other staged job (staged on purpose, awaiting
-        review, short on filament) gets None, as #3074 has it.
+        review) gets None, as #3074 has it.
 
         Lifting the hold clears ``manual_start`` and returns None; the caller
         then takes the job through the rest of the pass.
         """
-        reason = item.waiting_reason
-        if not (_is_unmatched_hold_reason(reason) or reason == _FILAMENT_LOADED_REASON):
+        short_hold = bool(item.filament_short)
+        # Only what this method writes is kept: the reason a job had before the
+        # deficit gate staged it ("Busy: 004 | …") is not why it waits now.
+        reason = (
+            item.waiting_reason
+            if _is_unmatched_hold_reason(item.waiting_reason)
+            or item.waiting_reason == _FILAMENT_LOADED_REASON
+            or (item.waiting_reason or "").startswith(_SHORT_AHEAD_PREFIX)
+            else None
+        )
+        if not (short_hold or _is_unmatched_hold_reason(reason) or reason == _FILAMENT_LOADED_REASON):
             return None
-        if not item.printer_id or item.filament_short or item.skip_filament_check:
+        if not item.printer_id or item.skip_filament_check:
             return reason
         try:
             missing = await self._missing_filament(db, item)
+            weighed = await self._weigh_filament(db, item) if missing == [] else None
         except Exception as e:
             logger.warning("Queue item %s: looking at its filament hold again failed: %s", item.id, e)
             return reason
         if missing is None:
             return reason
-        if missing:
-            return f"{_UNMATCHED_HOLD_PREFIX}{', '.join(missing)}"
         dec = decision_trace.current_pass()
-        if can_start_now():
+        if missing:
+            # A light spool taken out: said as missing. The flag stays, so
+            # #3137 may still move an "any model" job to a printer that has it.
+            if short_hold and dec is not None:
+                dec.current.note(filament_hold="short spool taken out, filament missing")
+            return f"{_UNMATCHED_HOLD_PREFIX}{', '.join(missing)}"
+        if weighed is None:
+            # Not weighed (it asks what _missing_filament just answered, so
+            # hardly ever): a light spool's hold stays, a missing one's goes on
+            # what was found.
+            if short_hold:
+                return reason
+            weighed = ([], True)
+        short, unknown = weighed
+        if short:
+            if not short_hold:
+                item.filament_short = True
+                await db.commit()
+            return f"{_SHORT_AHEAD_PREFIX}{', '.join(short)}"
+        if short_hold and not unknown:
+            item.filament_short = False
+            await db.commit()
+        if can_start_now() or item.filament_short:
             if dec is not None:
-                dec.current.note(filament_hold="loaded, waiting for Start on a free printer")
+                dec.current.note(
+                    filament_hold=(
+                        "loaded, waiting for Start on a free printer"
+                        if not item.filament_short
+                        else "loaded, amount not on record: waiting for Start"
+                    )
+                )
+            if reason != _FILAMENT_LOADED_REASON:
+                await self._notify_filament_loaded(db, item)
             return _FILAMENT_LOADED_REASON
         logger.info(
             "Queue item %s: the filament it was held for is loaded on printer %s — back in line",
@@ -9912,6 +10002,25 @@ class PrintScheduler:
         item.waiting_reason = None
         await db.commit()
         return None
+
+    async def _notify_filament_loaded(self, db: AsyncSession, item: PrintQueueItem) -> None:
+        """Fork: say that a job held for its filament can be started now.
+
+        Sent through the "job waiting" notification, the one that said what to
+        load, with ``_FILAMENT_LOADED_REASON`` as its reason. Best-effort: a
+        provider that is down must not stop the queue pass.
+        """
+        try:
+            printer = await self._get_printer(db, item.printer_id) if item.printer_id else None
+            await notification_service.on_queue_job_waiting(
+                job_name=await self._get_job_name(db, item),
+                target_model=(printer.name if printer else "") or "",
+                waiting_reason=_FILAMENT_LOADED_REASON,
+                db=db,
+                printer_id=item.printer_id,
+            )
+        except Exception as e:
+            logger.debug("Filament-loaded notification failed for item %s: %s", item.id, e)
 
     async def _block_on_unmatched_filament(
         self,

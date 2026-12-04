@@ -1113,8 +1113,9 @@ function SortableQueueItem({
             </p>
           )}
 
-          {/* Filament-short flag from the dispatch pre-flight (#1496). */}
-          {item.filament_short && item.status === 'pending' && (
+          {/* Filament-short flag from the dispatch pre-flight (#1496). Fork: the
+              scheduler's own words above say what it found now, grams and all. */}
+          {item.filament_short && item.status === 'pending' && !item.waiting_reason && (
             <p
               className="text-[10px] sm:text-xs text-yellow-700 dark:text-yellow-400 mt-1.5 sm:mt-2 flex items-start gap-1"
               title={t('queue.filamentShort.rowTooltip')}

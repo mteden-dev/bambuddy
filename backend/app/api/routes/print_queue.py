@@ -3525,7 +3525,18 @@ async def start_queue_item(
     # spool swap between scheduler flagging and the user clicking ▶ clears
     # the block automatically.
     if not skip_filament_check:
-        deficit = await compute_deficit_for_queue_item(db, item)
+        # Fork: weighed on the trays the job would get now, not the ones it was
+        # held on (print_scheduler.mapping_for_start). No saying: its own.
+        from backend.app.services.print_scheduler import scheduler as _scheduler
+
+        try:
+            live_mapping = await _scheduler.mapping_for_start(db, item)
+        except Exception:
+            logger.exception("Queue item %s: matching its trays before start failed", item_id)
+            live_mapping = None
+        deficit = await compute_deficit_for_queue_item(
+            db, item, **({"ams_mapping": live_mapping} if live_mapping is not None else {})
+        )
         if deficit:
             raise HTTPException(
                 status_code=409,
@@ -3539,8 +3550,6 @@ async def start_queue_item(
         # Start on an item the scheduler held for exactly that would release it
         # only for the next pass to hold it again, and nothing would ever offer
         # "Print Anyway".
-        from backend.app.services.print_scheduler import scheduler as _scheduler
-
         # A convenience, not a gate: the scheduler holds the item again if the
         # filament is still missing, so a failure here must not break Start.
         try:

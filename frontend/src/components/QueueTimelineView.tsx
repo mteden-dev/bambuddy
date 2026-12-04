@@ -78,7 +78,7 @@ import { PlateSplitSheet } from './products/PlateSplitSheet';
 import { useJobOrders } from '../hooks/useJobOrders';
 import { jobOrdersText, urgentFirst } from '../utils/baseOrders';
 import { fitBarHeight, LANE_BAR_HEIGHT_PX, LANE_PADDING_PX } from '../utils/timelineLayout';
-import { queueHold } from '../utils/queueHold';
+import { holdIsProblem, queueHold } from '../utils/queueHold';
 import { translateWaitingReason } from '../utils/serverMessages';
 import { withColorSquares } from '../utils/colorSquares';
 import { onClearPrintersOf } from '../utils/queueOnClear';
@@ -385,7 +385,7 @@ function barClasses(ev: ScheduleEvent): string {
   if (ev.type === 'printing') return 'bg-blue-500/30 border border-blue-400/60';
   // Fork: held by a problem (the spool is short, a filament is not loaded):
   // it will not start by itself, whatever its lane says.
-  if (ev.item.status === 'pending' && ev.item.manual_start && (ev.item.filament_short || ev.item.waiting_reason)) {
+  if (holdIsProblem(ev.item)) {
     return 'bg-red-500/15 border-2 border-red-400/80';
   }
   // Waits for its printer: solid amber. The planner's choice that may give

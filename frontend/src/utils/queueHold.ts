@@ -7,6 +7,8 @@ type T = (key: string, options?: Record<string, unknown>) => string;
 export interface QueueHold {
   /** Held by a problem the scheduler found (the spool is short, a filament is not loaded), not staged on purpose. */
   problem: boolean;
+  /** Fork: held for its filament, which is in now: Start is all it waits for. */
+  ready?: boolean;
   text: string;
 }
 
@@ -22,18 +24,29 @@ const FILAMENT_LOADED = 'Filament loaded — press Start';
  * turns it on when the assigned spool is too short (``filament_short``) or the
  * printer has no slot with a filament the file needs (a ``waiting_reason``);
  * otherwise it was staged on purpose. Null for a job that will start.
+ *
+ * The scheduler looks at a filament hold again on every pass and writes what
+ * it finds now into ``waiting_reason`` (a spool still too light with its grams,
+ * a filament not loaded, or loaded): that is said over the bare short flag.
  */
 export function queueHold(
   item: Pick<PrintQueueItem, 'status' | 'manual_start' | 'filament_short' | 'waiting_reason'>,
   t: T,
 ): QueueHold | null {
   if (item.status !== 'pending' || !item.manual_start) return null;
-  if (item.filament_short) return { problem: true, text: t('queue.filamentShort.rowBadge') };
   if (item.waiting_reason === FILAMENT_LOADED) {
-    return { problem: false, text: translateWaitingReason(item.waiting_reason, t) };
+    return { problem: false, ready: true, text: translateWaitingReason(item.waiting_reason, t) };
   }
   if (item.waiting_reason) return { problem: true, text: translateWaitingReason(item.waiting_reason, t) };
+  if (item.filament_short) return { problem: true, text: t('queue.filamentShort.rowBadge') };
   return { problem: false, text: t('queue.hold.staged') };
+}
+
+/** Fork: whether a job's hold is a problem to fix, without its words (the timeline's bar colour). */
+export function holdIsProblem(
+  item: Pick<PrintQueueItem, 'status' | 'manual_start' | 'filament_short' | 'waiting_reason'>,
+): boolean {
+  return queueHold(item, (key) => key)?.problem ?? false;
 }
 
 /**
