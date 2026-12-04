@@ -3570,13 +3570,18 @@ async def start_queue_item(
         # Fork: Print Anyway cannot get past a forced colour with no tray, nor a
         # print with no tray at all: the printer would print another colour or
         # stop with 0700-8012 (print_scheduler.print_anyway_blockers). Said here
-        # rather than by holding the item again a pass later.
+        # rather than by holding the item again a pass later. Judged on the
+        # trays dispatch will send (print_scheduler.print_anyway_mapping), which
+        # are saved below: a spool moved since the job was held is matched again.
         from backend.app.services.print_scheduler import scheduler as _scheduler
 
+        anyway_mapping: list | None = None
         try:
-            blockers = await _scheduler.print_anyway_blockers(db, item, from_request=True)
+            anyway_mapping = await _scheduler.print_anyway_mapping(db, item)
+            blockers = await _scheduler.print_anyway_blockers(db, item, anyway_mapping)
         except Exception:
             logger.exception("Queue item %s: Print Anyway check failed", item_id)
+            anyway_mapping = None
             blockers = []
         if blockers:
             raise HTTPException(
@@ -3599,6 +3604,20 @@ async def start_queue_item(
     # "scheduler re-blocked on same deficit" forever.
     if skip_filament_check:
         item.skip_filament_check = True
+        # Fork: the trays Print Anyway was judged on. Dispatch keeps them (no
+        # spool moved since) instead of the ones the job was held with.
+        if (
+            isinstance(anyway_mapping, list)
+            and any(isinstance(t, int) and not isinstance(t, bool) and t >= 0 for t in anyway_mapping)
+            and json.dumps(anyway_mapping) != item.ams_mapping
+        ):
+            logger.info(
+                "Queue item %s: Print Anyway goes by %s instead of the stored ams_mapping %s",
+                item_id,
+                anyway_mapping,
+                item.ams_mapping,
+            )
+            item.ams_mapping = json.dumps(anyway_mapping)
     # Credit the clicker as the item's owner when no prior owner is set —
     # VP-uploaded queue items arrive over FTP unattributed, so without this
     # the print log's User column stays blank even when auth is on
