@@ -56,3 +56,51 @@ async def test_print_anyway_goes_ahead_when_nothing_is_in_the_way(
     with patch(BLOCKERS, AsyncMock(side_effect=RuntimeError("boom"))):
         response = await async_client.post(f"/api/v1/queue/{item.id}/start?skip_filament_check=true")
     assert response.status_code == 200
+
+
+MAPPING = "backend.app.services.print_scheduler.scheduler.print_anyway_mapping"
+
+
+async def test_print_anyway_saves_the_trays_it_was_judged_on(async_client: AsyncClient, db_session, printer_factory):
+    """004: held with [2] (green in A3), green in A2 a day later. Start judged the
+    move, dispatch sent the stored [2]; now dispatch gets what Start judged."""
+    item = await _staged(db_session, printer_factory)
+    item.ams_mapping = "[2]"
+    item.filament_short = True
+    await db_session.commit()
+    check = AsyncMock(return_value=[])
+    with patch(MAPPING, AsyncMock(return_value=[1])), patch(BLOCKERS, check):
+        response = await async_client.post(f"/api/v1/queue/{item.id}/start?skip_filament_check=true")
+
+    assert response.status_code == 200, response.text
+    assert check.await_args.args[2] == [1]
+    await db_session.refresh(item)
+    assert (item.ams_mapping, item.skip_filament_check, item.filament_short) == ("[1]", True, False)
+
+
+async def test_print_anyway_keeps_the_stored_trays_when_there_is_no_saying(
+    async_client: AsyncClient, db_session, printer_factory
+):
+    item = await _staged(db_session, printer_factory)
+    item.ams_mapping = "[2]"
+    await db_session.commit()
+    for mapping in (None, [-1]):
+        with patch(MAPPING, AsyncMock(return_value=mapping)), patch(BLOCKERS, AsyncMock(return_value=[])):
+            response = await async_client.post(f"/api/v1/queue/{item.id}/start?skip_filament_check=true")
+        assert response.status_code == 200, response.text
+        await db_session.refresh(item)
+        assert item.ams_mapping == "[2]"
+        item.manual_start = True
+        await db_session.commit()
+
+
+async def test_refused_print_anyway_saves_no_trays(async_client: AsyncClient, db_session, printer_factory):
+    item = await _staged(db_session, printer_factory)
+    item.ams_mapping = "[2]"
+    await db_session.commit()
+    with patch(MAPPING, AsyncMock(return_value=[-1])), patch(BLOCKERS, AsyncMock(return_value=["PETG #408002"])):
+        response = await async_client.post(f"/api/v1/queue/{item.id}/start?skip_filament_check=true")
+
+    assert response.status_code == 409
+    await db_session.refresh(item)
+    assert item.ams_mapping == "[2]"
