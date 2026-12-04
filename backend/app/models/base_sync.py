@@ -3,8 +3,9 @@
 Fork-only tables, created by ``create_all`` like any model: the official image
 has no model for them and never reads them. See services/base_sync.py.
 
-Of the buyer only the marketplace login is stored (an Allegro nick, to label
-prints): an order keeps its Base id, its number in the shop or marketplace,
+Of the buyer only the name and the marketplace login are stored (the name to
+tell orders apart on the list, the Allegro nick to label prints): an order
+keeps its Base id, its number in the shop or marketplace,
 where it came from, its status, when it was confirmed, when it must ship and
 its product lines (SKU, name, quantity).
 """
@@ -55,8 +56,11 @@ class BaseOrder(Base):
     source_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The buyer's marketplace login (an Allegro nick): the label on its prints.
-    # Nothing else about the buyer is kept.
     buyer_login: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # The buyer's first and last name (the parcel's recipient), the order's
+    # heading on the list. Nothing else about the buyer is kept: no address,
+    # phone or email.
+    buyer_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The marketplace's ship-by deadline (getOrderTransactionData's ship_date_to,
     # e.g. Allegro's), the due date of its product orders; None when it has none

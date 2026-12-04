@@ -30,6 +30,8 @@ import {
   missingParts,
   openLines,
   ORDER_GRID,
+  orderHeading,
+  orderIdentity,
   orderLate,
   productionStatus,
   sendLabel,
@@ -538,6 +540,49 @@ export function OrderRow(props: OrderRowProps) {
   // Three lines; the rest behind "+N" (all of them once the row is open).
   const shownLines = allLines || expanded ? order.lines : order.lines.slice(0, 3);
   const hiddenLines = order.lines.length - shownLines.length;
+  const identity = orderIdentity(order);
+  // Priority, late, in production, sent in part, waiting for confirmation, state.
+  const badges = (
+    <>
+      {/* Fork: marked priority, its plates at the front of the print queue. */}
+      {order.priority && <PriorityBadge />}
+      {orderLate(order) && (
+        <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-600 dark:text-red-300 shrink-0">
+          {t('products.late')}
+        </span>
+      )}
+      {production && productionBadge && <ProductionBadge status={production} />}
+      {partial && (
+        <span className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
+          {t('baseSync.partialBadge', { sent: sentCount, total: toPrint.length })}
+        </span>
+      )}
+      {awaitingConfirm && (
+        <span
+          className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0"
+          title={
+            order.confirm_by
+              ? t('baseSync.confirmPrint.awaitingHint', { time: shortWhen(order.confirm_by, timeFormat) })
+              : undefined
+          }
+        >
+          <Hourglass aria-hidden="true" className="w-3 h-3" />
+          {t('baseSync.confirmPrint.awaiting')}
+        </span>
+      )}
+      {showState && !production && (
+        <span className="text-xs px-1.5 py-0.5 rounded bg-bambu-dark-tertiary text-bambu-gray-light shrink-0">
+          {t(
+            packedState
+              ? 'baseSync.state.packed'
+              : order.ready
+                ? 'baseSync.state.ready'
+                : `baseSync.state.${order.state}`,
+          )}
+        </span>
+      )}
+    </>
+  );
 
   return (
     <Card
@@ -562,53 +607,26 @@ export function OrderRow(props: OrderRowProps) {
             <WhenCell order={order} />
           </div>
           <div className="min-w-0 flex-1">
-            {/* Badges go under the nick rather than cut it short on a phone. */}
+            {/* The buyer's name on its own line, their login and the order's number under it, the badges
+                beside those; an order with no name yet keeps its nick or number with the badges beside it. */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
               <SourceMark order={order} />
               <span
-                className="text-white font-semibold text-base truncate"
+                className={`text-white font-semibold text-base truncate ${identity.length > 0 ? 'min-w-0 flex-1' : ''}`}
                 title={`Base ${order.order_id}${order.number ? ` · #${order.number}` : ''}`}
               >
-                {order.label}
+                {orderHeading(order)}
               </span>
-              {/* Fork: marked priority, its plates at the front of the print queue. */}
-              {order.priority && <PriorityBadge />}
-              {orderLate(order) && (
-                <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-red-500/20 text-red-600 dark:text-red-300 shrink-0">
-                  {t('products.late')}
-                </span>
-              )}
-              {production && productionBadge && <ProductionBadge status={production} />}
-              {partial && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 shrink-0">
-                  {t('baseSync.partialBadge', { sent: sentCount, total: toPrint.length })}
-                </span>
-              )}
-              {awaitingConfirm && (
-                <span
-                  className="inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0"
-                  title={
-                    order.confirm_by
-                      ? t('baseSync.confirmPrint.awaitingHint', { time: shortWhen(order.confirm_by, timeFormat) })
-                      : undefined
-                  }
-                >
-                  <Hourglass aria-hidden="true" className="w-3 h-3" />
-                  {t('baseSync.confirmPrint.awaiting')}
-                </span>
-              )}
-              {showState && !production && (
-                <span className="text-xs px-1.5 py-0.5 rounded bg-bambu-dark-tertiary text-bambu-gray-light shrink-0">
-                  {t(
-                    packedState
-                      ? 'baseSync.state.packed'
-                      : order.ready
-                        ? 'baseSync.state.ready'
-                        : `baseSync.state.${order.state}`,
-                  )}
-                </span>
-              )}
+              {identity.length === 0 && badges}
             </div>
+            {identity.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 mt-0.5">
+                <span data-testid="order-identity" className="text-sm text-bambu-gray-light truncate max-w-full">
+                  {identity.join(' · ')}
+                </span>
+                {badges}
+              </div>
+            )}
             <div className="text-xs text-bambu-gray truncate mt-0.5">
               {[order.source_name, order.date_confirmed ? formatDateTime(order.date_confirmed, timeFormat) : null]
                 .filter(Boolean)
