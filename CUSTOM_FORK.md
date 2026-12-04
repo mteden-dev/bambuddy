@@ -368,7 +368,15 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     **Drukuj mimo to** nie przechodzi już przez slot z wymuszonym kolorem bez szpuli ani przez
     wydruk, w którym żaden slot nie ma szpuli (drukarka wzięłaby inny kolor albo stanęła z
     0700-8012): Start odpowiada 409 `forced_filament_missing`, a kolejka wstrzymuje takie zadanie
-    ponownie (`print_scheduler.print_anyway_blockers`),
+    ponownie (`print_scheduler.print_anyway_blockers`). „Drukuj mimo to” pomija ocenę ilości
+    i braku szpuli, a nie to, z którego traya drukuje slot: slot z wymuszonym kolorem, którego
+    szpula przeszła do innego traya, dostaje tray dopasowany na nowo (4.12.2026: zadanie na 004
+    wstrzymane z `[2]`, zielony PETG w A3; dzień później w A3 był czarny, a zielony w A2, więc
+    poszłoby na czarnym). Bez zmian zostaje tray innego materiału wybrany ręcznie w oknie druku,
+    pusty tray i puste sloty mapowania. Start ocenia blokady na trayach, które wyśle kolejka,
+    i zapisuje je w zadaniu; zadanie wstrzymane przez kolejkę ocenia jak zwykły Start, więc tray,
+    w którym leży teraz inny materiał albo kolor, też dostaje nowy
+    (`print_scheduler.print_anyway_mapping`),
   - **zawsze wymagaj kolorów z pliku** (Ustawienia → Filament → Kontrola filamentu, domyślnie
     wyłączone): każde oczekujące zadanie, także dodane ręcznie bez „Wymuś dopasowanie koloru”,
     dostaje kolory ze swojego pliku jako wymuszone, zanim kolejka wybierze drukarkę. Bez tego

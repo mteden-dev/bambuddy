@@ -4675,9 +4675,9 @@ class PrintScheduler:
         feed. A resolved mapping is re-checked against the target printer's
         live trays before it is trusted (#2799) and recomputed when it does not
         fit. When it does fit, its resolved slots are kept as they are and only
-        the slots the plate prints that are still unresolved are matched again;
-        all of it is left alone when the user has acknowledged it with "Print
-        Anyway".
+        the slots the plate prints that are still unresolved are matched again.
+        After "Print Anyway" its gaps are left alone, and only a forced slot
+        whose spool has moved makes it not fit (fork, ``_stored_mapping_conflict``).
 
         When recompute cannot resolve it either (no compatible tray loaded), the
         bogus [-1] is cleared to None so it is not later mistaken for an explicit
@@ -4709,12 +4709,19 @@ class PrintScheduler:
         # the printer they were resolved against, so "resolved" is not the same
         # as "resolved *here*" — check the mapping still fits the printer that
         # is about to run this item before trusting it (#2799). "Print anyway"
-        # is the user overriding exactly this judgement, so it short-circuits.
+        # is the user overriding this judgement for a filament that is missing
+        # or too light, or for a tray of another material picked by hand; fork:
+        # not for a forced slot whose spool has moved since the mapping was made
+        # (see `_stored_mapping_conflict`), which is matched again like any other.
+        print_anyway = bool(item.skip_filament_check)
         if item.ams_mapping and not _mapping_is_all_unresolved(stored_mapping):
-            if item.skip_filament_check:
+            conflict = await self._stored_mapping_conflict(
+                db, printer_id, item, stored_mapping, print_anyway=print_anyway
+            )
+            if conflict is None and print_anyway:
+                # Its gaps too: Print Anyway lets the printer choose for them.
                 dec.finish("kept", "print_anyway", "Stored mapping kept: the user chose Print Anyway")
                 return None
-            conflict = await self._stored_mapping_conflict(db, printer_id, item, stored_mapping)
             if conflict is None:
                 # It fits, but a slot the plate prints may still be empty: the
                 # spool was missing when it was mapped, and has perhaps been
@@ -5085,6 +5092,49 @@ class PrintScheduler:
         except Exception:  # never let this stop the queue: the job goes out as it was asked for
             logger.exception("Could not write the files' colours into the pending jobs")
 
+    async def print_anyway_mapping(self, db: AsyncSession, item: PrintQueueItem) -> list | None:
+        """Fork: the tray mapping "Print Anyway" would send for ``item`` on its printer now.
+
+        Asked by the Start button before it sets ``skip_filament_check``, which
+        then saves it on the job, so that Start and dispatch go by the same
+        trays. Start judged a fresh match, while dispatch sent the mapping the
+        job was held with: on 004 a job held with ``[2]`` for green PETG in A3
+        would have printed from A3 a day later, by then black, with green in A2.
+
+        A job the queue held is judged as dispatch judges one without Print
+        Anyway: its stored mapping is kept while it fits, with its gaps matched
+        again, and replaced by a fresh match when it does not. One already
+        acknowledged (an earlier Print Anyway, or a tray of another material
+        picked in the print dialog) is judged as :meth:`_ensure_ams_mapping`
+        judges it with ``skip_filament_check``.
+
+        None when there is no saying: no printer, a print without AMS, no
+        status or no trays reported. Changes nothing.
+        """
+        if not item.printer_id or item.use_ams is False:
+            return None
+        status = printer_manager.get_status(item.printer_id)
+        if status is None or not self._build_loaded_filaments(status):
+            return None
+        # Called from a request, not from a pass: read the file as it is now.
+        self._filament_req_memo.clear()
+        stored: list | None = None
+        if item.ams_mapping:
+            try:
+                stored = json.loads(item.ams_mapping)
+            except (json.JSONDecodeError, TypeError):
+                stored = None
+        if not isinstance(stored, list) or _mapping_is_all_unresolved(stored):
+            stored = None
+        acknowledged = bool(item.skip_filament_check)
+        if stored is not None:
+            conflict = await self._stored_mapping_conflict(db, item.printer_id, item, stored, print_anyway=acknowledged)
+            if conflict is None:
+                if acknowledged:
+                    return stored
+                return await self._fill_unresolved_slots(db, item.printer_id, item, stored) or stored
+        return await self._compute_ams_mapping_for_printer(db, item.printer_id, item)
+
     async def print_anyway_blockers(
         self, db: AsyncSession, item: PrintQueueItem, mapping: list | None = None, *, from_request: bool = False
     ) -> list[str]:
@@ -5097,7 +5147,7 @@ class PrintScheduler:
         the print goes out with no mapping table, which every printer rejects
         with 0700-8012. Those stay held: the forced slots with no tray, or every
         slot when none has one. ``mapping`` is the one dispatch would send;
-        ``from_request`` (the Start button) matches afresh instead.
+        ``from_request`` asks :meth:`print_anyway_mapping` for it instead.
 
         Empty when nothing is in the way or there is not enough evidence to
         say: no printer yet, no status, no trays reported, a print without AMS.
@@ -5108,8 +5158,7 @@ class PrintScheduler:
         if status is None or not self._build_loaded_filaments(status):
             return []
         if from_request:
-            self._filament_req_memo.clear()
-            mapping = await self._compute_ams_mapping_for_printer(db, item.printer_id, item)
+            mapping = await self.print_anyway_mapping(db, item)
         required = await self._get_filament_requirements(db, item)
         if required:
             self._apply_filament_overrides(item, required)
@@ -5128,6 +5177,8 @@ class PrintScheduler:
         printer_id: int,
         item: PrintQueueItem,
         stored_mapping: list | None,
+        *,
+        print_anyway: bool = False,
     ) -> str | None:
         """Describe why ``stored_mapping`` cannot be trusted on ``printer_id`` (#2799).
 
@@ -5158,6 +5209,20 @@ class PrintScheduler:
         slots the user did resolve. ``_fill_unresolved_slots`` matches those
         slots again on their own, and ``_block_on_unmatched_filament`` holds the
         item when that finds nothing.
+
+        Fork: ``print_anyway`` is the judgement for a job with
+        ``skip_filament_check``. Print Anyway gets past a filament that is
+        missing or too light, not past a slot printing from the wrong tray, so
+        only a forced slot (#3280) whose tray now holds its type in another
+        colour or profile is a conflict: the spool it was matched to has moved
+        (4.12.2026: 004 was held with ``[2]``, green PETG in A3; a day later A3
+        held black and green was in A2). Not a conflict there: an empty tray,
+        a short mapping, an empty external spool, which is what Print Anyway
+        acknowledges. And a slot on a tray of another material marks the whole
+        mapping as chosen by hand: the print dialog sends such a pick with
+        ``skip_filament_check`` so that it is kept (``mappingSubstitutesMaterial``),
+        and keeps its other slots out of the colour check too, so nothing in it
+        is a conflict.
         """
         if not isinstance(stored_mapping, list) or not stored_mapping:
             return None
@@ -5179,8 +5244,8 @@ class PrintScheduler:
         # Cheap pass first, on live status alone: every tray the mapping names
         # has to exist here. This catches a foreign mapping without opening the
         # 3MF, which is worth doing because the parse below is neither cached
-        # nor free.
-        for index, tray in enumerate(stored_mapping):
+        # nor free. An empty tray is not a conflict under Print Anyway.
+        for index, tray in enumerate(stored_mapping if not print_anyway else ()):
             if not _is_tray_id(tray) or tray < 0:
                 continue
             if tray in by_tray:
@@ -5213,11 +5278,14 @@ class PrintScheduler:
                 except (TypeError, ValueError):
                     continue
 
+        forced_conflict: str | None = None  # fork: the first one, under Print Anyway
         for req in required:
             slot_id = req.get("slot_id") or 0
             if slot_id <= 0:
                 continue
             if slot_id > len(stored_mapping):
+                if print_anyway:
+                    continue
                 return f"slot {slot_id} is not covered by the mapping"
 
             tray = stored_mapping[slot_id - 1]
@@ -5225,6 +5293,8 @@ class PrintScheduler:
                 continue
 
             loaded_tray = by_tray.get(tray)
+            if loaded_tray is None and print_anyway:
+                continue
             if loaded_tray is None:
                 # A mapping made for a printer that feeds this slot from its
                 # external spool, sent to one whose external spool is empty and
@@ -5255,6 +5325,9 @@ class PrintScheduler:
             want = canonical_filament_type(req.get("type"))
             have = canonical_filament_type(loaded_tray.get("type"))
             if want and have and want != have:
+                if print_anyway:
+                    # Another material, picked by hand: the mapping stays as it is.
+                    return None
                 return f"slot {slot_id} needs {req.get('type')} but tray {tray} holds {loaded_tray.get('type')}"
 
             # A forced slot fits only a tray the matcher would give it (#3280).
@@ -5264,12 +5337,16 @@ class PrintScheduler:
                 if self._normalize_color_for_compare(req.get("color")) != self._normalize_color_for_compare(
                     loaded_tray.get("color")
                 ) or (want_idx and have_idx and want_idx != have_idx):
-                    return (
+                    reason = (
                         f"slot {slot_id} is forced to {req.get('type')} {req.get('color')} "
                         f"but tray {tray} holds {loaded_tray.get('type')} {loaded_tray.get('color')}"
                     )
+                    if not print_anyway:
+                        return reason
+                    # A later slot on another material still keeps it all.
+                    forced_conflict = forced_conflict or reason
 
-        return None
+        return forced_conflict
 
     async def _unmappable_without_ams_message(
         self,
