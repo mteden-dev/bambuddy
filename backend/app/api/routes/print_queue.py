@@ -3534,9 +3534,10 @@ async def start_queue_item(
         except Exception:
             logger.exception("Queue item %s: matching its trays before start failed", item_id)
             live_mapping = None
-        deficit = await compute_deficit_for_queue_item(
-            db, item, **({"ams_mapping": live_mapping} if live_mapping is not None else {})
-        )
+        if live_mapping is not None:
+            deficit = await compute_deficit_for_queue_item(db, item, ams_mapping=live_mapping)
+        else:
+            deficit = await compute_deficit_for_queue_item(db, item)
         if deficit:
             raise HTTPException(
                 status_code=409,
@@ -3566,6 +3567,7 @@ async def start_queue_item(
                 },
             )
 
+    anyway_mapping: list | None = None
     if skip_filament_check:
         # Fork: Print Anyway cannot get past a forced colour with no tray, nor a
         # print with no tray at all: the printer would print another colour or
@@ -3575,7 +3577,6 @@ async def start_queue_item(
         # are saved below: a spool moved since the job was held is matched again.
         from backend.app.services.print_scheduler import scheduler as _scheduler
 
-        anyway_mapping: list | None = None
         try:
             anyway_mapping = await _scheduler.print_anyway_mapping(db, item)
             blockers = await _scheduler.print_anyway_blockers(db, item, anyway_mapping)
