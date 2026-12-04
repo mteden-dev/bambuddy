@@ -10007,4 +10007,18 @@ export default {
     detailsHelp: 'Print de onderdelen op kleinere platen van hetzelfde model, elk op de printer die je kiest.',
     kept: 'Met de hand opgesplitst: het plan laat hem zoals hij is',
   },
+  plateOrder: {
+    title: 'Bestelling',
+    auto: 'Automatisch (op datum)',
+    current: 'Print voor: {{orders}}',
+    stock: 'Print voor voorraad',
+    handHint: 'Met de hand toegevoegd: toegewezen aan een bestelling tellen de onderdelen mee.',
+    help: 'De onderdelen gaan eerst naar de gekozen bestelling, ook na het printen; wat die niet nodig heeft gaat naar de andere bestellingen.',
+    saved: 'Toegewezen aan {{order}} – het plan wordt opnieuw berekend.',
+    cleared: 'Weer automatisch – het plan wordt opnieuw berekend.',
+    none: 'Geen open bestellingen van dit product',
+    due: 'voor {{date}}',
+    priority: 'prioriteit',
+    label: 'Bestelling voor {{plate}}',
+  },
 };

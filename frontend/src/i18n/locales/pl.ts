@@ -10103,4 +10103,18 @@ export default {
     detailsHelp: 'Wydrukuj jej części na mniejszych płytach tego samego modelu, każdą na wybranej drukarce.',
     kept: 'Rozbita ręcznie: plan zostawia ją tak, jak jest',
   },
+  plateOrder: {
+    title: 'Zamówienie',
+    auto: 'Automatycznie (wg terminów)',
+    current: 'Drukuje dla: {{orders}}',
+    stock: 'Drukuje na stan',
+    handHint: 'Płyta dodana ręcznie: po przypisaniu do zamówienia jej sztuki zaczną się liczyć.',
+    help: 'Sztuki idą najpierw do wybranego zamówienia, także po wydruku; co mu zbywa, idzie do innych zamówień.',
+    saved: 'Przypisano do {{order}} – plan przeliczony.',
+    cleared: 'Z powrotem automatycznie – plan przeliczony.',
+    none: 'Brak otwartych zamówień tego produktu',
+    due: 'do {{date}}',
+    priority: 'priorytet',
+    label: 'Zamówienie dla {{plate}}',
+  },
 };

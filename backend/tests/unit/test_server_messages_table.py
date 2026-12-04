@@ -41,6 +41,7 @@ MODULES = [
     "services/plate_history.py",
     "services/plate_move.py",
     "services/plate_split.py",
+    "services/plate_order.py",
     "schemas/queue_forecast.py",
 ]
 # print_queue.py is upstream: only the fork's endpoints in it.

@@ -367,9 +367,10 @@ async def split_job(
             pieces={str(p): n for p, n in option.pieces},
             awaiting_confirm=waits,
             split_by_hand=True,
-            # Queued by hand stays the user's (and counts as it did).
+            # Queued by hand stays the user's (and counts as it did); an order it was assigned to stays.
             by_hand=bool(job.by_hand),
             counted=job.counted is not False,
+            for_order_id=job.for_order_id,
         )
         db.add(new_job)
         created.append(new_job)

@@ -451,7 +451,12 @@ def _matched_units(pool: Pool, matched: Sequence[PartSpec]) -> int:
 # --- sharing the stock between orders ------------------------------------------
 
 
-def allocate(parts: Sequence[PartSpec], pool: Pool, orders: Sequence[OrderNeed]) -> Allocation:
+def allocate(
+    parts: Sequence[PartSpec],
+    pool: Pool,
+    orders: Sequence[OrderNeed],
+    reserved: Mapping[int, Pool] | None = None,
+) -> Allocation:
     """Give the pieces in ``pool`` to ``orders``, in order, as complete products.
 
     ``parts`` and ``orders`` are one product's (the pool may hold others' parts).
@@ -460,13 +465,34 @@ def allocate(parts: Sequence[PartSpec], pool: Pool, orders: Sequence[OrderNeed])
     completed with pieces of no known printer, and last sets of those pieces
     alone. The other parts come from wherever there are most. What is left is
     then counted towards the orders still short, in order, for progress.
+
+    ``reserved``: order id -> pieces of ``pool`` kept for that order (a plate
+    someone assigned to it): no order before it takes them; they join what is
+    left just before its turn, so what it does not need goes on to the orders
+    after it. Pieces kept for an order not in ``orders`` go to none of them.
+    A reservation takes no more than ``pool`` holds there.
     """
     left = _copy(pool)
     matched = [p for p in parts if p.matched]
     loose = [p for p in parts if not p.matched]
     units: dict[int, int] = {}
     taken: dict[int, Pool] = {}
+    kept: dict[int, Pool] = {}
+    if reserved:
+        part_ids = {p.id for p in parts}
+        rank = {o.id: i for i, o in enumerate(orders)}
+        for order_id in sorted(reserved, key=lambda oid: (rank.get(oid, len(rank)), oid)):
+            for part_id, by_printer in reserved[order_id].items():
+                if part_id not in part_ids:
+                    continue
+                for printer_id, n in by_printer.items():
+                    k = min(n, max(0, left.get(part_id, {}).get(printer_id, 0)))
+                    if k > 0:
+                        _take(left, kept.setdefault(order_id, {}), part_id, printer_id, k)
     for order in orders:
+        for part_id, by_printer in kept.get(order.id, {}).items():
+            for printer_id, n in by_printer.items():
+                pool_add(left, printer_id, ((part_id, n),))
         got = 0
         took: Pool = {}
         while got < order.units:

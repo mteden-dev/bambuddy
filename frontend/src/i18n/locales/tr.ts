@@ -9883,4 +9883,18 @@ export default {
     detailsHelp: 'Parçalarını aynı modelin daha küçük plakalarında, her birini seçtiğin yazıcıda bas.',
     kept: 'Elle bölündü: plan onu olduğu gibi bırakır',
   },
+  plateOrder: {
+    title: 'Sipariş',
+    auto: 'Otomatik (tarihe göre)',
+    current: 'Şunlar için basar: {{orders}}',
+    stock: 'Stok için basar',
+    handHint: 'Elle eklendi: bir siparişe atanınca parçaları sayılır.',
+    help: 'Parçalar önce seçilen siparişe gider, basıldıktan sonra da; ihtiyacı olmayanlar diğer siparişlere gider.',
+    saved: '{{order}} siparişine atandı – plan yeniden hesaplanıyor.',
+    cleared: 'Yeniden otomatik – plan yeniden hesaplanıyor.',
+    none: 'Bu ürünün açık siparişi yok',
+    due: 'son tarih {{date}}',
+    priority: 'öncelikli',
+    label: '{{plate}} için sipariş',
+  },
 };

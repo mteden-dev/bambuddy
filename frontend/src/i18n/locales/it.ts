@@ -9941,4 +9941,18 @@ export default {
     detailsHelp: 'Stampa le sue parti su piatti più piccoli dello stesso modello, ognuno sulla stampante che scegli.',
     kept: 'Diviso a mano: il piano lo lascia com’è',
   },
+  plateOrder: {
+    title: 'Ordine',
+    auto: 'Automatico (per scadenza)',
+    current: 'Stampa per: {{orders}}',
+    stock: 'Stampa per il magazzino',
+    handHint: 'Aggiunto a mano: assegnato a un ordine, i suoi pezzi contano.',
+    help: 'I pezzi vanno prima all’ordine scelto, anche una volta stampati; ciò che non gli serve va agli altri ordini.',
+    saved: 'Assegnato a {{order}} – il piano viene ricalcolato.',
+    cleared: 'Di nuovo automatico – il piano viene ricalcolato.',
+    none: 'Nessun ordine aperto di questo prodotto',
+    due: 'entro il {{date}}',
+    priority: 'priorità',
+    label: 'Ordine per {{plate}}',
+  },
 };

@@ -53,6 +53,9 @@ vi.mock('../../api/client', () => ({
       sets: [],
     }),
     splitPlate: vi.fn(),
+    // Fork (products): the order a plate prints for; no product plate unless a test says so.
+    getPlateOrderOptions: vi.fn().mockRejectedValue(new Error('The planner did not make this job for an order')),
+    setPlateOrder: vi.fn(),
     getLibraryFileThumbnailUrl: (id: number) => `/thumb/${id}`,
     getLibraryFilePlateThumbnail: (id: number, plate: number) => `/thumb/${id}/plate/${plate}`,
   },
@@ -1336,7 +1339,7 @@ describe('QueueTimelineView', () => {
 
     it('hands a pinned job back to any printer of its model', async () => {
       const onPinItem = vi.fn();
-      renderTimeline({ onPinItem });
+      renderWithToasts({ onPinItem });
       await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
 
       fireEvent.click(bar('Pinned box'));

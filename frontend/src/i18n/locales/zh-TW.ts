@@ -9939,4 +9939,18 @@ export default {
     detailsHelp: '在同型號的更小列印板上列印其零件，每塊在你選擇的印表機上。',
     kept: '已手動拆分：計畫保持原樣',
   },
+  plateOrder: {
+    title: '訂單',
+    auto: '自動（依期限）',
+    current: '為以下訂單列印：{{orders}}',
+    stock: '為庫存列印',
+    handHint: '手動加入：分配給訂單後其零件計數。',
+    help: '零件先給所選訂單，列印後也一樣；它不需要的部分給其他訂單。',
+    saved: '已分配給 {{order}} – 計畫重新計算。',
+    cleared: '恢復自動 – 計畫重新計算。',
+    none: '此產品沒有未完成的訂單',
+    due: '期限 {{date}}',
+    priority: '優先',
+    label: '{{plate}} 的訂單',
+  },
 };

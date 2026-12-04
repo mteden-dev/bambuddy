@@ -9956,4 +9956,18 @@ export default {
     detailsHelp: 'Ihre Teile auf kleineren Platten desselben Modells drucken, jede auf dem Drucker deiner Wahl.',
     kept: 'Von Hand aufgeteilt: der Plan lässt sie, wie sie ist',
   },
+  plateOrder: {
+    title: 'Bestellung',
+    auto: 'Automatisch (nach Termin)',
+    current: 'Druckt für: {{orders}}',
+    stock: 'Druckt fürs Lager',
+    handHint: 'Von Hand eingereiht: einer Bestellung zugewiesen zählen ihre Teile.',
+    help: 'Die Teile gehen zuerst an die gewählte Bestellung, auch nach dem Druck; was sie nicht braucht, geht an die anderen Bestellungen.',
+    saved: '{{order}} zugewiesen – der Plan wird neu berechnet.',
+    cleared: 'Wieder automatisch – der Plan wird neu berechnet.',
+    none: 'Keine offenen Bestellungen dieses Produkts',
+    due: 'bis {{date}}',
+    priority: 'Priorität',
+    label: 'Bestellung für {{plate}}',
+  },
 };

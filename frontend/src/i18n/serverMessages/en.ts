@@ -125,6 +125,10 @@ export default {
     splitOwnQueueItems: 'You can only split your own queue items',
     splitNotAWay: "Those plates do not print this plate's pieces",
     printerCannotPrintPlate: 'The printer cannot print that plate',
+    plateAssignedByHand: 'The plate is assigned to an order by hand: it stays where it was put',
+    plateAssignActiveOnly: 'Only a waiting or printing plate can be assigned to an order',
+    plateAssignNotAnOrder: "The order is not an open order of this plate's product",
+    assignOwnQueueItems: 'You can only assign your own queue items',
   },
   // A queue job's waiting_reason (print_scheduler.py), one part at a time.
   waiting: {
@@ -231,6 +235,7 @@ export default {
       scheduled: 'scheduled',
       moved: 'moved by hand',
       split: 'split by hand',
+      assigned: 'assigned to an order',
     },
     verdicts: {
       chosen: 'chosen',
@@ -328,6 +333,8 @@ export default {
       cheapest: 'cheapest plates',
       user_move: 'moved by hand to this printer',
       user_split: 'split by hand off a bigger plate',
+      user_order: 'assigned by hand to an order',
+      user_order_off: 'taken off its order by hand',
       whole: 'whole products per plate',
       own: 'each part on its own plates',
       plan_failed: 'the plan failed',

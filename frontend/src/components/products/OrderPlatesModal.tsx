@@ -16,6 +16,7 @@ import { PlateTime } from './PlateTime';
 import { PriorityToggle } from './OrderPriority';
 import { PlateMoveSheet } from './PlateMoveSheet';
 import { PlateSplitSheet } from './PlateSplitSheet';
+import { PlateOrderPicker } from './PlateOrderPicker';
 
 const TOUCH = 'pointer-coarse:min-h-[44px]!';
 // 16 px on a phone: a smaller select makes iOS zoom in on focus.
@@ -201,6 +202,10 @@ function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, 
       )}
       {plate.editable && canAct && plate.pinned && (
         <p className="mt-1 text-xs text-bambu-gray">{t('baseSync.plates.pinned')}</p>
+      )}
+      {/* Fork: the order the plate prints for (another order of the product, or shared out as usual). */}
+      {canAct && plate.queue_item_id != null && (
+        <PlateOrderPicker queueItemId={plate.queue_item_id} canModify={!saving} plateName={name} className="mt-3" />
       )}
       {/* Fork: a waiting plate (the plan's, or queued by hand) moves to any printer, also one of another model. */}
       {canAct && plate.status === 'planned' && plate.queue_item_id != null && (

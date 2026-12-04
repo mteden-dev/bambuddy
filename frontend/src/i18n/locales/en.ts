@@ -10009,4 +10009,18 @@ export default {
     detailsHelp: 'Print its parts on smaller plates of the same model, each on the printer you pick.',
     kept: 'Split by hand: the plan keeps it as it is',
   },
+  plateOrder: {
+    title: 'Order',
+    auto: 'Automatic (by due date)',
+    current: 'Prints for: {{orders}}',
+    stock: 'Prints for stock',
+    handHint: 'Queued by hand: once assigned to an order its pieces count.',
+    help: 'The pieces go to the order picked first, also once printed; what it does not need goes to the other orders.',
+    saved: 'Assigned to {{order}} – the plan is recalculated.',
+    cleared: 'Back to automatic – the plan is recalculated.',
+    none: 'No open orders of this product',
+    due: 'due {{date}}',
+    priority: 'priority',
+    label: 'Order for {{plate}}',
+  },
 };

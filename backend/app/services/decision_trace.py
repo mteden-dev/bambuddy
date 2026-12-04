@@ -1172,6 +1172,26 @@ def planner_split(
         logger.debug("decision trace: planner split failed: %s", e)
 
 
+def planner_assign(item: Any, label: str, *, order_label: str | None, product_id: int | None) -> None:
+    """Someone assigned a plate to an order by hand, or took it off (services/plate_order.py)."""
+    try:
+        decision = Decision(
+            kind=KIND_PLANNER_JOB,
+            source=SOURCE_PLANNER,
+            queue_item_id=getattr(item, "id", None),
+            item_created_at=getattr(item, "created_at", None),
+            printer_id=getattr(item, "printer_id", None),
+            library_file_id=getattr(item, "library_file_id", None),
+        )
+        decision.note(product=product_id, order=order_label)
+        if order_label is not None:
+            decision.finish("assigned", "user_order", f"{label}: assigned by hand to order {order_label}")
+        else:
+            decision.finish("assigned", "user_order_off", f"{label}: taken off its order, shared out as usual")
+    except Exception as e:
+        logger.debug("decision trace: planner assign failed: %s", e)
+
+
 def planner_failed(products: Iterable[int], error: BaseException | None = None) -> None:
     """A plan that failed: what it decided is dropped, the failure stays."""
     try:

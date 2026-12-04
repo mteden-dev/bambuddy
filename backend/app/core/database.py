@@ -6230,6 +6230,8 @@ async def _run_migrations(conn):
         "ALTER TABLE custom_product_jobs ADD COLUMN split_by_hand BOOLEAN NOT NULL "
         f"DEFAULT {'0' if is_sqlite() else 'FALSE'}",
     )
+    # Fork (products): the order a job was assigned to by hand; its pieces go there first.
+    await _safe_execute(conn, "ALTER TABLE custom_product_jobs ADD COLUMN for_order_id INTEGER")
     # Fork (products): whether a job's pieces count. Plates printed by hand do
     # not by default, so the ones linked before the column (stock nobody can
     # vouch for) stop counting once, when it is added.

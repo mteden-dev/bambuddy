@@ -34,6 +34,7 @@ import { Button } from './Button';
 import { QueueItemTagChips } from './QueueItemTagChips';
 import { OrderLabelChip } from './OrderLabelChip';
 import { QueueJobWhy } from './QueueJobWhy';
+import { PlateOrderPicker } from './products/PlateOrderPicker';
 import { queueHold } from '../utils/queueHold';
 import { translateWaitingReason } from '../utils/serverMessages';
 import { withColorSquares } from '../utils/colorSquares';
@@ -497,6 +498,11 @@ export function QueueJobDetails({
             </Button>
             <p className="text-[11px] text-bambu-gray/80">{t('plateMove.detailsHelp')}</p>
           </div>
+        )}
+
+        {/* Fork (products): the order a product plate prints for, picked by hand or shared out as usual. */}
+        {onMovePlate != null && (
+          <PlateOrderPicker queueItemId={item.id} canModify={canModify} plateName={name} className="px-4 sm:px-5 pb-4" />
         )}
 
         {/* Fork (products): a plate of the plan's printing several pieces splits into smaller plates. */}

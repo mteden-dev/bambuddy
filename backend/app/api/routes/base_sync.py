@@ -1249,10 +1249,16 @@ async def _withdraw_preview(db: AsyncSession, row: BaseOrder, return_done: bool)
             ids = {spec.id for spec in specs}
             split = await product_service.stock_split(db, product)
             coming = {part_id: dict(by_printer) for part_id, by_printer in split.orders.items()}
-            for job in await product_service.queued_jobs(db, product.id):
+            queued = await product_service.queued_jobs(db, product.id)
+            for job in queued:
                 planner.pool_add(coming, product_service.piece_printer(job), product_service.counted_pieces(job, ids))
-            needs = product_service.needs_of(await product_service.open_orders(db, product.id))
-            taken = planner.allocate(specs, coming, needs)
+            open_rows = await product_service.open_orders(db, product.id)
+            needs = product_service.needs_of(open_rows)
+            reserved = product_service.merge_reservations(
+                await product_service.stock_reservations(db, open_rows),
+                product_service.job_reservations(queued, {o.id for o in open_rows}),
+            )
+            taken = planner.allocate(specs, coming, needs, reserved)
             for spec in specs:
                 total = sum((coming.get(spec.id) or {}).values())
                 used = sum(by_part.get(spec.id, 0) for by_part in taken.pieces.values())

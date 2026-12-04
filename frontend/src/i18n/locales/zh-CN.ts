@@ -9939,4 +9939,18 @@ export default {
     detailsHelp: '在同型号的更小打印板上打印其零件，每块在你选择的打印机上。',
     kept: '已手动拆分：计划保持原样',
   },
+  plateOrder: {
+    title: '订单',
+    auto: '自动（按期限）',
+    current: '为以下订单打印：{{orders}}',
+    stock: '为库存打印',
+    handHint: '手动添加：分配给订单后其零件计数。',
+    help: '零件先给所选订单，打印后也一样；它不需要的部分给其他订单。',
+    saved: '已分配给 {{order}} – 计划重新计算。',
+    cleared: '恢复自动 – 计划重新计算。',
+    none: '此产品没有未完成的订单',
+    due: '期限 {{date}}',
+    priority: '优先',
+    label: '{{plate}} 的订单',
+  },
 };

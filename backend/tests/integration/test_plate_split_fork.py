@@ -348,3 +348,119 @@ async def test_a_started_job_cannot_be_split(async_client: AsyncClient, db_sessi
     printing = await _job(db_session, farm, "H2S.whole", printer_id=farm.h, status="printing")
     options = await _get(async_client, f"/api/v1/products/queue-items/{printing}/split-options", {farm.h})
     assert (options["splittable"], options["reason"]) == (False, "not_planned")
+
+
+# --- assigning a plate to an order (services/plate_order.py) ------------------------------------
+
+
+async def _orders(db_session, farm) -> tuple[int, int]:
+    """Order A due tomorrow, order B the day after: A shares the pieces first."""
+    from datetime import datetime, timedelta
+
+    soon = datetime.utcnow() + timedelta(days=1)
+    a = ProductOrder(product_id=farm.id, quantity=1, status="open", due_date=soon)
+    b = ProductOrder(product_id=farm.id, quantity=1, status="open", due_date=soon + timedelta(days=1))
+    db_session.add_all([a, b])
+    await db_session.commit()
+    return a.id, b.id
+
+
+async def _tags(async_client: AsyncClient, connected: set[int]) -> dict[int, list[int]]:
+    tags = await _get(async_client, "/api/v1/products/order-tags", connected)
+    return {int(k): [o["product_order_id"] for o in v["orders"]] for k, v in tags["items"].items()}
+
+
+async def test_a_plate_printing_for_order_a_assigned_to_order_b_serves_b_and_closes_b_once_printed(
+    async_client: AsyncClient, db_session, farm
+):
+    a, b = await _orders(db_session, farm)
+    first = await _job(db_session, farm, "H2S.whole", printer_id=farm.h, position=1)
+    second = await _job(db_session, farm, "H2S.whole", printer_id=farm.h, position=2)
+    connected = {farm.h}
+    assert await _tags(async_client, connected) == {first: [a], second: [b]}
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{first}/order-options", connected)
+    assert options["assignable"] is True and options["for_order_id"] is None
+    assert [o["product_order_id"] for o in options["orders"]] == [a, b]
+    assert [o["product_order_id"] for o in options["serving"]] == [a]
+
+    online, state = _live(connected)
+    with online, state:
+        response = await async_client.put(f"/api/v1/products/queue-items/{first}/order", json={"order_id": b})
+    assert response.status_code == 200, response.text
+    # The first plate prints for B now and the plan keeps it; the plan's other plates print for A.
+    tags = await _tags(async_client, connected)
+    assert tags.pop(first) == [b]
+    assert tags and all(served == [a] for served in tags.values())
+    assert first in {i.id for i in await _queue(db_session)}
+
+    # Printed: its pieces close B, not A (due sooner), and stay B's.
+    job = (await db_session.execute(select(ProductJob).where(ProductJob.queue_item_id == first))).scalar_one()
+    job.status = "done"
+    item = await db_session.get(PrintQueueItem, first)
+    item.status = "completed"
+    await db_session.commit()
+    await _post(async_client, f"/api/v1/products/{farm.id}/replan", None, connected)
+    db_session.expire_all()
+    statuses = {o.id: o.status for o in (await db_session.execute(select(ProductOrder))).scalars()}
+    assert statuses == {a: "open", b: "done"}
+
+
+async def test_a_plate_queued_by_hand_counts_for_the_order_it_is_assigned_to(
+    async_client: AsyncClient, db_session, farm
+):
+    a, _ = await _orders(db_session, farm)
+    item = PrintQueueItem(library_file_id=farm.files["H2S.whole"], printer_id=farm.h, status="pending", position=1)
+    db_session.add(item)
+    await db_session.commit()
+    item_id = item.id
+    connected = {farm.h}
+    options = await _get(async_client, f"/api/v1/products/queue-items/{item_id}/order-options", connected)
+    # Plates printed by hand do not count by default: it prints for nobody.
+    assert (options["by_hand"], options["counted"], options["serving"]) == (True, False, [])
+
+    online, state = _live(connected)
+    with online, state:
+        response = await async_client.put(f"/api/v1/products/queue-items/{item_id}/order", json={"order_id": a})
+        assert response.status_code == 200, response.text
+        assert (await _tags(async_client, connected))[item_id] == [a]
+        job = (await db_session.execute(select(ProductJob).where(ProductJob.queue_item_id == item_id))).scalar_one()
+        assert (job.for_order_id, job.counted, job.by_hand) == (a, True, True)
+
+        # Taken off the order it counts as plates printed by hand do: not at all.
+        response = await async_client.put(f"/api/v1/products/queue-items/{item_id}/order", json={"order_id": None})
+        assert response.status_code == 200, response.text
+    db_session.expire_all()
+    job = (await db_session.execute(select(ProductJob).where(ProductJob.queue_item_id == item_id))).scalar_one()
+    assert (job.for_order_id, job.counted) == (None, False)
+
+
+async def test_a_plate_cannot_go_to_an_order_of_another_product_and_a_split_keeps_its_order(
+    async_client: AsyncClient, db_session, farm
+):
+    a, b = await _orders(db_session, farm)
+    other = await async_client.post(
+        "/api/v1/products/", json={"name": "Other", "parts": [{"name": "P", "quantity": 1}]}
+    )
+    foreign = ProductOrder(product_id=other.json()["id"], quantity=1, status="open")
+    db_session.add(foreign)
+    await db_session.commit()
+    whole = await _job(db_session, farm, "H2S.whole", printer_id=farm.h)
+    connected = {farm.h}
+    online, state = _live(connected)
+    with online, state:
+        response = await async_client.put(f"/api/v1/products/queue-items/{whole}/order", json={"order_id": foreign.id})
+        assert response.status_code == 400
+        assert response.json()["detail"] == "The order is not an open order of this plate's product"
+        response = await async_client.put(f"/api/v1/products/queue-items/{whole}/order", json={"order_id": b})
+        assert response.status_code == 200
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{whole}/split-options", connected)
+    result = await _post(
+        async_client, f"/api/v1/products/queue-items/{whole}/split", _body(options["splits"][0]), connected
+    )
+    jobs = list((await db_session.execute(select(ProductJob).where(ProductJob.status == "planned"))).scalars())
+    split = [j for j in jobs if j.queue_item_id in result["split"]]
+    assert len(split) == 2 and all(j.for_order_id == b and j.split_by_hand for j in split)
+    tags = await _tags(async_client, connected)
+    assert all(tags[i] == [b] for i in result["split"])

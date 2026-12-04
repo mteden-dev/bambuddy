@@ -9964,4 +9964,18 @@ export default {
     detailsHelp: 'Imprime sus piezas en placas más pequeñas del mismo modelo, cada una en la impresora que elijas.',
     kept: 'Dividida a mano: el plan la deja como está',
   },
+  plateOrder: {
+    title: 'Pedido',
+    auto: 'Automático (por fecha)',
+    current: 'Imprime para: {{orders}}',
+    stock: 'Imprime para stock',
+    handHint: 'Añadida a mano: asignada a un pedido, sus piezas cuentan.',
+    help: 'Las piezas van primero al pedido elegido, también ya impresas; lo que no necesita va a los demás pedidos.',
+    saved: 'Asignada a {{order}} – el plan se recalcula.',
+    cleared: 'De nuevo automático – el plan se recalcula.',
+    none: 'No hay pedidos abiertos de este producto',
+    due: 'para el {{date}}',
+    priority: 'prioridad',
+    label: 'Pedido para {{plate}}',
+  },
 };

@@ -297,6 +297,25 @@ płyty z biblioteki albo historii): zadanie jeszcze niepowiązane z produktem je
 nie zabiera płyt planu (`move-options` ma wtedy `by_hand: true`). Zadanie z pliku, który nie jest płytą
 żadnego produktu: 404.
 
+### Przypisanie płyty do zamówienia
+
+```bash
+# do jakich zamówień można przypisać płytę w kolejce (zadanie 321) i dla jakich drukuje teraz
+curl -s "$BB/products/queue-items/321/order-options" -H "X-API-Key: $KEY"
+# przypisz ją do zamówienia produktu 15 (null: z powrotem automatycznie)
+curl -s -X PUT "$BB/products/queue-items/321/order" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"order_id": 15}'
+```
+
+`order-options`: `assignable` (płyta czekająca albo drukowana; `reason: not_active`), `for_order_id`
+(zamówienie przypisane ręcznie albo null), `by_hand` i `counted`, `orders[]` (otwarte zamówienia jej
+produktów w kolejności, w jakiej dzielą stan: `product_order_id`, `label`, `title`, `product`,
+`quantity`, `due`, `priority`) i `serving[]` (dla kogo drukuje teraz). `order` zapisuje
+`ProductJob.for_order_id` i planuje produkt od nowa (odpowiedź jak z `replan`): sztuki płyty idą najpierw
+do tego zamówienia, także po wydruku, reszta jak zwykle. Płyta dodana ręcznie liczy się, dopóki jest
+przypisana. Zamówienie spoza otwartych zamówień jej produktów: 400; płyta wydrukowana albo usunięta: 409.
+Zadania produktu i płyty zamówienia mają `for_order_id`.
+
 ### Wydruk zamówienia anulowany w kolejce
 
 Zwykłe `POST /queue/{id}/cancel` na zadaniu planera zostawia zamówienia bez części i bez niczego w

@@ -217,6 +217,11 @@ class ProductJob(Base):
     # the next plans keep it as it is, as one moved by hand, while the orders
     # need it (they would print its pieces on the fewest plates again otherwise).
     split_by_hand: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The open order someone assigned it to by hand (a product order id): its
+    # pieces go to that order first, also once printed, the rest as usual; the
+    # next plans keep the job as it is. A plain id: an order that closes leaves
+    # it free (services/products.order_reservations).
+    for_order_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Its pieces count: in stock, as coming, for the orders. A plate printed by
     # hand while the products settings say such prints do not count is linked
     # (it shows, it can be checked) but counts for nothing, and its reprints

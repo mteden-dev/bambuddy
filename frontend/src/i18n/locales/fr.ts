@@ -9942,4 +9942,18 @@ export default {
     detailsHelp: 'Imprimer ses pièces sur des plateaux plus petits du même modèle, chacun sur l’imprimante choisie.',
     kept: 'Divisé à la main : le plan le garde tel quel',
   },
+  plateOrder: {
+    title: 'Commande',
+    auto: 'Automatique (par échéance)',
+    current: 'Imprime pour : {{orders}}',
+    stock: 'Imprime pour le stock',
+    handHint: 'Ajouté à la main : une fois attribué à une commande, ses pièces comptent.',
+    help: 'Les pièces vont d’abord à la commande choisie, même une fois imprimées ; ce dont elle n’a pas besoin va aux autres commandes.',
+    saved: 'Attribué à {{order}} – le plan est recalculé.',
+    cleared: 'De nouveau automatique – le plan est recalculé.',
+    none: 'Aucune commande ouverte de ce produit',
+    due: 'pour le {{date}}',
+    priority: 'priorité',
+    label: 'Commande pour {{plate}}',
+  },
 };

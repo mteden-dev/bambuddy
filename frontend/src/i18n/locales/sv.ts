@@ -10038,4 +10038,18 @@ errors: {
     detailsHelp: 'Skriv ut dess delar på mindre plattor av samma modell, var och en på skrivaren du väljer.',
     kept: 'Delad för hand: planen låter den vara som den är',
   },
+  plateOrder: {
+    title: 'Beställning',
+    auto: 'Automatiskt (efter datum)',
+    current: 'Skriver ut för: {{orders}}',
+    stock: 'Skriver ut till lager',
+    handHint: 'Tillagd för hand: tilldelad en beställning räknas dess delar.',
+    help: 'Delarna går först till den valda beställningen, även när de är utskrivna; det den inte behöver går till de andra beställningarna.',
+    saved: 'Tilldelad {{order}} – planen räknas om.',
+    cleared: 'Automatiskt igen – planen räknas om.',
+    none: 'Inga öppna beställningar av den här produkten',
+    due: 'till {{date}}',
+    priority: 'prioritet',
+    label: 'Beställning för {{plate}}',
+  },
 };

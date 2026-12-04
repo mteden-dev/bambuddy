@@ -474,6 +474,8 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
     # Queued by hand stays the user's (and counts as it did); the plan's stays the plan's.
     by_hand = bool(options.job.by_hand)
     counted = options.job.counted is not False
+    # An order the plate was assigned to by hand stays its order.
+    for_order = next((j.for_order_id for j in group if j.for_order_id is not None), None)
 
     # The old jobs go first: their places in the queue are taken by the new ones.
     removed = await svc._remove_waiting_jobs(db, group)
@@ -519,6 +521,7 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
             awaiting_confirm=waits,
             by_hand=by_hand,
             counted=counted,
+            for_order_id=for_order,
         )
         db.add(new_job)
         created.append(new_job)

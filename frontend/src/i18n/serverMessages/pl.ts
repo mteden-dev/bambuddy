@@ -122,6 +122,10 @@ export default {
     splitOwnQueueItems: 'Możesz rozbijać tylko własne zadania kolejki',
     splitNotAWay: 'Te płyty nie drukują części tej płyty',
     printerCannotPrintPlate: 'Ta drukarka nie wydrukuje tej płyty',
+    plateAssignedByHand: 'Płytę przypisano ręcznie do zamówienia: zostaje tam, gdzie ją postawiono',
+    plateAssignActiveOnly: 'Do zamówienia można przypisać tylko płytę czekającą albo drukowaną',
+    plateAssignNotAnOrder: 'To nie jest otwarte zamówienie produktu tej płyty',
+    assignOwnQueueItems: 'Możesz przypisywać tylko własne zadania kolejki',
   },
   waiting: {
     busy: 'Zajęte: {{printers}}',
@@ -227,6 +231,7 @@ export default {
       scheduled: 'zaplanowane',
       moved: 'przeniesione ręcznie',
       split: 'rozbite ręcznie',
+      assigned: 'przypisane do zamówienia',
     },
     verdicts: {
       chosen: 'wybrana',
@@ -324,6 +329,8 @@ export default {
       cheapest: 'najtańsze płyty',
       user_move: 'przeniesione ręcznie na tę drukarkę',
       user_split: 'rozbite ręcznie z większej płyty',
+      user_order: 'przypisane ręcznie do zamówienia',
+      user_order_off: 'odpięte ręcznie od zamówienia',
       whole: 'całe produkty na płycie',
       own: 'każda część na własnych płytach',
       plan_failed: 'plan się nie udał',

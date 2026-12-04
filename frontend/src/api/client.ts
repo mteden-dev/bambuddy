@@ -4755,6 +4755,8 @@ export interface ProductJob {
   by_hand: boolean;
   moved: boolean;
   split?: boolean;
+  /** The order it was assigned to by hand (a product order id): its pieces go there first. */
+  for_order_id?: number | null;
   /** Its pieces count (stock, orders); false for a plate printed by hand while such prints don't count. */
   counted?: boolean;
 }
@@ -5209,6 +5211,8 @@ export interface BaseOrderPlate {
   moved: boolean;
   /** Split by hand off a bigger plate: the plans keep it as it is. */
   split?: boolean;
+  /** Assigned by hand to an order (a product order id): its pieces go there first. */
+  for_order_id?: number | null;
   printer_id: number | null;
   printer_name: string | null;
   /** From the queue forecast (a printing plate: its end only). */
@@ -5334,6 +5338,34 @@ export interface PlateSplitOptions {
   printers: { id: number; name: string; available: boolean }[];
   /** A product's matched parts (a lid and its base): they pair by printer. */
   sets: { product: string; parts: { part_id: number; per_unit: number }[] }[];
+}
+
+/** Fork (products): an open order a plate may be assigned to. */
+export interface PlateOrderChoice {
+  product_order_id: number;
+  label: string;
+  title: string;
+  product: string;
+  quantity: number;
+  due: string | null;
+  priority: boolean;
+}
+
+/** Fork (products): the orders a plate in the queue may be assigned to (GET /products/queue-items/{id}/order-options). */
+export interface PlateOrderOptions {
+  queue_item_id: number;
+  job_id: number;
+  /** A waiting or printing plate. */
+  assignable: boolean;
+  reason: 'not_active' | null;
+  /** The open order it is assigned to by hand; null: shared out as usual. */
+  for_order_id: number | null;
+  /** Queued by hand, and whether its pieces count (they do once assigned). */
+  by_hand: boolean;
+  counted: boolean;
+  orders: PlateOrderChoice[];
+  /** The orders it prints for now. */
+  serving: { product_order_id: number; label: string }[];
 }
 
 export interface PlateSplitResult extends ProductPlanResult {
@@ -8659,6 +8691,15 @@ export const api = {
     request<PlateMoveResult>(`/products/queue-items/${queueItemId}/move`, {
       method: 'POST',
       body: JSON.stringify({ printer_id: printerId }),
+    }),
+  /** The open orders a product plate in the queue may be assigned to, and what it prints for now. */
+  getPlateOrderOptions: (queueItemId: number) =>
+    request<PlateOrderOptions>(`/products/queue-items/${queueItemId}/order-options`),
+  /** Assign a product plate to an open order (null: back to sharing as usual); the product is planned again. */
+  setPlateOrder: (queueItemId: number, orderId: number | null) =>
+    request<ProductPlanResult>(`/products/queue-items/${queueItemId}/order`, {
+      method: 'PUT',
+      body: JSON.stringify({ order_id: orderId }),
     }),
   /** How a waiting plate of the plan's may print on smaller plates of its model instead. */
   getPlateSplitOptions: (queueItemId: number) =>
