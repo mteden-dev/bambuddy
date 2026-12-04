@@ -267,6 +267,30 @@ drukarki) i `available`. `move` tworzy nowe zadania przypięte do drukarki w mie
 `replan` plus `moved` (nowe zadania kolejki) i `removed`. Drukarka, której nie ma w `allowed`: 400 i
 nic się nie zmienia; płyta, która już ruszyła albo jest wysyłana: 409.
 
+### Rozbicie płyty na mniejsze płyty
+
+```bash
+# jak można rozbić czekającą płytę planera (zadanie kolejki 321) na mniejsze płyty jej modelu
+curl -s "$BB/products/queue-items/321/split-options" -H "X-API-Key: $KEY"
+# rozbij ją jednym ze sposobów (plate_id z splits[].plates), każdą płytę na wybranej drukarce
+curl -s -X POST "$BB/products/queue-items/321/split" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"plates": [{"plate_id": 12, "printer_id": 6}, {"plate_id": 15, "printer_id": 6}]}'
+```
+
+`split-options`: `splittable` (`reason`: `not_planned`, `being_sent`, `one_piece` — płyta drukuje jedną
+sztukę, `no_smaller` — żadne mniejsze płyty jej modelu nie drukują tych części), `printer_id`/`printer_name`,
+`model`, `filename`, `pieces`, `duration_s` (czas płyty teraz) i `splits[]`: sposoby na dwie płyty albo
+więcej, z których żadnej nie da się pominąć (najpierw bez nadwyżki, potem najmniej płyt, potem najkrótsze);
+każda płyta ma `printers` (drukarki tego samego modelu, które przepuszczą tagi i bramka modelu, domyślna
+pierwsza — ta, na której płyta jest teraz), sposób ma `duration_s` i `surplus[]`. `sets` to części
+parowane produktu (góra i dół z `per_unit`), żeby ostrzec przed rozdzieleniem kompletu między drukarki.
+`split` przyjmuje płyty jednego ze sposobów, każdą z drukarką z jej `printers` (inaczej 400 i nic się nie
+zmienia): nowe zadania przypięte do drukarek w miejscu starego w kolejce, z `split_by_hand` — kolejne plany
+je zostawiają (bez tego planer znów wydrukowałby te części na jak najmniejszej liczbie płyt), a płyta na
+innej drukarce niż planowa liczy się też jako przeniesiona. Odpowiedź jak z `replan` plus `split` (nowe
+zadania) i `removed`. Na drukarkę innego modelu płytę po rozbiciu przenosi `move`. Zadania produktu i
+płyty zamówienia mają `split: true`, a preferowanej drukarki się im nie ustawia (409).
+
 ### Wydruk zamówienia anulowany w kolejce
 
 Zwykłe `POST /queue/{id}/cancel` na zadaniu planera zostawia zamówienia bez części i bez niczego w

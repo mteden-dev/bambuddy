@@ -4751,9 +4751,10 @@ export interface ProductJob {
   planned_seconds?: number | null;
   /** planned_seconds comes from print history, not the slicer. */
   learned?: boolean;
-  /** The user's, kept as it is by a plan: queued by hand, or moved by hand to another printer. */
+  /** The user's, kept as it is by a plan: queued by hand, moved by hand to another printer, or split by hand. */
   by_hand: boolean;
   moved: boolean;
+  split?: boolean;
   /** Its pieces count (stock, orders); false for a plate printed by hand while such prints don't count. */
   counted?: boolean;
 }
@@ -5206,6 +5207,8 @@ export interface BaseOrderPlate {
   pinned: boolean;
   by_hand: boolean;
   moved: boolean;
+  /** Split by hand off a bigger plate: the plans keep it as it is. */
+  split?: boolean;
   printer_id: number | null;
   printer_name: string | null;
   /** From the queue forecast (a printing plate: its end only). */
@@ -5222,7 +5225,7 @@ export interface BaseOrderPlate {
   print_time_seconds?: number | null;
   planned_seconds?: number | null;
   learned?: boolean;
-  /** A preferred printer can be set: a waiting plate of the plan's, not queued or moved by hand. */
+  /** A preferred printer can be set: a waiting plate of the plan's, not queued, moved or split by hand. */
   editable: boolean;
   /** The orders it prints for (one plate may print for several). */
   orders: string[];
@@ -5289,6 +5292,51 @@ export interface PlateMoveOptions {
 export interface PlateMoveResult extends ProductPlanResult {
   /** The queue jobs made on the new printer, and the ones they replaced. */
   moved: number[];
+  removed: number[];
+}
+
+/** Fork (products): a smaller plate of a split, and the printers it may go on (the default first). */
+export interface PlateSplitPlate extends PlateMovePlate {
+  printers: number[];
+}
+
+/** Fork (products): one way to print a plate's pieces on smaller plates of its model. */
+export interface PlateSplitWay {
+  plates: PlateSplitPlate[];
+  duration_s: number;
+  /** Pieces printed beyond the plate's (they go to stock). */
+  surplus: { part_id: number; name: string; pieces: number }[];
+}
+
+/** Why a plate cannot be split. */
+export type PlateSplitRefusal = 'not_planned' | 'being_sent' | 'one_piece' | 'no_smaller';
+
+/** Fork (products): how a waiting plate of the plan's may split (GET /products/queue-items/{id}/split-options). */
+export interface PlateSplitOptions {
+  queue_item_id: number;
+  job_id: number;
+  splittable: boolean;
+  reason: PlateSplitRefusal | null;
+  printer_id: number | null;
+  printer_name: string | null;
+  model: string | null;
+  filename: string | null;
+  plate_index: number | null;
+  /** The products it prints for (several: a shared plate). */
+  products: string[];
+  pieces: { part_id: number; name: string; pieces: number }[];
+  /** The time the plan counts for it now. */
+  duration_s: number | null;
+  /** Nothing extra first, then the fewest plates, then the shortest. */
+  splits: PlateSplitWay[];
+  printers: { id: number; name: string; available: boolean }[];
+  /** A product's matched parts (a lid and its base): they pair by printer. */
+  sets: { product: string; parts: { part_id: number; per_unit: number }[] }[];
+}
+
+export interface PlateSplitResult extends ProductPlanResult {
+  /** The queue jobs made, and the one they replaced. */
+  split: number[];
   removed: number[];
 }
 
@@ -8609,6 +8657,15 @@ export const api = {
     request<PlateMoveResult>(`/products/queue-items/${queueItemId}/move`, {
       method: 'POST',
       body: JSON.stringify({ printer_id: printerId }),
+    }),
+  /** How a waiting plate of the plan's may print on smaller plates of its model instead. */
+  getPlateSplitOptions: (queueItemId: number) =>
+    request<PlateSplitOptions>(`/products/queue-items/${queueItemId}/split-options`),
+  /** Split a waiting plate into smaller plates, each on the printer given for it. */
+  splitPlate: (queueItemId: number, plates: { plate_id: number; printer_id: number }[]) =>
+    request<PlateSplitResult>(`/products/queue-items/${queueItemId}/split`, {
+      method: 'POST',
+      body: JSON.stringify({ plates }),
     }),
   getRestorableSlotSpools: ({ material, rgba, limit, includeOther, printerId }: RestorableSlotSpoolQuery = {}) => {
     const params = new URLSearchParams();

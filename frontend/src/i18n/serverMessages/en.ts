@@ -120,6 +120,11 @@ export default {
     moveOwnQueueItems: 'You can only move your own queue items',
     plateMoveWaitingOnly: 'Only a waiting plate of the plan can be moved',
     printerCannotPrintParts: 'The printer cannot print these parts',
+    plateSplitByHand: 'The plate was split by hand: it stays where it was put',
+    plateSplitWaitingOnly: 'Only a waiting plate of the plan can be split',
+    splitOwnQueueItems: 'You can only split your own queue items',
+    splitNotAWay: "Those plates do not print this plate's pieces",
+    printerCannotPrintPlate: 'The printer cannot print that plate',
   },
   // A queue job's waiting_reason (print_scheduler.py), one part at a time.
   waiting: {
@@ -224,6 +229,8 @@ export default {
       running: 'drying',
       done: 'done',
       scheduled: 'scheduled',
+      moved: 'moved by hand',
+      split: 'split by hand',
     },
     verdicts: {
       chosen: 'chosen',
@@ -319,6 +326,8 @@ export default {
       overruled_filament: 'preferred printer needs a spool change',
       overruled_unavailable: 'preferred printer cannot print it now',
       cheapest: 'cheapest plates',
+      user_move: 'moved by hand to this printer',
+      user_split: 'split by hand off a bigger plate',
       whole: 'whole products per plate',
       own: 'each part on its own plates',
       plan_failed: 'the plan failed',

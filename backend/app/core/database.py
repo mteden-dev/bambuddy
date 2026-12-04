@@ -6224,6 +6224,12 @@ async def _run_migrations(conn):
     # Fork (products): a matched part moved by hand pairs on the printer it was moved to.
     # Nullable, no backfill: the jobs moved before it pair with any printer's, as they did.
     await _safe_execute(conn, "ALTER TABLE custom_product_jobs ADD COLUMN pairs_here BOOLEAN")
+    # Fork (products): a plate split by hand off a bigger one; the plans keep it as it is.
+    await _safe_execute(
+        conn,
+        "ALTER TABLE custom_product_jobs ADD COLUMN split_by_hand BOOLEAN NOT NULL "
+        f"DEFAULT {'0' if is_sqlite() else 'FALSE'}",
+    )
     # Fork (products): whether a job's pieces count. Plates printed by hand do
     # not by default, so the ones linked before the column (stock nobody can
     # vouch for) stop counting once, when it is added.

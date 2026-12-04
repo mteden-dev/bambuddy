@@ -162,6 +162,22 @@ def cover(options: list[CoverPlate], needs: dict[int, int]) -> list[CoverPlate] 
     return best[1] if best is not None else None
 
 
+async def plate_times(db: AsyncSession, plates: list[ProductPlate]) -> dict[int, int]:
+    """Plate id -> the time the plan counts for it: its history's (``learn_history``), else the slicer's."""
+    from backend.app.services.plate_history import load_plate_history
+
+    estimates = {plate.id: est for plate in plates if (est := svc.plate_duration(plate)) is not None}
+    settings = await svc.read_plan_settings(db)
+    history = await load_plate_history(db, plates, estimates) if settings.learn_history else {}
+    times = {}
+    for plate in plates:
+        learned = history.get(plate.id)
+        times[plate.id] = int(
+            (learned.duration_s if learned else None) or estimates.get(plate.id) or svc.DEFAULT_DURATION_S
+        )
+    return times
+
+
 def _matched_of(job: ProductJob, matched: dict[int, int], part_ids: set[int]) -> dict[int, int]:
     return {p: n for p, n in svc.job_pieces(job, part_ids) if p in matched}
 
@@ -237,7 +253,6 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
 
     Raises MoveError(404) when the queue job is not the planner's.
     """
-    from backend.app.services.plate_history import load_plate_history
     from backend.app.services.printer_model_guard import queue_job_refusal_async
     from backend.app.services.queue_forecast import load_forecast_inputs
 
@@ -301,9 +316,7 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
 
     # Every usable plate of the family, with the time the plan would count.
     plates = [plate for product in products for plate in product.plates if svc.plate_usable(plate)]
-    estimates = {plate.id: est for plate in plates if (est := svc.plate_duration(plate)) is not None}
-    settings = await svc.read_plan_settings(db)
-    history = await load_plate_history(db, plates, estimates) if settings.learn_history else {}
+    durations = await plate_times(db, plates)
     printers = list((await db.execute(select(Printer).order_by(Printer.id))).scalars())
     routing = await svc.plate_tag_routing(db, plates, [p.id for p in printers])
     inputs = await load_forecast_inputs(db)
@@ -348,12 +361,10 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
             if allowed is not None and printer.id not in allowed:
                 kept_off = True
                 continue
-            learned = history.get(plate.id)
-            duration = (learned.duration_s if learned else None) or estimates.get(plate.id) or svc.DEFAULT_DURATION_S
-            of_model.append(CoverPlate(plate, plate_pieces, int(duration)))
+            of_model.append(CoverPlate(plate, plate_pieces, durations[plate.id]))
         chosen = cover(of_model, pieces)
         if chosen is None:
-            untagged = cover(_all_of_model(plates, model, part_ids, estimates), pieces) if kept_off else None
+            untagged = cover(_all_of_model(plates, model, part_ids, durations), pieces) if kept_off else None
             target.reason = TAGS if untagged is not None else NO_PLATE
             continue
         refusal = None
@@ -380,11 +391,11 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
 
 
 def _all_of_model(
-    plates: list[ProductPlate], model: str, part_ids: set[int], estimates: dict[int, int]
+    plates: list[ProductPlate], model: str, part_ids: set[int], durations: dict[int, int]
 ) -> list[CoverPlate]:
     """Every plate of a model, tags or not: whether the tags are what keeps the pieces off a printer."""
     return [
-        CoverPlate(plate, pieces, estimates.get(plate.id) or svc.DEFAULT_DURATION_S)
+        CoverPlate(plate, pieces, durations.get(plate.id) or svc.DEFAULT_DURATION_S)
         for plate in plates
         if model_key(svc.plate_model(plate.library_file)) == model and (pieces := svc.plate_pieces(plate, part_ids))
     ]

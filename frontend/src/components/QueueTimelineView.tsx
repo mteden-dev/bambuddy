@@ -74,6 +74,7 @@ import {
 } from '../utils/queueTimelinePlan';
 import { StaffedHoursDialog } from './StaffedHoursDialog';
 import { PlateMoveSheet } from './products/PlateMoveSheet';
+import { PlateSplitSheet } from './products/PlateSplitSheet';
 import { useJobOrders } from '../hooks/useJobOrders';
 import { jobOrdersText, urgentFirst } from '../utils/baseOrders';
 import { fitBarHeight, LANE_BAR_HEIGHT_PX, LANE_PADDING_PX } from '../utils/timelineLayout';
@@ -1485,6 +1486,8 @@ export function QueueTimelineView({
   const [details, setDetails] = useState<{ itemId: number; suggestedPrinterId?: number } | null>(null);
   // Fork (products): a plate of the plan's being moved, and the printer it was dropped on.
   const [moveSheet, setMoveSheet] = useState<{ itemId: number; printerId?: number } | null>(null);
+  // Fork (products): the plate of the plan's being split into smaller plates (its queue job).
+  const [splitSheet, setSplitSheet] = useState<number | null>(null);
 
   // A drop puts the job into the gap, on its lane or another, in the plan.
   const handleDragEnd = (event: DragEndEvent) => {
@@ -2451,6 +2454,9 @@ export function QueueTimelineView({
           onMovePlate={onPinItem && isPlannerPlate(detailsItem)
             ? () => { setDetails(null); setMoveSheet({ itemId: detailsItem.id }); }
             : undefined}
+          onSplitPlate={onPinItem && isPlannerPlate(detailsItem)
+            ? () => { setDetails(null); setSplitSheet(detailsItem.id); }
+            : undefined}
           onClose={() => setDetails(null)}
           t={t}
         />
@@ -2462,6 +2468,9 @@ export function QueueTimelineView({
           initialPrinterId={moveSheet.printerId ?? null}
           onClose={() => setMoveSheet(null)}
         />
+      )}
+      {splitSheet != null && (
+        <PlateSplitSheet key={splitSheet} queueItemId={splitSheet} onClose={() => setSplitSheet(null)} />
       )}
     </div>
   );

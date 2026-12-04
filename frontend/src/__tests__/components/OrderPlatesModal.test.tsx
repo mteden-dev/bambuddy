@@ -190,6 +190,44 @@ describe('OrderPlatesModal', () => {
     expect(screen.queryByTestId('plate-move-13')).not.toBeInTheDocument();
   });
 
+  it('splits a waiting plate printing several pieces from its card (fork)', async () => {
+    server.use(
+      http.get('/api/v1/products/queue-items/:id/split-options', ({ params }) =>
+        HttpResponse.json({
+          queue_item_id: Number(params.id),
+          job_id: 11,
+          splittable: false,
+          reason: 'no_smaller',
+          printer_id: 1,
+          printer_name: 'P1S-A',
+          model: 'P1S',
+          filename: 'lid_x2.gcode.3mf',
+          plate_index: null,
+          products: ['9mm 100 Black'],
+          pieces: [{ part_id: 41, name: 'Lid', pieces: 2 }],
+          duration_s: 7200,
+          splits: [],
+          printers: [],
+          sets: [],
+        }),
+      ),
+    );
+    plates = [
+      LID,
+      { ...LID, job_id: 12, queue_item_id: 102, filename: 'lid.gcode.3mf', pieces: [{ part_id: 41, name: 'Lid', pieces: 1 }] },
+      { ...LID, job_id: 13, queue_item_id: 103, filename: 'tray_x2.gcode.3mf', split: true, editable: false },
+    ];
+    const user = userEvent.setup();
+    render(<OrderPlatesModal order={ORDER} canAct onClose={() => {}} />);
+    await user.click(await screen.findByTestId('plate-split-11'));
+    expect(await screen.findByTestId('plate-split-sheet')).toBeInTheDocument();
+    expect(await screen.findByText(/^No smaller P1S plates print these parts/)).toBeInTheDocument();
+    // One piece: nothing to split.
+    expect(screen.queryByTestId('plate-split-12')).not.toBeInTheDocument();
+    // Split by hand already: it says so.
+    expect(screen.getByText('Split by hand: the plan keeps it as it is')).toBeInTheDocument();
+  });
+
   it('says when nothing of the order waits in the queue, and closes', async () => {
     plates = [];
     const onClose = vi.fn();

@@ -518,6 +518,26 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     bramka modelu (400, nic się nie zmienia), a zapis i tak przechodzi przez `before_flush`. Po
     przeniesieniu produkt planuje się od nowa (nieprzesunięte płyty mogą się przy tym przestawić),
     a ślad decyzji ma `planner.job MOVED [user_move]` z drukarką źródłową i zastąpionymi zadaniami.
+    **Rozbicie płyty** (`services/plate_split.py`, `GET/POST /products/queue-items/{id}/split-options`,
+    `…/split`): czekającą płytę planera, która drukuje więcej niż jedną sztukę (dwie góry, górę z
+    dołem, pudełko z trayem, części dwóch produktów na płycie mieszanej), można wydrukować na kilku
+    mniejszych płytach tego samego modelu. Arkusz „Rozbij płytę” (`PlateSplitSheet`) pokazuje sposoby
+    z płyt rodziny produktu: dwie płyty albo więcej, z których żadnej nie da się pominąć, najpierw bez
+    sztuk ponad potrzebę, potem najmniej płyt, potem najkrótsze (płyta może się powtórzyć: dwie góry
+    to dwa razy płyta z jedną górą). Każda nowa płyta dostaje drukarkę, domyślnie tę, na której jest
+    płyta teraz (gdy tagi ją tam wpuszczają), do wyboru każdą włączoną tego samego modelu, którą
+    przepuszczą tagi i bramka modelu. Arkusz ostrzega, gdy góra i dół z tej płyty trafią na różne
+    drukarki (ścianki mogą się różnić), gdy drukarka jest niepołączona i gdy sposób drukuje sztuki ponad
+    potrzebę; podaje łączny czas wobec obecnego. Nowe zadania są przypięte i mają
+    `ProductJob.split_by_hand`: kolejne plany zostawiają je jak przesunięte ręcznie, dopóki zamówienia ich
+    potrzebują (planer drukuje na jak najmniejszej liczbie płyt, więc bez tego scaliłby je z powrotem),
+    a płyta postawiona na innej drukarce niż planowa liczy się też jako przeniesiona (`pairs_here`).
+    Otwiera się z „Rozbij na mniejsze płyty…” w szczegółach płyty planera na osi czasu (a gdy brak
+    mniejszych płyt, szczegóły mówią to wprost: dodaj do produktu płyty z mniejszą liczbą części) i w
+    oknie „Zaplanowane płyty” przy płycie z więcej niż jedną sztuką; rozbita płyta ma tam napis „Rozbita
+    ręcznie” i nie przyjmuje preferowanej drukarki. Na drukarkę innego modelu rozbitą płytę przenosi
+    się potem „Przenieś na inną drukarkę…”. Ślad decyzji: `planner.job SPLIT [user_split]` z
+    zastąpionym zadaniem i drukarką.
     Przy włączonym „najkrótsze najpierw”
     strona ostrzega, że kolejka może nie trzymać kolejności z planu. **Stan części** jest liczony
     na drukarkę (zakończone zadania + korekty − to, co zabrały zrealizowane zamówienia);
