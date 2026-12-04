@@ -92,6 +92,8 @@ export interface QueueJobDetailsProps {
   onMovePlate?: () => void;
   /** Fork (products): a waiting job the product planner made (it prints for orders). */
   plannerPlate?: boolean;
+  /** Fork (products): a waiting or printing job that may print a product plate: which order it is for. */
+  orderPicker?: boolean;
   /**
    * Fork (products): split such a plate into smaller plates of its model, each
    * on a printer of that model (PlateSplitSheet).
@@ -154,6 +156,7 @@ export function QueueJobDetails({
   onStart,
   onMovePlate,
   plannerPlate = false,
+  orderPicker = false,
   onSplitPlate,
   onClose,
   t,
@@ -501,7 +504,7 @@ export function QueueJobDetails({
         )}
 
         {/* Fork (products): the order a product plate prints for, picked by hand or shared out as usual. */}
-        {onMovePlate != null && (
+        {orderPicker && (
           <PlateOrderPicker queueItemId={item.id} canModify={canModify} plateName={name} className="px-4 sm:px-5 pb-4" />
         )}
 

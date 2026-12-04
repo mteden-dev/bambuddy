@@ -32,6 +32,7 @@ NOT_A_ROW_UPDATE = {
     "SpoolmanFilamentPatch": "a Spoolman filament, not a database row",
     "FilamentProfileDefaultWrite": "replaces a default as a whole; its validator reads a null key field as empty",
     "PreferenceIn": "fork: one nullable field, where null means Automatic (clears the preferred printer)",
+    "PlateOrderIn": "fork: one nullable field, where null means Automatic (takes the plate off its order)",
     "QueueReservationRequest": "fork: one required field; holds the job through queue_reservations.reserve",
     "PriorityIn": "fork: one required bool (a Base order's priority mark); null is a 422",
     "OrderPriorityIn": "fork: one required bool (a product order's priority mark); null is a 422",
