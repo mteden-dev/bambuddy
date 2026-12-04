@@ -1370,6 +1370,10 @@ export function QueueTimelineView({
   // queued by hand (from the library or the history). Its details ask whether it moves or splits.
   const mayBeProductPlate = (item: PrintQueueItem): boolean =>
     item.status === 'pending' && (item.library_file_id != null || item.archive_id != null);
+  // A product plate printing now may still go to another order (its pieces are kept for it once done).
+  const mayTakeOrder = (item: PrintQueueItem): boolean =>
+    (item.status === 'pending' || item.status === 'printing') &&
+    (item.library_file_id != null || item.archive_id != null);
   const { data: dragMoveOptions } = useQuery({
     queryKey: ['products', 'plate-move', dragItem?.id ?? 0],
     queryFn: () => api.getPlateMoveOptions(dragItem?.id ?? 0),
@@ -2456,6 +2460,7 @@ export function QueueTimelineView({
           onStop={onStopItem ? () => { setDetails(null); onStopItem(detailsItem); } : undefined}
           onStart={onStartItem ? () => { setDetails(null); onStartItem(detailsItem); } : undefined}
           plannerPlate={isPlannerPlate(detailsItem)}
+          orderPicker={onPinItem != null && mayTakeOrder(detailsItem)}
           onMovePlate={onPinItem && mayBeProductPlate(detailsItem)
             ? () => { setDetails(null); setMoveSheet({ itemId: detailsItem.id }); }
             : undefined}
