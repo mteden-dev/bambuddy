@@ -402,6 +402,8 @@ class JobOut(BaseModel):
     by_hand: bool = False
     moved: bool = False
     split: bool = False
+    # The order it was assigned to by hand (a product order id): its pieces go there first.
+    for_order_id: int | None = None
     # Its pieces count (stock, orders); not for a plate printed by hand while such prints do not count.
     counted: bool = True
 
@@ -617,7 +619,9 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
 
     open_rows = await svc.open_orders(db, product.id)
     needs = svc.needs_of(open_rows)
-    allocation = planner.allocate(specs, pool, needs)
+    # Pieces assigned to orders by hand go to them first (services/products.order_reservations).
+    reserved = await svc.stock_reservations(db, open_rows)
+    allocation = planner.allocate(specs, pool, needs, reserved)
     ready_at, no_estimate = await svc.order_forecast(db, product, pool, open_rows) if estimates else ({}, {})
     orders = [
         _order_out(
@@ -667,6 +671,7 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
                 by_hand=bool(job.by_hand),
                 moved=job.id in moved,
                 split=bool(job.split_by_hand),
+                for_order_id=job.for_order_id,
                 counted=job.counted is not False,
                 pinned=job.pinned,
                 pieces=[PartPieces(part_id=pid, pieces=n) for pid, n in pieces],
@@ -677,7 +682,12 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
                 learned=times.get(job.id, (None, False))[1],
             )
         )
-    with_jobs = planner.allocate(specs, coming, needs)
+    with_jobs = planner.allocate(
+        specs,
+        coming,
+        needs,
+        svc.merge_reservations(reserved, svc.job_reservations(jobs_rows, {o.id for o in open_rows})),
+    )
     unplanned = []
     for p in specs:
         short = sum(o.units * p.per_unit - with_jobs.pieces.get(o.id, {}).get(p.id, 0) for o in needs)
@@ -1116,6 +1126,8 @@ class OrderPlateOut(BaseModel):
     moved: bool = False
     # Split by hand off a bigger plate: the plans keep it as it is.
     split: bool = False
+    # Assigned by hand to an order (a product order id): its pieces go there first.
+    for_order_id: int | None = None
     printer_id: int | None = None
     printer_name: str | None = None
     # From the queue forecast (a printing plate: its end only).
@@ -1156,13 +1168,20 @@ async def order_progress(db: AsyncSession, orders: list[ProductOrder], forecast=
         open_rows = await svc.open_orders(db, product_id)
         pool = await svc.order_pool(db, product)
         needs = svc.needs_of(open_rows)
-        allocation = planner.allocate(specs, pool, needs)
+        reserved = await svc.stock_reservations(db, open_rows)
+        allocation = planner.allocate(specs, pool, needs, reserved)
         # The same with the pieces still coming from the queue: what is left over is missing.
         coming = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
         part_ids = {spec.id for spec in specs}
-        for job in await svc.queued_jobs(db, product_id):
+        queued = await svc.queued_jobs(db, product_id)
+        for job in queued:
             planner.pool_add(coming, svc.piece_printer(job), svc.counted_pieces(job, part_ids))
-        with_queue = planner.allocate(specs, coming, needs)
+        with_queue = planner.allocate(
+            specs,
+            coming,
+            needs,
+            svc.merge_reservations(reserved, svc.job_reservations(queued, {o.id for o in open_rows})),
+        )
         estimates: dict = {}
         reasons: dict = {}
         if open_rows:
@@ -1235,6 +1254,7 @@ async def order_plates_out(db: AsyncSession, product_order_ids: set[int]) -> lis
                 by_hand=bool(job.by_hand),
                 moved=entry.moved,
                 split=bool(job.split_by_hand),
+                for_order_id=job.for_order_id,
                 printer_id=entry.printer_id,
                 printer_name=names.get(entry.printer_id) if entry.printer_id is not None else None,
                 start=_utc(entry.start),
@@ -1245,7 +1265,11 @@ async def order_plates_out(db: AsyncSession, product_order_ids: set[int]) -> lis
                 swap=info.get("swap"),
                 filament=[PlateFilamentOut(**f) for f in info.get("filament") or [] if isinstance(f, dict)],
                 printers=[PlatePrinterOut(id=c.printer_id, name=c.name, available=c.available) for c in entry.choices],
-                editable=entry.status == "planned" and not job.by_hand and not entry.moved and not job.split_by_hand,
+                editable=entry.status == "planned"
+                and not job.by_hand
+                and not entry.moved
+                and not job.split_by_hand
+                and job.for_order_id is None,
                 orders=[tag.label for tag in entry.orders],
                 planned_seconds=times.get(job.id, (None, False))[0],
                 learned=times.get(job.id, (None, False))[1],
@@ -2086,6 +2110,135 @@ async def split_queue_job(
     return SplitResultOut(**plan.model_dump(), split=result.created, removed=result.removed)
 
 
+# --- assigning a plate to an order (services/plate_order.py) ----------------------------
+
+
+class PlateOrderChoiceOut(BaseModel):
+    product_order_id: int
+    label: str
+    title: str
+    product: str
+    quantity: int
+    due: UTCDatetime = None
+    priority: bool = False
+
+
+class PlateOrderTagOut(BaseModel):
+    product_order_id: int
+    label: str
+
+
+class PlateOrderOptionsOut(BaseModel):
+    queue_item_id: int
+    job_id: int
+    # A waiting or printing plate.
+    assignable: bool
+    # Why not: not_active (finished, failed, gone).
+    reason: str | None = None
+    # The open order it is assigned to by hand; None: its pieces are shared out as usual.
+    for_order_id: int | None = None
+    # Queued by hand, and whether its pieces count (they do once it is assigned).
+    by_hand: bool = False
+    counted: bool = True
+    # The open orders of the products it prints for, in the order they share the stock.
+    orders: list[PlateOrderChoiceOut] = Field(default_factory=list)
+    # The orders it prints for now.
+    serving: list[PlateOrderTagOut] = Field(default_factory=list)
+
+
+class PlateOrderIn(BaseModel):
+    # A product order id; null: back to sharing as usual.
+    order_id: int | None = None
+
+
+async def _plate_order_out(options) -> PlateOrderOptionsOut:
+    return PlateOrderOptionsOut(
+        queue_item_id=options.item.id,
+        job_id=options.job.id,
+        assignable=options.assignable,
+        reason=options.reason,
+        for_order_id=options.assigned,
+        by_hand=bool(options.job.by_hand),
+        counted=options.job.counted is not False,
+        orders=[
+            PlateOrderChoiceOut(
+                product_order_id=order.id,
+                label=options.tags[order.id].label,
+                title=options.tags[order.id].title,
+                product=options.product_names.get(order.product_id, f"#{order.product_id}"),
+                quantity=order.quantity,
+                due=_utc(order.due_date),
+                priority=bool(order.priority),
+            )
+            for order in options.orders
+            if order.id in options.tags
+        ],
+        serving=[PlateOrderTagOut(product_order_id=t.product_order_id, label=t.label) for t in options.serving],
+    )
+
+
+@router.get("/queue-items/{item_id}/order-options", response_model=PlateOrderOptionsOut)
+async def queue_job_order_options(
+    item_id: int,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _=ReadAccess,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """The open orders a product plate in the queue (the plan's, or its file queued by hand) may be
+    assigned to, the one it is assigned to, and the orders it prints for now."""
+    from backend.app.services import plate_move, plate_order
+
+    try:
+        options = await plate_order.order_options(db, item_id)
+    except plate_move.MoveError as e:
+        raise HTTPException(e.status, e.detail or e.code) from e
+    if not printer_scope.allows(options.item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    return await _plate_order_out(options)
+
+
+@router.put("/queue-items/{item_id}/order", response_model=PlanOut)
+async def assign_queue_job_order(
+    item_id: int,
+    data: PlateOrderIn,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(Permission.QUEUE_UPDATE_ALL, Permission.QUEUE_UPDATE_OWN)
+    ),
+    actor: User | ApiKeyActor | None = RequestActor,
+    review_required: bool = QueueReviewRequired,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """Assign a product plate in the queue to an open order of its product (``order_id`` null: back
+    to sharing as usual), then plan the product again. Its pieces go to that order first, also once
+    printed; a plate queued by hand counts while assigned. 400 for an order that is not one of its
+    products' open orders, 409 for a plate that finished or left the queue.
+    """
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.services import base_sync, plate_move, plate_order
+
+    user, can_modify_all = auth_result
+    item = await db.get(PrintQueueItem, item_id)
+    if item is None or not printer_scope.allows(item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    if not can_modify_all and item.created_by_id != (user.id if user else None):
+        raise HTTPException(403, "You can only assign your own queue items")
+    try:
+        product_id = await plate_order.assign(db, item_id, data.order_id)
+    except plate_move.MoveError as e:
+        await db.rollback()
+        raise HTTPException(e.status, e.detail or e.code) from e
+    # A plan for Base orders makes jobs that wait for Start when the Base settings say so.
+    open_orders = await svc.open_orders(db, product_id)
+    manual_start = review_required or (
+        any(o.external_source == base_sync.EXTERNAL_SOURCE for o in open_orders)
+        and (await base_sync.read_config(db)).manual_start
+    )
+    plan = await _plan_response(db, product_id, actor, manual_start, printer_scope)
+    await svc.announce_replanned([product_id])
+    return plan
+
+
 # --- checking finished pieces ------------------------------------------------------------
 
 
@@ -2345,6 +2498,8 @@ async def set_job_preference(
         raise HTTPException(409, "The plate was moved by hand: it stays where it was put")
     if job.split_by_hand:
         raise HTTPException(409, "The plate was split by hand: it stays where it was put")
+    if job.for_order_id is not None:
+        raise HTTPException(409, "The plate is assigned to an order by hand: it stays where it was put")
     if data.printer_id is not None:
         printer = await db.get(Printer, data.printer_id)
         if printer is None or not printer.is_active:

@@ -761,7 +761,9 @@ async def close_packed(db: AsyncSession, product_orders: list[ProductOrder]) -> 
         if product is not None and product.parts:
             specs = product_service.part_specs(product)
             pool = await product_service.order_pool(db, product)
-            allocation = planner.allocate(specs, pool, [planner.OrderNeed(po.id, max(1, po.quantity))])
+            # Pieces assigned to other open orders by hand are theirs (services/products.stock_reservations).
+            reserved = await product_service.stock_reservations(db, await product_service.open_orders(db, product.id))
+            allocation = planner.allocate(specs, pool, [planner.OrderNeed(po.id, max(1, po.quantity))], reserved)
             took = {part_id: dict(by_printer) for part_id, by_printer in allocation.taken.get(po.id, {}).items()}
             for spec in specs:
                 more = allocation.pieces[po.id][spec.id] - allocation.units[po.id] * spec.per_unit
@@ -1111,8 +1113,9 @@ async def _counted(db: AsyncSession, product, po: ProductOrder) -> dict[int, int
     if po.status != "open":
         return {}
     pool = await product_service.order_pool(db, product)
+    orders = await product_service.open_orders(db, product.id)
     allocation = planner.allocate(
-        specs, pool, product_service.needs_of(await product_service.open_orders(db, product.id))
+        specs, pool, product_service.needs_of(orders), await product_service.stock_reservations(db, orders)
     )
     return {
         spec.id: min(allocation.pieces.get(po.id, {}).get(spec.id, 0), po.quantity * spec.per_unit) for spec in specs

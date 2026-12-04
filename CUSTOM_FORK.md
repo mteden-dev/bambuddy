@@ -543,7 +543,22 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     produktem jest wiązane na miejscu (`plate_move.product_job`, jak zrobiłby to następny plan). Nowe
     płyty zostają „dodane ręcznie” (`by_hand`, `counted` jak było): plany ich nie ruszają, nawet bez
     zamówienia; taka płyta przenosi się sama (nie zabiera płyt planu) i dalej da się ją przypiąć albo
-    odpiąć.
+    odpiąć. **Przypisanie płyty do zamówienia** (`services/plate_order.py`, `GET/PUT
+    /products/queue-items/{id}/order-options`, `…/order`): do jakich zamówień trafiają sztuki z płyt,
+    liczy się na bieżąco (najpierw stan, potem płyty w kolejności druku, zamówienia wg priorytetu i
+    terminu). Pole „Zamówienie” w szczegółach płyty na osi czasu i przy płycie w oknie „Zaplanowane
+    płyty” pozwala wybrać jedno z otwartych zamówień jej produktu (albo „Automatycznie”) dla płyty
+    czekającej albo drukowanej, planu albo dodanej ręcznie. `ProductJob.for_order_id`: sztuki tej płyty
+    idą najpierw do tego zamówienia, gdziekolwiek rozdziela się sztuki (`planner.allocate` z
+    `reserved`, `serve_in_order` z `pins`: etykiety zamówień, zamykanie zamówień, udział zamówień w
+    stanie, Base sync), także po wydruku, dopóki zamówienie jest otwarte; co mu zbywa, idzie dalej
+    jak zwykle, a pozostałe płyty dzielą się między resztę zamówień (płyta zabrana zamówieniu A dla B:
+    płyty B drukują dla A). Plan drukuje tyle samo co przedtem, a przypisaną płytę zostawia jak
+    przesuniętą ręcznie; szacunki gotowości zamówień liczą rozdział bez przypisań. Płyta dodana ręcznie,
+    która się nie liczy (`hand_prints_count` wyłączone), po przypisaniu się liczy, a odpięta liczy się
+    jak wydruki ręczne. Rozbicie, przeniesienie i ponowny wydruk po kontroli zachowują przypisanie;
+    przypisana płyta nie przyjmuje preferowanej drukarki. Ślad decyzji: `planner.job ASSIGNED
+    [user_order]` / `[user_order_off]`.
     Przy włączonym „najkrótsze najpierw”
     strona ostrzega, że kolejka może nie trzymać kolejności z planu. **Stan części** jest liczony
     na drukarkę (zakończone zadania + korekty − to, co zabrały zrealizowane zamówienia);
