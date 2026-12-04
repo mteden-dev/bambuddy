@@ -16,6 +16,11 @@ printer along (a lid goes with its base: ``group``); a half already printing
 or printed elsewhere stays, and the options say whether the moved half finds
 its other half on the new printer (``pairs``).
 
+A product plate's file someone queued by hand moves too (linked first when
+the plan has not linked it yet: ``product_job``); its new jobs stay queued by
+hand (``by_hand``), so the plans keep them whatever the orders need, and
+alone (it takes no plan's jobs along).
+
 Never a file on a printer of another model (services/printer_model_guard):
 the cover only takes plates of the printer's model, each one is checked by
 the model guard before anything changes, and the before_flush guard refuses
@@ -41,7 +46,7 @@ from backend.app.services.queue_reservations import model_key
 logger = logging.getLogger(__name__)
 
 # Why a job cannot move at all.
-NOT_PLANNED = "not_planned"  # not a waiting job of the planner's (started, gone, queued by hand)
+NOT_PLANNED = "not_planned"  # not a waiting job of a product plate's (started, gone)
 BEING_SENT = "being_sent"  # the scheduler is sending it
 # Why a printer cannot take it.
 CURRENT = "current"  # it is there already
@@ -178,6 +183,16 @@ async def plate_times(db: AsyncSession, plates: list[ProductPlate]) -> dict[int,
     return times
 
 
+async def product_job(db: AsyncSession, item: PrintQueueItem) -> ProductJob | None:
+    """The product job behind a queue job: the planner's, or one queued by hand printing a product
+    plate's file (linked here when nothing linked it yet, as the next plan would)."""
+    job = await svc.job_of_item(db, item)
+    if job is None:
+        linked = await svc.link_hand_jobs(db, item_ids=[item.id])
+        job = next((j for j in linked if j.queue_item_id == item.id), None)
+    return job
+
+
 def _matched_of(job: ProductJob, matched: dict[int, int], part_ids: set[int]) -> dict[int, int]:
     return {p: n for p, n in svc.job_pieces(job, part_ids) if p in matched}
 
@@ -257,7 +272,7 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
     from backend.app.services.queue_forecast import load_forecast_inputs
 
     item = await db.get(PrintQueueItem, item_id)
-    job = await svc.job_of_item(db, item) if item is not None else None
+    job = await product_job(db, item) if item is not None else None
     if item is None or job is None:
         raise MoveError(404, NOT_PLANNED, "The planner did not make this job for an order")
     family = await svc.family_of(db, job.product_id)
@@ -294,13 +309,14 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
         reason=None,
         matched_parts={s.id for s in specs if s.matched},
     )
-    if job.status != "planned" or job.by_hand or job not in waiting:
+    if job.status != "planned" or job not in waiting:
         options.movable = False
         options.reason = BEING_SENT if job.status == "planned" and item.status == "pending" else NOT_PLANNED
         return options
 
     matched = {s.id: s.per_unit for s in specs if s.matched and s.product_id == job.product_id}
-    options.group = await _group(job, waiting, placed_on, items, matched, part_ids)
+    # One queued by hand moves alone: the plan's jobs stay the plan's.
+    options.group = [job] if job.by_hand else await _group(job, waiting, placed_on, items, matched, part_ids)
     pieces: dict[int, int] = {}
     moved_matched: dict[int, int] = {}
     for member in options.group:
@@ -455,6 +471,9 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
     matched_ids = options.matched_parts
     from_printer = options.printer_id
     old_ids = [i.id for i in old_items]
+    # Queued by hand stays the user's (and counts as it did); the plan's stays the plan's.
+    by_hand = bool(options.job.by_hand)
+    counted = options.job.counted is not False
 
     # The old jobs go first: their places in the queue are taken by the new ones.
     removed = await svc._remove_waiting_jobs(db, group)
@@ -498,6 +517,8 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
             status="planned",
             pieces={str(p): n for p, n in option.pieces},
             awaiting_confirm=waits,
+            by_hand=by_hand,
+            counted=counted,
         )
         db.add(new_job)
         created.append(new_job)

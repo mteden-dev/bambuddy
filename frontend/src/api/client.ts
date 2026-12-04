@@ -5274,6 +5274,8 @@ export interface PlateMoveOptions {
   job_id: number;
   movable: boolean;
   reason: 'not_planned' | 'being_sent' | null;
+  /** Queued by hand: it moves alone and stays the user's (it can still be pinned or freed too). */
+  by_hand?: boolean;
   printer_id: number | null;
   printer_name: string | null;
   /** The products the moved plates print for (several: a shared plate). */

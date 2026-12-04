@@ -255,6 +255,33 @@ async def test_two_lids_split_over_two_printers_and_the_moved_one_counts_as_move
     assert sorted(items[i].printer_id for i in result["split"]) == sorted([farm.a, farm.b])
 
 
+async def test_a_product_plate_queued_by_hand_splits_and_its_plates_stay_queued_by_hand(
+    async_client: AsyncClient, db_session, farm
+):
+    """The two-lid file printed from the library onto 003, no order behind it (seen live, 4.12.2026):
+    it splits like a plate of the plan's, and the plates stay the user's, kept with no order."""
+    item = PrintQueueItem(library_file_id=farm.files["lid_x2"], printer_id=farm.a, status="pending", position=1)
+    db_session.add(item)
+    await db_session.commit()
+    connected = {farm.a, farm.b}
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{item.id}/split-options", connected)
+    assert options["splittable"] is True and options["reason"] is None
+    [way] = options["splits"]
+    assert _files(farm, way) == ["lid", "lid"]
+    result = await _post(
+        async_client, f"/api/v1/products/queue-items/{item.id}/split", _body(way, [farm.a, farm.b]), connected
+    )
+    jobs = list((await db_session.execute(select(ProductJob).where(ProductJob.status == "planned"))).scalars())
+    assert sorted(j.queue_item_id for j in jobs) == sorted(result["split"])
+    assert all(j.by_hand and j.split_by_hand for j in jobs)
+
+    # No order needs them: the plan keeps them anyway, as anything queued by hand.
+    await _post(async_client, f"/api/v1/products/{farm.id}/replan", None, connected)
+    items = {i.id: i for i in await _queue(db_session)}
+    assert sorted(items[i].printer_id for i in result["split"]) == sorted([farm.a, farm.b])
+
+
 async def test_a_plate_of_one_piece_or_without_smaller_plates_cannot_be_split(
     async_client: AsyncClient, db_session, farm
 ):

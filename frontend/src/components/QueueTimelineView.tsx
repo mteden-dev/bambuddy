@@ -1366,6 +1366,10 @@ export function QueueTimelineView({
   const { data: jobOrders } = useJobOrders();
   const isPlannerPlate = (item: PrintQueueItem): boolean =>
     item.status === 'pending' && jobOrders?.items[String(item.id)] != null;
+  // Fork (products): a waiting job that may print a product plate: the plan's, or a plate's file
+  // queued by hand (from the library or the history). Its details ask whether it moves or splits.
+  const mayBeProductPlate = (item: PrintQueueItem): boolean =>
+    item.status === 'pending' && (item.library_file_id != null || item.archive_id != null);
   const { data: dragMoveOptions } = useQuery({
     queryKey: ['products', 'plate-move', dragItem?.id ?? 0],
     queryFn: () => api.getPlateMoveOptions(dragItem?.id ?? 0),
@@ -2451,10 +2455,11 @@ export function QueueTimelineView({
           onCancel={onCancelItem ? () => { setDetails(null); onCancelItem(detailsItem); } : undefined}
           onStop={onStopItem ? () => { setDetails(null); onStopItem(detailsItem); } : undefined}
           onStart={onStartItem ? () => { setDetails(null); onStartItem(detailsItem); } : undefined}
-          onMovePlate={onPinItem && isPlannerPlate(detailsItem)
+          plannerPlate={isPlannerPlate(detailsItem)}
+          onMovePlate={onPinItem && mayBeProductPlate(detailsItem)
             ? () => { setDetails(null); setMoveSheet({ itemId: detailsItem.id }); }
             : undefined}
-          onSplitPlate={onPinItem && isPlannerPlate(detailsItem)
+          onSplitPlate={onPinItem && mayBeProductPlate(detailsItem)
             ? () => { setDetails(null); setSplitSheet(detailsItem.id); }
             : undefined}
           onClose={() => setDetails(null)}
