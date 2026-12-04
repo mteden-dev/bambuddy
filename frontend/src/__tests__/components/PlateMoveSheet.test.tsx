@@ -144,6 +144,73 @@ describe('PlateMoveSheet', () => {
     expect(await screen.findByTestId('plate-move-together')).toHaveTextContent('H2S.Bottom (Bottom ×1)');
   });
 
+  it('lets a tray go to another P1S its tag only prefers, and says it is not the preferred printer', async () => {
+    // Live, 4.12.2026: a tray plate on 002 (Tray tag with priority), 001 and 004 idle.
+    const TRAY = { part_id: 3, name: 'Tray', pieces: 2 };
+    const trayPlate = { ...OPTIONS.targets[0].plates[0], filename: 'box_tray.black.2pcs.gcode.3mf', pieces: [TRAY] };
+    const prefers = { tag_note: 'prefers' as const, tag_names: ['Tray'], tag_printers: ['002'] };
+    options = {
+      ...OPTIONS,
+      printer_id: 3,
+      printer_name: '002',
+      pieces: [TRAY],
+      jobs: [{ queue_item_id: 42, filename: trayPlate.filename, plate_index: null, pieces: [TRAY] }],
+      targets: [
+        target({ printer_id: 1, name: '001', plates: [trayPlate], swap: false, pairs: null, ...prefers }),
+        target({ printer_id: 3, name: '002', allowed: false, reason: 'current', plates: [], swap: false, pairs: null }),
+        target({ printer_id: 4, name: '004', plates: [trayPlate], swap: false, pairs: null, ...prefers }),
+        target({ printer_id: 6, name: '006 BigBoy', model: 'H2S', allowed: false, reason: 'no_plate', plates: [], swap: false, pairs: null }),
+      ],
+    };
+    const user = userEvent.setup();
+    render(<PlateMoveSheet queueItemId={42} onClose={() => {}} />);
+    const row = await screen.findByTestId('plate-move-target-1');
+    expect(row).not.toBeDisabled();
+    expect(screen.getByTestId('plate-move-prefers-1')).toHaveTextContent('Not the preferred printer: the Tray tag prefers 002');
+    expect(screen.getByTestId('plate-move-prefers-4')).toBeInTheDocument();
+    expect(screen.queryByTestId('plate-move-tag-hint')).not.toBeInTheDocument();
+
+    await user.click(row);
+    expect(screen.getByTestId('plate-move-prefers-kept')).toHaveTextContent(
+      'It stays here although the Tray tag prefers 002: the next plans keep it here.',
+    );
+    await user.click(screen.getByRole('button', { name: 'Move to 001' }));
+    await waitFor(() => expect(moves).toEqual([{ itemId: 42, body: { printer_id: 1 } }]));
+  });
+
+  it('says which tag a printer lacks, and that the tray printer would have to give it priority', async () => {
+    const missing = { reason: 'tags' as const, tag_note: 'missing' as const, tag_names: ['Tray'], tag_printers: ['002'] };
+    options = {
+      ...OPTIONS,
+      targets: [
+        target({ printer_id: 1, name: '001', allowed: false, plates: [], swap: false, pairs: null, ...missing }),
+        target({ printer_id: 4, name: '004', allowed: false, plates: [], swap: false, pairs: null, ...missing }),
+        target({
+          printer_id: 3,
+          name: '002',
+          allowed: false,
+          reason: 'tags',
+          tag_note: 'exclusive',
+          tag_names: ['Tray'],
+          plates: [],
+          swap: false,
+          pairs: null,
+        }),
+      ],
+    };
+    render(<PlateMoveSheet queueItemId={42} onClose={() => {}} />);
+    expect(await screen.findByTestId('plate-move-target-1')).toHaveTextContent(
+      'Needs the printer tag Tray, which this printer does not have',
+    );
+    expect(screen.getByTestId('plate-move-target-1')).toBeDisabled();
+    expect(screen.getByTestId('plate-move-target-3')).toHaveTextContent('Prints only plates tagged Tray');
+    // Said once, not on every printer.
+    expect(screen.getByTestId('plate-move-tag-hint')).toHaveTextContent(
+      'The Tray tag is required: 002 gives it no priority. To let these plates go to other printers, turn on “Tagged jobs may run elsewhere when this printer is busy” in the printer tags of 002.',
+    );
+    expect(screen.getAllByTestId('plate-move-tag-hint')).toHaveLength(1);
+  });
+
   it('says why a plate cannot move', async () => {
     options = { ...OPTIONS, movable: false, reason: 'being_sent', targets: [] };
     render(<PlateMoveSheet queueItemId={42} onClose={() => {}} />);

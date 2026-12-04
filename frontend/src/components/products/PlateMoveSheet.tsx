@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRightLeft, CheckCircle2, Layers, Loader2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, CheckCircle2, Info, Layers, Loader2, Tag, X } from 'lucide-react';
 import { api } from '../../api/client';
 import type { PlateMoveOptions, PlateMoveTarget } from '../../api/client';
 import { Card } from '../Card';
@@ -19,6 +20,19 @@ function shortName(filename: string | null | undefined): string {
 
 function piecesText(pieces: { name: string; pieces: number }[]): string {
   return pieces.map((p) => `${p.name} ×${p.pieces}`).join(' · ');
+}
+
+/** The tags and printers a target's tag note speaks of, for the translations. */
+function tagValues(target: PlateMoveTarget): { tags: string; printers: string } {
+  return { tags: (target.tag_names ?? []).join(', '), printers: (target.tag_printers ?? []).join(', ') };
+}
+
+/** Why a printer cannot take the plates: the tag note says which tags, when the tags refuse it. */
+function refusalText(t: TFunction, target: PlateMoveTarget): string {
+  if (target.reason === 'tags' && (target.tag_note === 'missing' || target.tag_note === 'exclusive')) {
+    return t(`plateMove.tag.${target.tag_note}`, tagValues(target));
+  }
+  return t(`plateMove.reason.${target.reason ?? 'no_plate'}`, { model: target.model ?? '?', detail: target.detail ?? '' });
 }
 
 interface PlateMoveSheetProps {
@@ -41,9 +55,8 @@ function TargetRow({
   onSelect: () => void;
 }) {
   const { t } = useTranslation();
-  const reason = target.allowed
-    ? null
-    : t(`plateMove.reason.${target.reason ?? 'no_plate'}`, { model: target.model ?? '?', detail: target.detail ?? '' });
+  const reason = target.allowed ? null : refusalText(t, target);
+  const offPreferred = target.allowed && target.tag_note === 'prefers';
   const plates = target.plates.map((p) => shortName(p.filename)).join(', ');
   return (
     <li>
@@ -77,11 +90,22 @@ function TargetRow({
             )}
           </span>
           {target.allowed ? (
-            <span className="block text-xs text-bambu-gray-light break-words">
-              {target.swap ? t('plateMove.printsAs', { plates }) : t('plateMove.samePlate')}
-              {' · '}
-              {formatDuration(target.duration_s)}
-            </span>
+            <>
+              <span className="block text-xs text-bambu-gray-light break-words">
+                {target.swap ? t('plateMove.printsAs', { plates }) : t('plateMove.samePlate')}
+                {' · '}
+                {formatDuration(target.duration_s)}
+              </span>
+              {offPreferred && (
+                <span
+                  className="flex items-start gap-1 text-xs text-amber-600 dark:text-amber-300 break-words"
+                  data-testid={`plate-move-prefers-${target.printer_id}`}
+                >
+                  <Tag aria-hidden="true" className="w-3 h-3 mt-0.5 shrink-0" />
+                  {t('plateMove.prefers', tagValues(target))}
+                </span>
+              )}
+            </>
           ) : (
             <span className="block text-xs text-bambu-gray break-words">{reason}</span>
           )}
@@ -132,6 +156,12 @@ function Consequences({ options, target }: { options: PlateMoveOptions; target: 
         <p role="status" className={warn}>
           <AlertTriangle aria-hidden="true" className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           {t('plateMove.pairsElsewhere', { printer: target.name })}
+        </p>
+      )}
+      {target.tag_note === 'prefers' && (
+        <p className={ok} data-testid="plate-move-prefers-kept">
+          <Tag aria-hidden="true" className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span className="break-words">{t('plateMove.prefersKept', tagValues(target))}</span>
         </p>
       )}
       {target.pairs === 'here' && (
@@ -190,6 +220,8 @@ export function PlateMoveSheet({ queueItemId, initialPrinterId = null, onClose, 
   const requestClose = useModalBehavior(onClose, overlayRef, { backCloses: 'narrow', busy: move.isPending });
   const data = options.data;
   const together = data ? data.jobs.slice(1) : [];
+  // A required tag keeps the plates off printers: say once which printer would have to give it priority.
+  const tagHint = data?.targets.find((p) => !p.allowed && p.tag_note === 'missing' && (p.tag_printers ?? []).length > 0);
 
   return (
     <div
@@ -277,6 +309,14 @@ export function PlateMoveSheet({ queueItemId, initialPrinterId = null, onClose, 
                 ))}
               </ul>
               {target && <Consequences options={data} target={target} />}
+              {tagHint && (
+                <p className="flex items-start gap-1.5 text-xs text-bambu-gray-light" data-testid="plate-move-tag-hint">
+                  <Info aria-hidden="true" className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                  <span className="break-words">
+                    {t('plateMove.tag.missingHint', { ...tagValues(tagHint), option: t('printerTags.priority') })}
+                  </span>
+                </p>
+              )}
               <p className="text-[11px] text-bambu-gray/80">{t('plateMove.help')}</p>
             </>
           )}

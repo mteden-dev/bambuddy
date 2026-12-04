@@ -424,3 +424,107 @@ async def test_a_product_plate_queued_by_hand_moves_alone_and_stays_queued_by_ha
     assert items[base].printer_id == farm.h
     job = (await db_session.execute(select(ProductJob).where(ProductJob.queue_item_id == moved))).scalar_one()
     assert job.by_hand is True
+
+
+# --- printer tags: a tag with priority is a preference, a required one refuses -----------------
+
+
+async def _tray_printer(async_client: AsyncClient, db_session, farm, *, priority: bool) -> None:
+    """005 keeps the Tray tag, takes only tagged jobs and (``priority``) gives the tag priority; the
+    tray plates (P1S and H2S) are tagged Tray, the lids and bases are not (live: 002, 1.12.2026)."""
+    from backend.app.models.library import LibraryFileTag, LibraryTag
+
+    tag = LibraryTag(name="Tray", name_key="tray")
+    db_session.add(tag)
+    await db_session.flush()
+    db_session.add_all([LibraryFileTag(file_id=farm.files[(model, "tray")], tag_id=tag.id) for model in ("P1S", "H2S")])
+    await db_session.commit()
+    response = await async_client.put(
+        f"/api/v1/printer-tags/{farm.b}", json={"tag_ids": [tag.id], "exclusive": True, "priority": priority}
+    )
+    assert response.status_code == 200, response.text
+
+
+def _target(options: dict, printer_id: int) -> dict:
+    return next(t for t in options["targets"] if t["printer_id"] == printer_id)
+
+
+async def test_a_tray_moves_off_the_tray_printer_its_tag_only_prefers_and_the_plan_keeps_it(
+    async_client: AsyncClient, db_session, farm
+):
+    """The case seen live (4.12.2026): a tray plate on 002, 001 and 004 idle. With priority the
+    Tray tag is a preference: every P1S takes the tray, said to be off the printer trays prefer."""
+    await _tray_printer(async_client, db_session, farm, priority=True)
+    await _order(db_session, farm, 1)
+    tray = await _job(
+        db_session, farm, ("P1S", "tray"), printer_id=farm.b, planned_on=farm.b, status="planned", position=1
+    )
+    connected = {farm.a, farm.b, farm.c, farm.h}
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{tray}/move-options", connected)
+    for other in (farm.a, farm.c):
+        target = _target(options, other)
+        assert (target["allowed"], target["reason"]) == (True, None)
+        assert (target["tag_note"], target["tag_names"], target["tag_printers"]) == ("prefers", ["Tray"], ["005"])
+        assert target["swap"] is False
+    assert _target(options, farm.b)["reason"] == "current"
+    # Never a file of another model: the A1 has no plate, the H2S prints its own tray plate.
+    assert (_target(options, farm.x)["allowed"], _target(options, farm.x)["reason"]) == (False, "no_plate")
+    h2s = _target(options, farm.h)
+    assert h2s["allowed"] is True and [p["library_file_id"] for p in h2s["plates"]] == [farm.files[("H2S", "tray")]]
+
+    result = await _post(async_client, f"/api/v1/products/queue-items/{tray}/move", {"printer_id": farm.a}, connected)
+    [moved] = result["moved"]
+    items = {i.id: i for i in await _queue(db_session)}
+    assert items[moved].printer_id == farm.a and items[moved].library_file_id == farm.files[("P1S", "tray")]
+    assert [i.printer_id for i in items.values() if i.library_file_id == farm.files[("P1S", "tray")]] == [farm.a]
+
+    # The next plans keep it where it was put, though the tag prefers 005.
+    again = await _post(async_client, f"/api/v1/products/{farm.id}/replan", None, connected)
+    assert again["held"] == 1
+    items = await _queue(db_session)
+    assert [(i.id, i.printer_id) for i in items if i.library_file_id == farm.files[("P1S", "tray")]] == [
+        (moved, farm.a)
+    ]
+    job = (await db_session.execute(select(ProductJob).where(ProductJob.queue_item_id == moved))).scalar_one()
+    assert (job.printer_id, job.planned_printer_id) == (farm.a, farm.b)
+
+
+async def test_without_priority_the_tray_tag_is_required_and_says_which_printer_could_give_it(
+    async_client: AsyncClient, db_session, farm
+):
+    await _tray_printer(async_client, db_session, farm, priority=False)
+    await _order(db_session, farm, 1)
+    tray = await _job(
+        db_session, farm, ("P1S", "tray"), printer_id=farm.b, planned_on=farm.b, status="planned", position=1
+    )
+    connected = {farm.a, farm.b, farm.c}
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{tray}/move-options", connected)
+    for other in (farm.a, farm.c):
+        target = _target(options, other)
+        assert (target["allowed"], target["reason"]) == (False, "tags")
+        assert (target["tag_note"], target["tag_names"], target["tag_printers"]) == ("missing", ["Tray"], ["005"])
+    before = sorted((i.id, i.printer_id) for i in await _queue(db_session))
+    await _post(
+        async_client, f"/api/v1/products/queue-items/{tray}/move", {"printer_id": farm.a}, connected, status=400
+    )
+    assert sorted((i.id, i.printer_id) for i in await _queue(db_session)) == before
+
+
+async def test_a_box_never_moves_onto_the_tray_printer_also_with_priority(async_client: AsyncClient, db_session, farm):
+    await _tray_printer(async_client, db_session, farm, priority=True)
+    await _order(db_session, farm, 1)
+    lid = await _job(
+        db_session, farm, ("P1S", "lid"), printer_id=farm.a, planned_on=farm.a, status="planned", position=1
+    )
+    connected = {farm.a, farm.b, farm.c}
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{lid}/move-options", connected)
+    tray_printer = _target(options, farm.b)
+    assert (tray_printer["allowed"], tray_printer["reason"]) == (False, "tags")
+    assert (tray_printer["tag_note"], tray_printer["tag_names"]) == ("exclusive", ["Tray"])
+    # Another P1S takes the box, and nothing is said of tags there.
+    other = _target(options, farm.c)
+    assert (other["allowed"], other["tag_note"], other["tag_names"]) == (True, None, [])
+    await _post(async_client, f"/api/v1/products/queue-items/{lid}/move", {"printer_id": farm.b}, connected, status=400)

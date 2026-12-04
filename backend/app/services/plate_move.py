@@ -25,7 +25,14 @@ Never a file on a printer of another model (services/printer_model_guard):
 the cover only takes plates of the printer's model, each one is checked by
 the model guard before anything changes, and the before_flush guard refuses
 any that slipped through. Printer tags hold as in the planner (a box never
-goes to the printer kept for trays).
+goes to the printer kept for trays). A tag the printers carrying it give
+priority (``priority``: services/printer_tags) is a preference, not a
+requirement: the pieces may move to any printer of the model (trays off the
+tray printer while it is busy), and the option says it is not the printer
+they prefer (``tag_note`` "prefers"). A required tag the printer lacks, or an
+exclusive printer the plates have no tag of, refuses it, and the option says
+which tags and which printers would have to give priority (``tag_note``
+"missing" / "exclusive").
 """
 
 from __future__ import annotations
@@ -55,6 +62,10 @@ NO_MODEL = "no_model"  # the printer has no model set
 NO_PLATE = "no_plate"  # no plate of the printer's model prints these pieces
 TAGS = "tags"  # the plates' printer tags keep them off it
 GUARD = "guard"  # the model guard refuses a plate's file there
+# What the printer tags say of a printer (``MoveTarget.tag_note``).
+TAG_MISSING = "missing"  # it lacks a tag the plates require (one no printer carrying it gives priority)
+TAG_EXCLUSIVE = "exclusive"  # it takes only jobs with its tags, and the plates have none of them
+TAG_PREFERS = "prefers"  # it may take them, but their tags prefer other printers (``priority``)
 # The cover search stops after this many steps: a family's plates per model are few.
 COVER_STEPS = 20_000
 
@@ -97,10 +108,84 @@ class MoveTarget:
     # each other or the other half there), "elsewhere" when they pair with
     # another printer's (walls from two printers); None without matched pieces.
     pairs: str | None = None
+    # What the printer tags say (TAG_MISSING / TAG_EXCLUSIVE with ``reason == TAGS``,
+    # TAG_PREFERS on an allowed printer), the tags it is about, and the printers:
+    # for "missing" the ones carrying the tags without priority (giving it would
+    # let the pieces here), for "prefers" the ones the tags prefer.
+    tag_note: str | None = None
+    tag_names: list[str] = field(default_factory=list)
+    tag_printers: list[str] = field(default_factory=list)
 
     @property
     def duration_s(self) -> int:
         return sum(p.duration_s for p in self.plates)
+
+
+@dataclass
+class _Tags:
+    """The printer tags, read once for the options: what each plate asks and each printer carries."""
+
+    printers: dict  # printer id -> printer_tags.PrinterTags
+    soft: frozenset[int]
+    used: frozenset[int]
+    names: dict[int, str]
+    file_tags: dict[int, frozenset[int]]
+    printer_names: dict[int, str]
+
+    @classmethod
+    async def load(cls, db: AsyncSession, plates: list[ProductPlate], printers: list[Printer]) -> _Tags:
+        from backend.app.services.printer_tags import read_printer_tags, soft_tags, tag_names
+
+        names = await tag_names(db)
+        tags = await read_printer_tags(db, names)
+        return cls(
+            printers=tags,
+            soft=soft_tags(tags),
+            used=frozenset().union(*(t.tag_ids for t in tags.values())) if tags else frozenset(),
+            names=names,
+            file_tags=await svc._file_tag_ids(db, {p.library_file_id for p in plates if p.library_file_id}),
+            printer_names={p.id: p.name for p in printers},
+        )
+
+    def wanted(self, plate: ProductPlate) -> frozenset[int]:
+        return self.file_tags.get(plate.library_file_id, frozenset()) & self.used
+
+    def label(self, tag_ids) -> list[str]:
+        return sorted((self.names.get(t, f"#{t}") for t in tag_ids), key=str.lower)
+
+    def printer_label(self, printer_ids) -> list[str]:
+        return sorted((self.printer_names.get(p, f"#{p}") for p in printer_ids), key=str.lower)
+
+    def refusal(self, target: MoveTarget, plates: list[CoverPlate]) -> None:
+        """Why the tags keep ``plates`` (a cover of the model's, tags or not) off the target's printer."""
+        from backend.app.services.printer_tags import NO_TAGS
+
+        here = self.printers.get(target.printer.id, NO_TAGS)
+        missing: set[int] = set()
+        exclusive = False
+        for option in plates:
+            wanted = self.wanted(option.plate)
+            lacks = (wanted - self.soft) - here.tag_ids
+            missing |= lacks
+            if not lacks and here.exclusive and here.tag_ids and not wanted & here.tag_ids:
+                exclusive = True
+        if missing:
+            target.tag_note = TAG_MISSING
+            target.tag_names = self.label(missing)
+            target.tag_printers = self.printer_label(
+                pid for pid, tags in self.printers.items() if tags.tag_ids & missing and not tags.priority
+            )
+        elif exclusive:
+            target.tag_note = TAG_EXCLUSIVE
+            target.tag_names = self.label(here.tag_ids)
+
+    def preference(self, target: MoveTarget, preferred: frozenset[int]) -> None:
+        """On an allowed printer: whether the chosen plates' soft tags prefer other printers."""
+        if not preferred or target.printer.id in preferred:
+            return
+        target.tag_note = TAG_PREFERS
+        target.tag_names = self.label(frozenset().union(*(self.wanted(o.plate) for o in target.plates)) & self.soft)
+        target.tag_printers = self.printer_label(preferred)
 
 
 @dataclass
@@ -335,6 +420,7 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
     durations = await plate_times(db, plates)
     printers = list((await db.execute(select(Printer).order_by(Printer.id))).scalars())
     routing = await svc.plate_tag_routing(db, plates, [p.id for p in printers])
+    tags = await _Tags.load(db, plates, printers)
     inputs = await load_forecast_inputs(db)
     available = {p.id: bool(p.available) for p in inputs.printers}
     # Where the moved matched pieces pair: with the stock, the printing jobs and
@@ -382,6 +468,8 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
         if chosen is None:
             untagged = cover(_all_of_model(plates, model, part_ids, durations), pieces) if kept_off else None
             target.reason = TAGS if untagged is not None else NO_PLATE
+            if untagged is not None:
+                tags.refusal(target, untagged)
             continue
         refusal = None
         for option in chosen:
@@ -403,6 +491,10 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
         target.split = len(chosen) > len(options.group)
         target.swap = sorted((o.plate.library_file_id or 0, o.plate.plate_id or 0) for o in chosen) != current_files
         target.pairs = _pairs_on(printer.id, moved_matched, matched, stock, staying, part_ids)
+        tags.preference(
+            target,
+            frozenset().union(*(routing.get(o.plate.id, (None, frozenset()))[1] for o in chosen)),
+        )
     return options
 
 

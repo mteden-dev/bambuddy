@@ -1704,6 +1704,12 @@ class MoveTargetOut(BaseModel):
     swap: bool = False
     # Matched pieces: "here" (a set on that printer) or "elsewhere" (they pair with another printer's).
     pairs: Literal["here", "elsewhere"] | None = None
+    # What the printer tags say: "missing" (reason "tags": it lacks a required tag; ``tag_printers``
+    # carry it without priority), "exclusive" (reason "tags": it takes only jobs with ``tag_names``),
+    # "prefers" (allowed, but the tags prefer ``tag_printers``: they give them priority).
+    tag_note: Literal["missing", "exclusive", "prefers"] | None = None
+    tag_names: list[str] = Field(default_factory=list)
+    tag_printers: list[str] = Field(default_factory=list)
 
 
 class MoveJobOut(BaseModel):
@@ -1798,6 +1804,9 @@ async def _move_options_out(db: AsyncSession, options, scope: PrinterScope) -> M
                 split=target.split,
                 swap=target.swap,
                 pairs=target.pairs,  # type: ignore[arg-type]
+                tag_note=target.tag_note,  # type: ignore[arg-type]
+                tag_names=target.tag_names,
+                tag_printers=target.tag_printers,
             )
         )
     return MoveOptionsOut(
