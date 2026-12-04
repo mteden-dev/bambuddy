@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filamentToLoad, queueHold } from '../../utils/queueHold';
+import { filamentToLoad, holdIsProblem, queueHold } from '../../utils/queueHold';
 
 const t = (key: string) => key;
 const item = (over: Record<string, unknown>) =>
@@ -27,11 +27,35 @@ describe('queueHold (fork)', () => {
 });
 
 describe('queueHold: a filament hold whose spool is now loaded (fork)', () => {
-  it('waits for Start only: not a problem any more', () => {
+  it('waits for Start only: not a problem any more, ready', () => {
     expect(queueHold(item({ waiting_reason: 'Filament loaded — press Start' }), t)).toEqual({
       problem: false,
+      ready: true,
       text: 'serverMessages.waiting.filamentLoaded',
     });
+    expect(holdIsProblem(item({ waiting_reason: 'Filament loaded — press Start' }))).toBe(false);
+  });
+
+  it('a short spool replaced by a full one says it is loaded, not the old short flag', () => {
+    // 004, 4.12.2026: staged for 80 g of green, a full roll in A2 the next day.
+    expect(queueHold(item({ filament_short: true, waiting_reason: 'Filament loaded — press Start' }), t)).toEqual({
+      problem: false,
+      ready: true,
+      text: 'serverMessages.waiting.filamentLoaded',
+    });
+  });
+});
+
+describe('queueHold: what the scheduler finds now about a short spool (fork)', () => {
+  it('says the grams now, or the filament missing, over the bare flag', () => {
+    expect(
+      queueHold(item({ filament_short: true, waiting_reason: 'Short of filament: PETG #408002 (115 g needed, 80 g left)' }), t),
+    ).toEqual({ problem: true, text: 'serverMessages.waiting.short' });
+    expect(queueHold(item({ waiting_reason: 'Needs PETG #408002' }), t)).toEqual({
+      problem: true,
+      text: 'serverMessages.waiting.needs',
+    });
+    expect(holdIsProblem(item({ filament_short: true }))).toBe(true);
   });
 });
 

@@ -294,7 +294,20 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     uruchomić od razu, zostaje wstrzymane z powodem `Filament loaded — press Start` („Filament
     załadowany — naciśnij Start”, fioletowe, nie czerwone) i rusza po Starcie, bo ktoś może być
     jeszcze przy AMS. Brak danych (brak statusu, trayów, nieczytelny plik) niczego nie zmienia.
-    Blokady za krótką szpulę (`filament_short`), zadań wstrzymanych celowo i „Dowolna” bez
+    Przejście na „Filament załadowany” idzie raz powiadomieniem „zadanie czeka” (z nazwą drukarki),
+    a karta drukarki i szczegóły zadania pokazują je na zielono, z ikoną „gotowe” i bez „Nie ruszy
+    samo”. Załadowana za lekka szpula od razu mówi gramy („Short of filament: …”, zadanie dostaje
+    `filament_short`), zamiast „załadowany” i odmowy przy Starcie. **Blokada za krótką szpulę**
+    (`filament_short`) jest sprawdzana tak samo (4.12.2026: na 004 zadanie wstrzymane wieczorem
+    za 80 g zielonego w A3 dalej mówiło „Za mało filamentu na przypisanej szpuli” następnego dnia,
+    gdy zielonego nie było wcale, i dalej po włożeniu pełnej rolki do A2): szpula wyjęta → „Needs
+    PETG #408002” („Brak…”; flaga zostaje, żeby #3137 mógł przenieść zadanie „Dowolna”); dalej za lekka → gramy na teraz; wystarczy → jak wyżej
+    (załadowany i Start albo powrót do kolejki). Szpula bez wagi w ewidencji nie zdejmuje blokady
+    sama (zadanie zostaje „Filament załadowany — naciśnij Start” z flagą), bo wstrzymano je właśnie
+    za ilość. Powód sprzed wstrzymania („Waiting for plate confirmation | …”) nie wraca. Wiersz
+    kolejki pokazuje wtedy powód zamiast plakietki. Start waży szpule na trayach, które zadanie
+    dostałoby teraz (`mapping_for_start`), a nie na zapisanym mapowaniu: 004 miało zapisane `[2]`
+    (A3), w którym był już czarny. Zadań wstrzymanych celowo, „Drukuj mimo to” i „Dowolna” bez
     drukarki to nie dotyczy. W śladzie decyzji fakty `needs_loading` i `filament_hold`. Toast po
     Starcie mówi, że kolejka wyśle wydruk, gdy drukarka będzie wolna (sprawdza co 30 s),
   - **za lekka szpula powiedziana z wyprzedzeniem**: gramy liczyła tylko blokada `filament_short`

@@ -7,6 +7,7 @@ import {
   Bookmark,
   BookmarkX,
   CalendarClock,
+  CheckCircle2,
   Clock,
   Hand,
   Play,
@@ -308,17 +309,21 @@ export function QueueJobDetails({
                 className={`mt-2 rounded-lg px-2.5 py-2 text-xs flex items-start gap-2 ${
                   hold.problem
                     ? 'bg-red-500/10 border border-red-400/60 text-red-700 dark:text-red-300'
-                    : 'bg-purple-500/10 border border-purple-400/40 text-purple-700 dark:text-purple-300'
+                    : hold.ready
+                      ? 'bg-bambu-green/10 border border-bambu-green/50 text-green-700 dark:text-bambu-green'
+                      : 'bg-purple-500/10 border border-purple-400/40 text-purple-700 dark:text-purple-300'
                 }`}
               >
                 {hold.problem ? (
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-px" aria-hidden />
+                ) : hold.ready ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-px" aria-hidden />
                 ) : (
                   <Hand className="w-4 h-4 shrink-0 mt-px" aria-hidden />
                 )}
                 <span className="break-words">
                   <span className="font-medium">{withColorSquares(hold.text)}</span>
-                  <span className="block text-bambu-gray">{t('queue.hold.wontStart')}</span>
+                  {!hold.ready && <span className="block text-bambu-gray">{t('queue.hold.wontStart')}</span>}
                   {/* Fork: why it sits where it does on the timeline (was a bar's hover only). */}
                   {!hold.problem && <span className="block text-bambu-gray">{t('queue.timeline.manualStartHelp')}</span>}
                 </span>
