@@ -11,7 +11,7 @@ import { useModalBehavior } from '../../hooks/useModalBehavior';
 import { useUiSettings } from '../../hooks/useUiSettings';
 import { formatDuration } from '../../utils/date';
 import type { TimeFormat } from '../../utils/date';
-import { shortWhen as when } from '../../utils/baseOrders';
+import { orderHeading, orderIdentity, shortWhen as when } from '../../utils/baseOrders';
 import { PlateTime } from './PlateTime';
 import { PriorityToggle } from './OrderPriority';
 import { PlateMoveSheet } from './PlateMoveSheet';
@@ -293,7 +293,11 @@ export function OrderPlatesModal({
               {t('baseSync.plates.title')}
             </h3>
             <p className="text-sm text-bambu-gray truncate">
-              {'heading' in order && order.heading ? order.heading : order.label}
+              {'heading' in order && order.heading
+                ? order.heading
+                : 'buyer_login' in order
+                  ? [orderHeading(order), ...orderIdentity(order)].join(' · ')
+                  : order.label}
             </p>
             {/* Fork: "this one first", chosen as the order goes to print; saved (and replanned) at once. */}
             {canAct && (

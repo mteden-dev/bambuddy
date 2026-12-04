@@ -241,7 +241,7 @@ class OrderLine:
 
 @dataclass(frozen=True)
 class OrderData:
-    """What the sync keeps of a Base order: of the buyer only the marketplace login."""
+    """What the sync keeps of a Base order: of the buyer only the name and the marketplace login."""
 
     order_id: int
     number: str | None
@@ -252,10 +252,22 @@ class OrderData:
     lines: tuple[OrderLine, ...]
     # The buyer's login on the marketplace (an Allegro nick); a label, nothing more.
     buyer_login: str | None = None
+    # The buyer's first and last name: the recipient on the parcel, else the
+    # invoice's name, else a company's.
+    buyer_name: str | None = None
+
+
+def buyer_name(raw: dict) -> str | None:
+    """Who the order is for, as the parcel names them: its recipient, else the invoice's buyer, else a company."""
+    for key in ("delivery_fullname", "invoice_fullname", "delivery_company", "invoice_company"):
+        name = " ".join(str(raw.get(key) or "").split())[:100]
+        if name:
+            return name
+    return None
 
 
 def parse_order(raw: dict) -> OrderData | None:
-    """The fields Bambuddy keeps; the buyer's name, address, phone and email are dropped here."""
+    """The fields Bambuddy keeps; the buyer's address, phone and email are dropped here."""
     try:
         order_id = int(raw["order_id"])
     except (KeyError, TypeError, ValueError):
@@ -298,6 +310,7 @@ def parse_order(raw: dict) -> OrderData | None:
         date_confirmed=when,
         lines=tuple(lines),
         buyer_login=str(raw.get("user_login") or "").strip()[:100] or None,
+        buyer_name=buyer_name(raw),
     )
 
 
@@ -950,6 +963,7 @@ async def sync(db: AsyncSession, client: BaseClient | None = None) -> SyncResult
             result.updated += 1
         row.number = data.number
         row.buyer_login = data.buyer_login
+        row.buyer_name = data.buyer_name
         row.source = data.source
         row.source_id = data.source_id
         row.source_name = names.get(_source_key(data)) or row.source_name

@@ -6168,6 +6168,9 @@ async def _run_migrations(conn):
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN on_hand JSON")
     # Fork (Base sync): the buyer's marketplace login, the label on an order's prints.
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN buyer_login VARCHAR(100)")
+    # Fork (Base sync): the buyer's name, an order's heading on the list. No
+    # backfill: the next sync fills it in for the orders it still reads.
+    await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN buyer_name VARCHAR(100)")
     # Fork (Base sync): a choice saved on a waiting order before it is sent.
     await _safe_execute(conn, "ALTER TABLE custom_base_orders ADD COLUMN draft JSON")
     # Fork (Base sync): the lines of an order someone has already (lines no product is mapped to yet).

@@ -207,11 +207,27 @@ export function sectionOf(order: BaseOrder, now: Date = new Date()): OrderSectio
   return kind === 'late' ? 'today' : kind;
 }
 
-/** Whether an order matches a search: its label, nick, numbers, SKUs or product names. */
+/** What an order is called on the list: the buyer's name, else what its prints are labelled with. */
+export function orderHeading(order: BaseOrder): string {
+  return order.buyer_name?.trim() || order.label;
+}
+
+/**
+ * The buyer's login and the order's number, shown under its name; the one the heading already is
+ * left out. An Allegro number (a 36-character id nobody reads) is not one of them.
+ */
+export function orderIdentity(order: BaseOrder): string[] {
+  const heading = orderHeading(order);
+  const number = order.number && order.number.length <= 12 ? `#${order.number}` : null;
+  return [order.buyer_login, number].filter((part): part is string => !!part && part !== heading);
+}
+
+/** Whether an order matches a search: its buyer's name, label, nick, numbers, SKUs or product names. */
 export function matchesSearch(order: BaseOrder, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   const fields = [
+    order.buyer_name ?? '',
     order.label,
     order.buyer_login ?? '',
     order.number ?? '',

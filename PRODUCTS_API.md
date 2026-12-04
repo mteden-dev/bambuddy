@@ -349,9 +349,10 @@ statystyki Dobry/Odrzucony ją widzą; upstreamowe pytanie o wynik jest dla zada
 Bambuddy może co kilka minut czytać zamówienia z wybranych statusów w Base (np. „Przyjęte do
 realizacji” i statusy „DZIŚ / Jutro / Pojutrze / 3+ Dni”, do których automat przenosi je po kilku
 sekundach) i zamieniać ich pozycje na zamówienia produktów. **Tylko czyta**: niczego w Base nie
-zmienia. Z danych kupującego zapisuje tylko login z platformy (nick z Allegro, `buyer_login`), którym
-podpisuje wydruki; zostaje też numer zamówienia, źródło, status, data potwierdzenia, termin wysyłki
-i pozycje (SKU, nazwa, ilość). Imienia, adresu, telefonu ani maila nie zapisuje. Logika: `backend/app/services/base_sync.py`, trasy `/base-sync`.
+zmienia. Z danych kupującego zapisuje tylko imię i nazwisko (`buyer_name`: odbiorca paczki, inaczej nazwa
+z faktury albo firma), nagłówek zamówienia na liście, i login z platformy (nick z Allegro,
+`buyer_login`), którym podpisuje wydruki; zostaje też numer zamówienia, źródło, status, data
+potwierdzenia, termin wysyłki i pozycje (SKU, nazwa, ilość). Adresu, telefonu ani maila nie zapisuje. Logika: `backend/app/services/base_sync.py`, trasy `/base-sync`.
 
 - **SKU** łączy pozycję z Base z produktem: w produkcie pole `skus` (`[{"sku": "SKU-BOX-100-B",
   "units": 1}]`, `units` to liczba produktów w jednej sprzedanej sztuce, np. 3 dla zestawu) albo

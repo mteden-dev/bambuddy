@@ -29,7 +29,7 @@ TODAY, TOMORROW = 100011, 100012
 
 
 def _order(order_id: int, lines: list[tuple[str, int]], status: int = TAKE, confirmed: int = 1795111511) -> dict:
-    """A Base order as getOrders sends it, buyer data included (it must not be kept)."""
+    """A Base order as getOrders sends it, buyer data included (only the name and login may be kept)."""
     return {
         "order_id": order_id,
         "shop_order_id": order_id - 1000,
@@ -45,6 +45,7 @@ def _order(order_id: int, lines: list[tuple[str, int]], status: int = TAKE, conf
         "phone": "+48000000000",
         "delivery_fullname": "Jan Kowalski",
         "delivery_address": "Ulica 1",
+        "invoice_fullname": "Anna Nowak",
         "invoice_nip": "1234567890",
         "products": [
             {"sku": sku, "name": f"Name of {sku}", "quantity": qty, "attributes": "Black", "price_brutto": 10}
@@ -188,7 +189,7 @@ async def test_the_connection_test_lists_statuses_and_sources(async_client: Asyn
     assert {"key": "allegro:1111", "name": "Allegro Shop A"} in body["sources"]
 
 
-async def test_a_new_order_waits_and_keeps_no_buyer_data(async_client: AsyncClient, db_session, shop, fake_base):
+async def test_a_new_order_waits_and_keeps_only_the_buyers_name(async_client: AsyncClient, db_session, shop, fake_base):
     fake_base.orders = [_order(5001, [("SKU-BOX-100-B", 2), ("SKU-STICKER-W", 1)])]
     result = await _sync(async_client, {shop.printer})
     assert (result["seen"], result["new"]) == (1, 1)
@@ -196,12 +197,15 @@ async def test_a_new_order_waits_and_keeps_no_buyer_data(async_client: AsyncClie
 
     row = await db_session.get(BaseOrder, 5001)
     stored = str({c.name: getattr(row, c.name) for c in BaseOrder.__table__.columns})
-    for buyer in ("buyer@example.com", "+48000000000", "Kowalski", "Ulica", "1234567890"):
+    for buyer in ("buyer@example.com", "+48000000000", "Ulica", "1234567890", "Nowak"):
         assert buyer not in stored
     assert row.source_name == "Allegro Shop A" and row.number == "4001"
+    # The parcel's recipient, the order's heading on the list; its prints keep the nick.
+    assert (row.buyer_name, row.buyer_login) == ("Jan Kowalski", "nick_5001")
 
     [listed] = (await async_client.get("/api/v1/base-sync/orders")).json()
     assert listed["state"] == "new"
+    assert (listed["buyer_name"], listed["buyer_login"], listed["label"]) == ("Jan Kowalski", "nick_5001", "nick_5001")
     assert [(line["sku"], line["mapping"]) for line in listed["lines"]] == [
         ("SKU-BOX-100-B", "product"),
         ("SKU-STICKER-W", "unmapped"),
@@ -346,11 +350,27 @@ async def test_a_base_error_is_reported(async_client: AsyncClient, shop, monkeyp
     assert (await async_client.get("/api/v1/base-sync/settings")).json()["last_error"].startswith("ERROR_BAD_TOKEN")
 
 
-async def test_parse_order_drops_buyer_data():
+async def test_parse_order_keeps_the_buyers_name_and_drops_the_rest():
     data = base_sync.parse_order(_order(6000, [("X", 1), ("Y", 0)]))
     assert data is not None
     assert [line.sku for line in data.lines] == ["X"]
-    assert not any(hasattr(data, field) for field in ("email", "phone", "delivery_fullname"))
+    assert data.buyer_name == "Jan Kowalski"
+    assert not any(hasattr(data, field) for field in ("email", "phone", "delivery_fullname", "delivery_address"))
+
+
+@pytest.mark.parametrize(
+    ("fields", "name"),
+    [
+        ({"delivery_fullname": "  Jan   Kowalski ", "invoice_fullname": "Anna Nowak"}, "Jan Kowalski"),
+        ({"delivery_fullname": "", "invoice_fullname": "Anna Nowak"}, "Anna Nowak"),
+        ({"delivery_fullname": "", "invoice_fullname": "", "delivery_company": "Firma Sp. z o.o."}, "Firma Sp. z o.o."),
+        ({"delivery_fullname": "", "invoice_fullname": None}, None),
+        ({"delivery_fullname": "x" * 150}, "x" * 100),
+    ],
+)
+async def test_the_buyers_name_is_the_recipient_else_the_invoice_else_the_company(fields, name):
+    raw = {key: value for key, value in _order(6001, [("X", 1)]).items() if key not in ("invoice_fullname",)}
+    assert base_sync.parse_order({**raw, **fields}).buyer_name == name
 
 
 async def test_setting_up_takes_orders_from_now_on(async_client: AsyncClient, db_session, printer_factory, fake_base):

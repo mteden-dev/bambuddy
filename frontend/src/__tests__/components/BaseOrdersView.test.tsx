@@ -258,6 +258,33 @@ describe('BaseOrdersView', () => {
     expect(resets).toEqual([]);
   });
 
+  it('heads an order with the buyer\'s name, their login and the number under it, and finds it by the name', async () => {
+    orders = [
+      { ...ORDER, buyer_name: 'Jan Kowalski' },
+      { ...SHOP_ORDER, buyer_name: 'Anna Nowak' },
+    ];
+    const user = userEvent.setup();
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    const allegro = (await screen.findByText('Jan Kowalski')).closest('[id^="order-"]') as HTMLElement;
+    // Allegro: the nick under the name (its long number is no use to anyone); the shop: its number.
+    expect(within(allegro).getByTestId('order-identity')).toHaveTextContent(/^nick_5001$/);
+    const shop = screen.getByText('Anna Nowak').closest('[id^="order-"]') as HTMLElement;
+    expect(within(shop).getByTestId('order-identity')).toHaveTextContent(/^#1243$/);
+    expect(screen.queryByText(/f2c0a1d4/)).not.toBeInTheDocument();
+
+    await user.type(await screen.findByRole('searchbox'), 'nowak');
+    await waitFor(() => expect(screen.queryByText('Jan Kowalski')).not.toBeInTheDocument());
+    expect(screen.getByText('Anna Nowak')).toBeInTheDocument();
+  });
+
+  it('an order with no name yet is headed by its nick or number, with nothing under it twice', async () => {
+    orders = [ORDER, SHOP_ORDER];
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    expect(await screen.findByText('nick_5001')).toBeInTheDocument();
+    expect(screen.getByText('#1243')).toBeInTheDocument();
+    expect(screen.queryByTestId('order-identity')).not.toBeInTheDocument();
+  });
+
   it('printing an order opens the plates the plan chose, Cancel takes it back, and in production it stays on the list', async () => {
     const opened: number[] = [];
     server.use(
@@ -304,6 +331,7 @@ describe('BaseOrdersView', () => {
         ...ORDER,
         order_id: 5003,
         label: 'nick_printing',
+        buyer_login: 'nick_printing',
         state: 'accepted',
         ship_by: at(0, 23),
         stages: [
@@ -392,7 +420,7 @@ describe('BaseOrdersView', () => {
   });
 
   it('lists Allegro by ship-by date, then the shop, under section headers', async () => {
-    orders = [{ ...ORDER, order_id: 5003, label: 'nick_today', ship_by: at(0, 23) }, ORDER, SHOP_ORDER];
+    orders = [{ ...ORDER, order_id: 5003, label: 'nick_today', buyer_login: 'nick_today', ship_by: at(0, 23) }, ORDER, SHOP_ORDER];
     render(<BaseOrdersView hasPermission={allowAll} />);
     expect(await screen.findByText('#1243')).toBeInTheDocument();
     const headers = screen.getAllByRole('heading', { level: 3 });
@@ -557,7 +585,7 @@ describe('BaseOrdersView', () => {
     orders = [
       { ...ORDER, state: 'accepted', ready: true, held: { '4': 2 } },
       { ...SHOP_ORDER, state: 'accepted', ready: true, in_status: false, packed: true },
-      { ...ORDER, order_id: 5003, label: 'nick_5003', state: 'new', in_status: false, packed: true },
+      { ...ORDER, order_id: 5003, label: 'nick_5003', buyer_login: 'nick_5003', state: 'new', in_status: false, packed: true },
     ];
     const user = userEvent.setup();
     render(<BaseOrdersView hasPermission={allowAll} />);
@@ -1180,7 +1208,7 @@ describe('BaseOrdersView', () => {
   });
 
   it('keeps an order busy until its own answer comes, whatever another order does', async () => {
-    const other = { ...ORDER, order_id: 5003, label: 'nick_5003' };
+    const other = { ...ORDER, order_id: 5003, label: 'nick_5003', buyer_login: 'nick_5003' };
     orders = [ORDER, other];
     let release: () => void = () => {};
     server.use(

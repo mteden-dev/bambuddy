@@ -268,6 +268,8 @@ class BaseOrderOut(AlsoReplanned):
     # What its prints are labelled with: an Allegro nick, else the shop's number.
     label: str
     buyer_login: str | None = None
+    # The buyer's first and last name: the order's heading on the list.
+    buyer_name: str | None = None
     source: str | None
     # "allegro" for every Allegro account, "shop" for the rest.
     source_kind: str
@@ -466,6 +468,7 @@ async def _orders_out(db: AsyncSession, rows: list[BaseOrder]) -> list[BaseOrder
                 number=row.number,
                 label=svc.order_label(row),
                 buyer_login=row.buyer_login,
+                buyer_name=row.buyer_name,
                 source_kind="allegro" if row.source == "allegro" else "shop",
                 draft=(
                     DraftOut(

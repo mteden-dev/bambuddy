@@ -4898,6 +4898,8 @@ export interface BaseOrder {
   /** What its prints are labelled with: an Allegro nick, else the shop's number. */
   label: string;
   buyer_login: string | null;
+  /** The buyer's first and last name (the parcel's recipient): the order's heading on the list. */
+  buyer_name?: string | null;
   source: string | null;
   source_name: string | null;
   date_confirmed: string | null;
