@@ -84,11 +84,13 @@ export interface QueueJobDetailsProps {
   /** Fork: press Start on a job waiting for it (manual start). */
   onStart?: () => void;
   /**
-   * Fork (products): a plate of the product planner's. While it waits it moves
-   * to any printer, its plate changing with the printer's model (PlateMoveSheet),
-   * in place of pinning it.
+   * Fork (products): a product plate (the planner's, or its file queued by
+   * hand). While it waits it moves to any printer, its plate changing with the
+   * printer's model (PlateMoveSheet): for the plan's, in place of pinning it.
    */
   onMovePlate?: () => void;
+  /** Fork (products): a waiting job the product planner made (it prints for orders). */
+  plannerPlate?: boolean;
   /**
    * Fork (products): split such a plate into smaller plates of its model, each
    * on a printer of that model (PlateSplitSheet).
@@ -150,6 +152,7 @@ export function QueueJobDetails({
   onStop,
   onStart,
   onMovePlate,
+  plannerPlate = false,
   onSplitPlate,
   onClose,
   t,
@@ -197,8 +200,10 @@ export function QueueJobDetails({
     retry: false,
   });
   const movable = onMovePlate != null && !isPrinting && moveOptions.data?.movable === true;
-  // Pinning shows once it is known the plate does not move instead (no flash of both).
-  const pinShown = !movable && !moveOptions.isLoading;
+  // The plan's plate moves instead of being pinned; one queued by hand can be pinned or freed too.
+  // Pinning waits for the answer only for a plate of the plan's (no flash of both).
+  const pinShown =
+    !(movable && moveOptions.data?.by_hand !== true) && !(moveOptions.isLoading && plannerPlate);
   // Fork (products): a plate printing more than one piece splits into smaller plates.
   const splitOptions = useQuery({
     queryKey: ['products', 'plate-split', item.id],

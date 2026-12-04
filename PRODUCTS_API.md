@@ -291,6 +291,12 @@ innej drukarce niż planowa liczy się też jako przeniesiona. Odpowiedź jak z 
 zadania) i `removed`. Na drukarkę innego modelu płytę po rozbiciu przenosi `move`. Zadania produktu i
 płyty zamówienia mają `split: true`, a preferowanej drukarki się im nie ustawia (409).
 
+`move-options`/`move` i `split-options`/`split` biorą też płytę produktu dodaną do kolejki ręcznie (plik
+płyty z biblioteki albo historii): zadanie jeszcze niepowiązane z produktem jest wiązane przy tym
+(`by_hand`). Nowe zadania zostają `by_hand` (plany ich nie ruszają, nawet bez zamówienia), przeniesienie
+nie zabiera płyt planu (`move-options` ma wtedy `by_hand: true`). Zadanie z pliku, który nie jest płytą
+żadnego produktu: 404.
+
 ### Wydruk zamówienia anulowany w kolejce
 
 Zwykłe `POST /queue/{id}/cancel` na zadaniu planera zostawia zamówienia bez części i bez niczego w

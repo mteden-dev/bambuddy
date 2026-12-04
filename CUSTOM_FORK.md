@@ -537,7 +537,13 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     oknie „Zaplanowane płyty” przy płycie z więcej niż jedną sztuką; rozbita płyta ma tam napis „Rozbita
     ręcznie” i nie przyjmuje preferowanej drukarki. Na drukarkę innego modelu rozbitą płytę przenosi
     się potem „Przenieś na inną drukarkę…”. Ślad decyzji: `planner.job SPLIT [user_split]` z
-    zastąpionym zadaniem i drukarką.
+    zastąpionym zadaniem i drukarką. **Płyta produktu dodana ręcznie** (plik płyty z biblioteki albo
+    historii, np. góry H2S ×2 wrzucone na 006) też się przenosi i rozbija: szczegóły zadania na osi
+    czasu pytają o to przy każdym czekającym zadaniu z pliku, a zadanie jeszcze niepowiązane z
+    produktem jest wiązane na miejscu (`plate_move.product_job`, jak zrobiłby to następny plan). Nowe
+    płyty zostają „dodane ręcznie” (`by_hand`, `counted` jak było): plany ich nie ruszają, nawet bez
+    zamówienia; taka płyta przenosi się sama (nie zabiera płyt planu) i dalej da się ją przypiąć albo
+    odpiąć.
     Przy włączonym „najkrótsze najpierw”
     strona ostrzega, że kolejka może nie trzymać kolejności z planu. **Stan części** jest liczony
     na drukarkę (zakończone zadania + korekty − to, co zabrały zrealizowane zamówienia);

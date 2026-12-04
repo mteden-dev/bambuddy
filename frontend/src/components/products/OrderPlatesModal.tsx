@@ -202,8 +202,8 @@ function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, 
       {plate.editable && canAct && plate.pinned && (
         <p className="mt-1 text-xs text-bambu-gray">{t('baseSync.plates.pinned')}</p>
       )}
-      {/* Fork: a waiting plate of the plan's moves to any printer, also one of another model. */}
-      {canAct && plate.status === 'planned' && !plate.by_hand && plate.queue_item_id != null && (
+      {/* Fork: a waiting plate (the plan's, or queued by hand) moves to any printer, also one of another model. */}
+      {canAct && plate.status === 'planned' && plate.queue_item_id != null && (
         <div className="mt-2 flex flex-col gap-2 sm:flex-row">
           <Button
             size="sm"

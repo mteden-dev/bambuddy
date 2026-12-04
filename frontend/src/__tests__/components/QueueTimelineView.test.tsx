@@ -31,7 +31,8 @@ vi.mock('../../api/client', () => ({
     getStaffedHours: vi.fn(),
     updateStaffedHours: vi.fn(),
     // Fork (products): where a plate of the plan's may move.
-    getPlateMoveOptions: vi.fn(),
+    // Not a product plate unless a test says so.
+    getPlateMoveOptions: vi.fn().mockRejectedValue(new Error('The planner did not make this job for an order')),
     movePlate: vi.fn(),
     // Fork (products): how a plate of the plan's may split; a single piece unless a test says so.
     getPlateSplitOptions: vi.fn().mockResolvedValue({
@@ -82,7 +83,8 @@ const job = (id: number, name: string, over: Partial<PrintQueueItem> = {}) =>
     ...over,
   }) as unknown as PrintQueueItem;
 
-const pinned = job(1, 'Pinned box', { printer_id: 1, target_model: null });
+// Printed from the library: its details ask whether it is a product plate that moves or splits (fork).
+const pinned = job(1, 'Pinned box', { printer_id: 1, target_model: null, library_file_id: 7 });
 const anyJob = job(2, 'Any tray');
 const staged = job(3, 'Staged lid', { manual_start: true });
 const laterJob = job(4, 'Later cup');
@@ -263,6 +265,8 @@ describe('QueueTimelineView', () => {
     vi.mocked(api.getQueueForecast).mockResolvedValue(forecast());
     // No job prints for orders unless a test says so (a planner's plate moves instead of pinning: fork).
     vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: {}, printers: {} });
+    // Not a product plate unless a test says so (fork).
+    vi.mocked(api.getPlateMoveOptions).mockRejectedValue(new Error('The planner did not make this job for an order'));
     // A plate of the plan prints one piece unless a test says so: nothing to split (fork).
     vi.mocked(api.getPlateSplitOptions).mockResolvedValue({
       queue_item_id: 1,
@@ -1475,6 +1479,48 @@ describe('QueueTimelineView', () => {
       fireEvent.click(bar('Pinned box'));
       expect(await screen.findByTestId('queue-job-split-plate')).toHaveTextContent('plateSplit.notSplittable.no_smaller');
       expect(screen.queryByRole('button', { name: /plateSplit\.open/ })).toBeNull();
+    });
+
+    it('moves or splits a product plate queued by hand, and still pins it (fork)', async () => {
+      // Not the plan's: no order of it on the timeline; its file is a product plate.
+      vi.mocked(api.getPlateMoveOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        movable: true,
+        reason: null,
+        by_hand: true,
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        products: ['Box'],
+        pieces: [],
+        jobs: [],
+        targets: [],
+      });
+      vi.mocked(api.getPlateSplitOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        splittable: true,
+        reason: null,
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        model: 'P1S',
+        filename: 'lid_x2.gcode.3mf',
+        plate_index: null,
+        products: ['Box'],
+        pieces: [{ part_id: 1, name: 'Lid', pieces: 2 }],
+        duration_s: 7200,
+        splits: [],
+        printers: [],
+        sets: [],
+      });
+      renderWithToasts({ onPinItem: vi.fn() });
+      await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
+
+      fireEvent.click(bar('Pinned box'));
+      expect(await screen.findByRole('button', { name: /plateMove\.open/ })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: /plateSplit\.open/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /queue\.timeline\.details\.unpin/ })).toBeInTheDocument();
+      expect(api.getPlateMoveOptions).toHaveBeenCalledWith(1);
     });
 
     it('keeps pinning for a plate of the plan that cannot move (queued by hand) (fork)', async () => {

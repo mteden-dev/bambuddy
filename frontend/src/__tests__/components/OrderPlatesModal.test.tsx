@@ -185,9 +185,9 @@ describe('OrderPlatesModal', () => {
     await user.click(await screen.findByTestId('plate-move-11'));
     expect(await screen.findByTestId('plate-move-sheet')).toBeInTheDocument();
     expect(await screen.findByText('Now on P1S-A')).toBeInTheDocument();
-    // Printing, or queued by hand: nothing to move.
+    // Printing: nothing to move. Queued by hand: it moves too (and stays queued by hand).
     expect(screen.queryByTestId('plate-move-12')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('plate-move-13')).not.toBeInTheDocument();
+    expect(screen.getByTestId('plate-move-13')).toBeInTheDocument();
   });
 
   it('splits a waiting plate printing several pieces from its card (fork)', async () => {

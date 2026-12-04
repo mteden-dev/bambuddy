@@ -388,11 +388,39 @@ async def test_a_started_job_cannot_be_moved(async_client: AsyncClient, db_sessi
     )
 
 
-async def test_a_queue_job_not_of_the_plan_has_no_move_options(async_client: AsyncClient, db_session, farm):
-    item = PrintQueueItem(library_file_id=farm.files[("P1S", "lid")], printer_id=farm.a, status="pending", position=1)
+async def test_a_queue_job_of_no_product_plate_has_no_move_options(async_client: AsyncClient, db_session, farm):
+    other = await _file(db_session, "benchy", "P1S", H)
+    item = PrintQueueItem(library_file_id=other, printer_id=farm.a, status="pending", position=1)
     db_session.add(item)
     await db_session.commit()
     online, state = _live({farm.a})
     with online, state:
         response = await async_client.get(f"/api/v1/products/queue-items/{item.id}/move-options")
     assert response.status_code == 404
+
+
+async def test_a_product_plate_queued_by_hand_moves_alone_and_stays_queued_by_hand(
+    async_client: AsyncClient, db_session, farm
+):
+    """The H2S lid file printed from the library onto the H2S, its plan's base waiting there too:
+    moved to a P1S it becomes the P1S lid, still the user's, and the plan's base stays."""
+    await _order(db_session, farm, 1)
+    base = await _job(
+        db_session, farm, ("H2S", "base"), printer_id=farm.h, planned_on=farm.h, status="planned", position=1
+    )
+    item = PrintQueueItem(library_file_id=farm.files[("H2S", "lid")], printer_id=farm.h, status="pending", position=2)
+    db_session.add(item)
+    await db_session.commit()
+    connected = {farm.a, farm.h}
+
+    options = await _get(async_client, f"/api/v1/products/queue-items/{item.id}/move-options", connected)
+    assert (options["movable"], options["by_hand"], len(options["jobs"])) == (True, True, 1)
+    result = await _post(
+        async_client, f"/api/v1/products/queue-items/{item.id}/move", {"printer_id": farm.a}, connected
+    )
+    [moved] = result["moved"]
+    items = {i.id: i for i in await _queue(db_session)}
+    assert items[moved].printer_id == farm.a and items[moved].library_file_id == farm.files[("P1S", "lid")]
+    assert items[base].printer_id == farm.h
+    job = (await db_session.execute(select(ProductJob).where(ProductJob.queue_item_id == moved))).scalar_one()
+    assert job.by_hand is True

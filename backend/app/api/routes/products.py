@@ -1692,10 +1692,12 @@ class MoveJobOut(BaseModel):
 class MoveOptionsOut(BaseModel):
     queue_item_id: int
     job_id: int
-    # A waiting plate of the plan's (not started, not being sent, not queued by hand).
+    # A waiting product plate (the plan's, or its file queued by hand), not started, not being sent.
     movable: bool
     # Why not: not_planned or being_sent.
     reason: str | None = None
+    # Queued by hand: it moves alone and stays the user's (it can still be pinned or freed too).
+    by_hand: bool = False
     printer_id: int | None = None
     printer_name: str | None = None
     # The products the moved plates print for (several: a shared plate).
@@ -1779,6 +1781,7 @@ async def _move_options_out(db: AsyncSession, options, scope: PrinterScope) -> M
         job_id=options.job.id,
         movable=options.movable,
         reason=options.reason,
+        by_hand=bool(options.job.by_hand),
         printer_id=options.printer_id,
         printer_name=printer_names.get(options.printer_id or -1),
         products=[product.name for product in options.products],
@@ -1795,11 +1798,12 @@ async def queue_job_move_options(
     _=ReadAccess,
     printer_scope: PrinterScope = RequestPrinterScope,
 ):
-    """Where a waiting plate of the plan's may go: every printer, with the plates of its model that
-    would print the same pieces there (or why it cannot), and what the move changes: other files,
-    more plates than now (``split``), pieces nobody asked for (``surplus``), and for matched parts
-    whether they still make a set on that printer (``pairs``). The waiting plates of its set on the
-    same printer (a lid's base) move with it and are listed in ``jobs``.
+    """Where a waiting product plate (the plan's, or its file queued by hand) may go: every printer,
+    with the plates of its model that would print the same pieces there (or why it cannot), and what
+    the move changes: other files, more plates than now (``split``), pieces nobody asked for
+    (``surplus``), and for matched parts whether they still make a set on that printer (``pairs``).
+    The plan's waiting plates of its set on the same printer (a lid's base) move with it and are
+    listed in ``jobs``; one queued by hand moves alone and stays queued by hand (``by_hand``).
     """
     from backend.app.services import plate_move
 
@@ -2013,10 +2017,11 @@ async def queue_job_split_options(
     _=ReadAccess,
     printer_scope: PrinterScope = RequestPrinterScope,
 ):
-    """How a waiting plate of the plan's printing more than one piece may print on smaller plates of
-    its model instead: each way (``splits``) with its plates, the printers each may go on (its own
-    printer first when it may) and the pieces printed beyond the plate's (``surplus``); ``sets``
-    says which parts pair by printer (a lid and its base), so splitting them over printers can warn.
+    """How a waiting product plate (the plan's, or its file queued by hand) printing more than one
+    piece may print on smaller plates of its model instead: each way (``splits``) with its plates,
+    the printers each may go on (its own printer first when it may) and the pieces printed beyond
+    the plate's (``surplus``); ``sets`` says which parts pair by printer (a lid and its base), so
+    splitting them over printers can warn. Split plates of one queued by hand stay queued by hand.
     """
     from backend.app.services import plate_move, plate_split
 

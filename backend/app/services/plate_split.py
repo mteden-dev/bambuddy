@@ -16,7 +16,9 @@ The new jobs are the user's: ``ProductJob.split_by_hand`` keeps them through
 the next plans, as a job moved by hand is kept, while the orders need them (a
 plan prints pieces on the fewest plates, so it would join them again). One put
 on another printer than the plan's counts as moved too; its matched pieces
-pair there when they can (``products.settle_moved_pairs``).
+pair there when they can (``products.settle_moved_pairs``). A product plate's
+file someone queued by hand splits too (``plate_move.product_job``); its new
+jobs stay queued by hand, kept whatever the orders need.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from backend.app.services.plate_move import (
     CoverPlate,
     MoveError,
     plate_times,
+    product_job,
 )
 from backend.app.services.queue_reservations import model_key
 
@@ -164,7 +167,7 @@ async def split_options(db: AsyncSession, item_id: int) -> SplitOptions:
     from backend.app.services.queue_forecast import load_forecast_inputs
 
     item = await db.get(PrintQueueItem, item_id)
-    job = await svc.job_of_item(db, item) if item is not None else None
+    job = await product_job(db, item) if item is not None else None
     if item is None or job is None:
         raise MoveError(404, NOT_PLANNED, "The planner did not make this job for an order")
     family = await svc.family_of(db, job.product_id)
@@ -192,7 +195,7 @@ async def split_options(db: AsyncSession, item_id: int) -> SplitOptions:
     for spec in specs:
         if spec.matched:
             options.sets.setdefault(spec.product_id, {})[spec.id] = spec.per_unit
-    if job.status != "planned" or job.by_hand or not await svc.waiting_jobs(db, [job]):
+    if job.status != "planned" or not await svc.waiting_jobs(db, [job]):
         options.splittable = False
         options.reason = BEING_SENT if job.status == "planned" and item.status == "pending" else NOT_PLANNED
         return options
@@ -364,6 +367,9 @@ async def split_job(
             pieces={str(p): n for p, n in option.pieces},
             awaiting_confirm=waits,
             split_by_hand=True,
+            # Queued by hand stays the user's (and counts as it did).
+            by_hand=bool(job.by_hand),
+            counted=job.counted is not False,
         )
         db.add(new_job)
         created.append(new_job)
