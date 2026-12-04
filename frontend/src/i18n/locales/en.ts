@@ -9981,6 +9981,13 @@ export default {
     detailsTitle: 'Move the plate',
     detailsHelp: 'Any printer, also of another model: there it prints that model\'s plate with the same parts.',
     dropHere: 'Drop to move the plate here',
+    prefers: 'Not the preferred printer: the {{tags}} tag prefers {{printers}}',
+    prefersKept: 'It stays here although the {{tags}} tag prefers {{printers}}: the next plans keep it here.',
+    tag: {
+      missing: 'Needs the printer tag {{tags}}, which this printer does not have',
+      exclusive: 'Prints only plates tagged {{tags}}',
+      missingHint: 'The {{tags}} tag is required: {{printers}} gives it no priority. To let these plates go to other printers, turn on “{{option}}” in the printer tags of {{printers}}.',
+    },
   },
   plateSplit: {
     title: 'Split the plate',

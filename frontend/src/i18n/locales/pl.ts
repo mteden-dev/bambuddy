@@ -10069,6 +10069,13 @@ export default {
     detailsTitle: 'Przenieś płytę',
     detailsHelp: 'Na dowolną drukarkę, także innego modelu: tam wydrukuje płytę tego modelu z tymi samymi częściami.',
     dropHere: 'Upuść, by przenieść tu płytę',
+    prefers: 'Spoza preferowanych: tag {{tags}} woli {{printers}}',
+    prefersKept: 'Zostanie tutaj, choć tag {{tags}} woli {{printers}}: kolejne plany jej nie cofną.',
+    tag: {
+      missing: 'Wymaga tagu {{tags}}, którego ta drukarka nie ma',
+      exclusive: 'Drukuje tylko płyty z tagiem {{tags}}',
+      missingHint: 'Tag {{tags}} jest wymagany: {{printers}} nie daje mu pierwszeństwa. Żeby te płyty mogły iść na inne drukarki, włącz w tagach drukarki {{printers}} opcję „{{option}}”.',
+    },
   },
   plateSplit: {
     title: 'Rozbij płytę',

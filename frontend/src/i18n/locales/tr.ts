@@ -9855,6 +9855,13 @@ export default {
     detailsTitle: 'Bu plakayı taşı',
     detailsHelp: 'Başka bir model de dahil herhangi bir yazıcıya: orada o modelin aynı parçalı plakasını basar.',
     dropHere: 'Plakayı buraya taşımak için bırakın',
+    prefers: 'Tercih edilen yazıcı değil: {{tags}} etiketi {{printers}} yazıcısını tercih ediyor',
+    prefersKept: '{{tags}} etiketi {{printers}} yazıcısını tercih etse de burada kalır: sonraki planlar onu burada bırakır.',
+    tag: {
+      missing: '{{tags}} yazıcı etiketini gerektirir, bu yazıcıda yok',
+      exclusive: 'Yalnızca {{tags}} etiketli plakaları basar',
+      missingHint: '{{tags}} etiketi zorunlu: {{printers}} bu etikete öncelik vermiyor. Bu plakaların başka yazıcılara gidebilmesi için {{printers}} yazıcı etiketlerinde "{{option}}" seçeneğini açın.',
+    },
   },
   plateSplit: {
     title: 'Plakayı böl',

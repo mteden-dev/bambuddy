@@ -10010,6 +10010,13 @@ errors: {
     detailsTitle: 'Flytta plattan',
     detailsHelp: 'Till valfri skrivare, även av en annan modell: där skriver den ut den modellens platta med samma delar.',
     dropHere: 'Släpp för att flytta plattan hit',
+    prefers: 'Inte den föredragna skrivaren: taggen {{tags}} föredrar {{printers}}',
+    prefersKept: 'Den stannar här fast taggen {{tags}} föredrar {{printers}}: nästa planer lämnar den här.',
+    tag: {
+      missing: 'Kräver skrivartaggen {{tags}}, som den här skrivaren saknar',
+      exclusive: 'Skriver bara ut plattor med taggen {{tags}}',
+      missingHint: 'Taggen {{tags}} är ett krav: {{printers}} ger den ingen prioritet. Slå på ”{{option}}” i skrivartaggarna för {{printers}} så att plattorna får gå till andra skrivare.',
+    },
   },
   plateSplit: {
     title: 'Dela plattan',

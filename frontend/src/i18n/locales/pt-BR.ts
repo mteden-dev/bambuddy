@@ -9913,6 +9913,13 @@ export default {
     detailsTitle: 'Mover esta placa',
     detailsHelp: 'Para qualquer impressora, também de outro modelo: lá imprime a placa desse modelo com as mesmas peças.',
     dropHere: 'Solte para mover a placa para cá',
+    prefers: 'Não é a impressora preferida: a tag {{tags}} prefere {{printers}}',
+    prefersKept: 'Fica aqui, embora a tag {{tags}} prefira {{printers}}: os próximos planos a mantêm aqui.',
+    tag: {
+      missing: 'Exige a tag de impressora {{tags}}, que esta impressora não tem',
+      exclusive: 'Imprime só placas com a tag {{tags}}',
+      missingHint: 'A tag {{tags}} é obrigatória: {{printers}} não lhe dá prioridade. Para que estas placas possam ir para outras impressoras, ative “{{option}}” nas tags de impressora de {{printers}}.',
+    },
   },
   plateSplit: {
     title: 'Dividir a placa',

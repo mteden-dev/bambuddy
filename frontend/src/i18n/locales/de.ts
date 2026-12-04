@@ -9928,6 +9928,13 @@ export default {
     detailsTitle: 'Die Platte verschieben',
     detailsHelp: 'Auf jeden Drucker, auch eines anderen Modells: dort druckt sie die Platte dieses Modells mit denselben Teilen.',
     dropHere: 'Hier ablegen, um die Platte zu verschieben',
+    prefers: 'Nicht der bevorzugte Drucker: der Tag {{tags}} bevorzugt {{printers}}',
+    prefersKept: 'Sie bleibt hier, obwohl der Tag {{tags}} {{printers}} bevorzugt: die nächsten Pläne lassen sie hier.',
+    tag: {
+      missing: 'Braucht den Druckertag {{tags}}, den dieser Drucker nicht hat',
+      exclusive: 'Druckt nur Platten mit dem Tag {{tags}}',
+      missingHint: 'Der Tag {{tags}} ist Pflicht: {{printers}} gibt ihm keinen Vorrang. Damit diese Platten auf andere Drucker dürfen, schalte in den Druckertags von {{printers}} „{{option}}“ ein.',
+    },
   },
   plateSplit: {
     title: 'Platte aufteilen',

@@ -9979,6 +9979,13 @@ export default {
     detailsTitle: 'De plaat verplaatsen',
     detailsHelp: 'Naar elke printer, ook van een ander model: daar print hij de plaat van dat model met dezelfde onderdelen.',
     dropHere: 'Laat los om de plaat hierheen te verplaatsen',
+    prefers: 'Niet de voorkeursprinter: de tag {{tags}} geeft de voorkeur aan {{printers}}',
+    prefersKept: 'Hij blijft hier, ook al geeft de tag {{tags}} de voorkeur aan {{printers}}: volgende plannen laten hem hier.',
+    tag: {
+      missing: 'Vereist de printertag {{tags}}, die deze printer niet heeft',
+      exclusive: 'Print alleen platen met de tag {{tags}}',
+      missingHint: 'De tag {{tags}} is verplicht: {{printers}} geeft hem geen voorrang. Zet in de printertags van {{printers}} „{{option}}” aan, zodat deze platen naar andere printers mogen.',
+    },
   },
   plateSplit: {
     title: 'Plaat opsplitsen',

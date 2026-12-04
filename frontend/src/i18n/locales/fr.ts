@@ -9914,6 +9914,13 @@ export default {
     detailsTitle: 'Déplacer ce plateau',
     detailsHelp: 'Vers n’importe quelle imprimante, même d’un autre modèle : elle y imprime le plateau de ce modèle avec les mêmes pièces.',
     dropHere: 'Déposer pour déplacer le plateau ici',
+    prefers: 'Pas l’imprimante préférée : l’étiquette {{tags}} préfère {{printers}}',
+    prefersKept: 'Il reste ici, même si l’étiquette {{tags}} préfère {{printers}} : les prochains plans l’y laissent.',
+    tag: {
+      missing: 'Exige l’étiquette d’imprimante {{tags}}, que cette imprimante n’a pas',
+      exclusive: 'N’imprime que les plateaux étiquetés {{tags}}',
+      missingHint: 'L’étiquette {{tags}} est obligatoire : {{printers}} ne lui donne pas la priorité. Pour que ces plateaux puissent aller sur d’autres imprimantes, activez « {{option}} » dans les étiquettes d’imprimante de {{printers}}.',
+    },
   },
   plateSplit: {
     title: 'Diviser le plateau',

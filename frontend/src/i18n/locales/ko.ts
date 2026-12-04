@@ -9551,6 +9551,13 @@ export default {
     detailsTitle: '이 플레이트 이동',
     detailsHelp: '다른 모델을 포함한 모든 프린터로: 그곳에서 그 모델의 같은 부품 플레이트를 출력합니다.',
     dropHere: '여기에 놓아 플레이트 이동',
+    prefers: '선호 프린터가 아님: 태그 {{tags}}는 {{printers}}을(를) 선호합니다',
+    prefersKept: '태그 {{tags}}가 {{printers}}을(를) 선호하지만 여기에 남습니다: 다음 계획도 여기에 둡니다.',
+    tag: {
+      missing: '프린터 태그 {{tags}}가 필요하지만 이 프린터에는 없습니다',
+      exclusive: '태그 {{tags}}가 있는 플레이트만 인쇄합니다',
+      missingHint: '태그 {{tags}}는 필수입니다: {{printers}}이(가) 이 태그에 우선권을 주지 않습니다. 이 플레이트를 다른 프린터로 보낼 수 있게 하려면 {{printers}}의 프린터 태그에서 "{{option}}"을(를) 켜세요.',
+    },
   },
   plateSplit: {
     title: '플레이트 분할',

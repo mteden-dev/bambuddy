@@ -9911,6 +9911,13 @@ export default {
     detailsTitle: '移动此打印板',
     detailsHelp: '可移到任何打印机，包括其他型号：在那里打印该型号含相同零件的打印板。',
     dropHere: '松开以将打印板移到这里',
+    prefers: '不是首选打印机：标签 {{tags}} 优先使用 {{printers}}',
+    prefersKept: '虽然标签 {{tags}} 优先使用 {{printers}}，它仍会留在这里：后续计划会保留它。',
+    tag: {
+      missing: '需要打印机标签 {{tags}}，此打印机没有',
+      exclusive: '只打印带标签 {{tags}} 的打印板',
+      missingHint: '标签 {{tags}} 是必需的：{{printers}} 没有给它优先权。要让这些打印板可以去其他打印机，请在 {{printers}} 的打印机标签中开启“{{option}}”。',
+    },
   },
   plateSplit: {
     title: '拆分打印板',

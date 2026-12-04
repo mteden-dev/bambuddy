@@ -9911,6 +9911,13 @@ export default {
     detailsTitle: '移動此列印板',
     detailsHelp: '可移到任何印表機，包括其他型號：在那裡列印該型號含相同零件的列印板。',
     dropHere: '放開以將列印板移到這裡',
+    prefers: '不是首選印表機：標籤 {{tags}} 優先使用 {{printers}}',
+    prefersKept: '雖然標籤 {{tags}} 優先使用 {{printers}}，它仍會留在這裡：後續計畫會保留它。',
+    tag: {
+      missing: '需要印表機標籤 {{tags}}，此印表機沒有',
+      exclusive: '只列印帶標籤 {{tags}} 的列印板',
+      missingHint: '標籤 {{tags}} 是必需的：{{printers}} 沒有給它優先權。要讓這些列印板可以去其他印表機，請在 {{printers}} 的印表機標籤中開啟「{{option}}」。',
+    },
   },
   plateSplit: {
     title: '拆分列印板',

@@ -5270,6 +5270,14 @@ export interface PlateMoveTarget {
   swap: boolean;
   /** Matched parts: a set on that printer ("here"), or paired with another printer's ("elsewhere"). */
   pairs: 'here' | 'elsewhere' | null;
+  /**
+   * What the printer tags say: "missing" (reason "tags": it lacks a required tag; `tag_printers`
+   * carry it without priority), "exclusive" (reason "tags": it takes only jobs tagged `tag_names`),
+   * "prefers" (allowed, but the tags give `tag_printers` priority: not the preferred printer).
+   */
+  tag_note?: 'missing' | 'exclusive' | 'prefers' | null;
+  tag_names?: string[];
+  tag_printers?: string[];
 }
 
 /** Fork (products): where a waiting plate of the plan's may move (GET /products/queue-items/{id}/move-options). */

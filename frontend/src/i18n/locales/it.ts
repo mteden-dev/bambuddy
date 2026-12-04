@@ -9913,6 +9913,13 @@ export default {
     detailsTitle: 'Sposta il piatto',
     detailsHelp: 'Su qualsiasi stampante, anche di un altro modello: lì stampa il piatto di quel modello con gli stessi pezzi.',
     dropHere: 'Rilascia per spostare qui il piatto',
+    prefers: 'Non è la stampante preferita: il tag {{tags}} preferisce {{printers}}',
+    prefersKept: 'Resta qui anche se il tag {{tags}} preferisce {{printers}}: i prossimi piani lo lasciano qui.',
+    tag: {
+      missing: 'Richiede il tag stampante {{tags}}, che questa stampante non ha',
+      exclusive: 'Stampa solo piatti con il tag {{tags}}',
+      missingHint: 'Il tag {{tags}} è obbligatorio: {{printers}} non gli dà priorità. Perché questi piatti possano andare su altre stampanti, attiva «{{option}}» nei tag stampante di {{printers}}.',
+    },
   },
   plateSplit: {
     title: 'Dividi il piatto',

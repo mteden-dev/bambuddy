@@ -9927,6 +9927,13 @@ export default {
     detailsTitle: 'このプレートを移動',
     detailsHelp: '別のモデルを含む任意のプリンターへ: そこではそのモデルの同じパーツのプレートを印刷します。',
     dropHere: 'ここにドロップしてプレートを移動',
+    prefers: '優先プリンターではありません: タグ {{tags}} は {{printers}} を優先します',
+    prefersKept: 'タグ {{tags}} は {{printers}} を優先しますが、ここに残ります: 次の計画もここに置きます。',
+    tag: {
+      missing: 'プリンタータグ {{tags}} が必要ですが、このプリンターにはありません',
+      exclusive: 'タグ {{tags}} 付きのプレートのみ印刷します',
+      missingHint: 'タグ {{tags}} は必須です: {{printers}} がこのタグに優先権を与えていません。これらのプレートを他のプリンターに回せるようにするには、{{printers}} のプリンタータグで「{{option}}」をオンにしてください。',
+    },
   },
   plateSplit: {
     title: 'プレートを分割',
