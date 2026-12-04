@@ -17,6 +17,7 @@ import {
   Pin,
   PinOff,
   Scale,
+  Scissors,
   Shuffle,
   Square,
   Trash2,
@@ -88,6 +89,11 @@ export interface QueueJobDetailsProps {
    * in place of pinning it.
    */
   onMovePlate?: () => void;
+  /**
+   * Fork (products): split such a plate into smaller plates of its model, each
+   * on a printer of that model (PlateSplitSheet).
+   */
+  onSplitPlate?: () => void;
   onClose: () => void;
   t: (key: string, options?: Record<string, unknown>) => string;
 }
@@ -144,6 +150,7 @@ export function QueueJobDetails({
   onStop,
   onStart,
   onMovePlate,
+  onSplitPlate,
   onClose,
   t,
 }: QueueJobDetailsProps) {
@@ -192,6 +199,18 @@ export function QueueJobDetails({
   const movable = onMovePlate != null && !isPrinting && moveOptions.data?.movable === true;
   // Pinning shows once it is known the plate does not move instead (no flash of both).
   const pinShown = !movable && !moveOptions.isLoading;
+  // Fork (products): a plate printing more than one piece splits into smaller plates.
+  const splitOptions = useQuery({
+    queryKey: ['products', 'plate-split', item.id],
+    queryFn: () => api.getPlateSplitOptions(item.id),
+    enabled: onSplitPlate != null && !isPrinting,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const splitReason = splitOptions.data?.reason ?? null;
+  const splittable = onSplitPlate != null && !isPrinting && splitOptions.data?.splittable === true;
+  // No smaller plates for it: say so, so the user knows what the product lacks.
+  const noSmaller = onSplitPlate != null && !isPrinting && splitReason === 'no_smaller';
 
   const dialogRef = useRef<HTMLDivElement>(null);
   // A sheet on a phone: Back closes it.
@@ -472,6 +491,32 @@ export function QueueJobDetails({
               {t('plateMove.open')}
             </Button>
             <p className="text-[11px] text-bambu-gray/80">{t('plateMove.detailsHelp')}</p>
+          </div>
+        )}
+
+        {/* Fork (products): a plate of the plan's printing several pieces splits into smaller plates. */}
+        {(splittable || noSmaller) && onSplitPlate && (
+          <div className="px-4 sm:px-5 pb-4 space-y-2" data-testid="queue-job-split-plate">
+            <div className="text-xs font-medium text-bambu-gray">{t('plateSplit.title')}</div>
+            {splittable ? (
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={onSplitPlate}
+                  disabled={!canModify}
+                  title={!canModify ? t('queue.timeline.details.noPermission') : undefined}
+                  className="w-full sm:w-auto any-pointer-coarse:min-h-[44px]"
+                >
+                  <Scissors className="w-4 h-4" />
+                  {t('plateSplit.open')}
+                </Button>
+                <p className="text-[11px] text-bambu-gray/80">{t('plateSplit.detailsHelp')}</p>
+              </>
+            ) : (
+              <p className="text-xs text-bambu-gray">
+                {t('plateSplit.notSplittable.no_smaller', { model: splitOptions.data?.model ?? '' })}
+              </p>
+            )}
           </div>
         )}
 

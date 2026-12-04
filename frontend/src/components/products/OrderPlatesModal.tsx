@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowRightLeft, ImageOff, Loader2, Printer, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, ImageOff, Loader2, Printer, Scissors, X } from 'lucide-react';
 import { api } from '../../api/client';
 import type { BaseOrder, BaseOrderPlate, BaseOrderPlateFilament } from '../../api/client';
 import { Card } from '../Card';
@@ -15,6 +15,7 @@ import { orderHeading, orderIdentity, shortWhen as when } from '../../utils/base
 import { PlateTime } from './PlateTime';
 import { PriorityToggle } from './OrderPriority';
 import { PlateMoveSheet } from './PlateMoveSheet';
+import { PlateSplitSheet } from './PlateSplitSheet';
 
 const TOUCH = 'pointer-coarse:min-h-[44px]!';
 // 16 px on a phone: a smaller select makes iOS zoom in on focus.
@@ -91,9 +92,11 @@ interface PlateCardProps {
   onPrefer: (printerId: number | null) => void;
   /** Fork: move the plate to any printer (its plate follows the printer's model). */
   onMove: () => void;
+  /** Fork: split the plate into smaller plates of its model. */
+  onSplit: () => void;
 }
 
-function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, onPrefer, onMove }: PlateCardProps) {
+function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, onPrefer, onMove, onSplit }: PlateCardProps) {
   const { t } = useTranslation();
   const name = shortName(plate.filename) + (plate.plate_index ? ` · ${t('baseSync.plates.plate', { n: plate.plate_index })}` : '');
   const nameOf = (id: number | null) =>
@@ -190,9 +193,9 @@ function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, 
           </div>
         </div>
       ) : (
-        (plate.by_hand || plate.moved) && (
+        (plate.by_hand || plate.moved || plate.split) && (
           <p className="mt-2 text-xs text-bambu-gray">
-            {t(plate.by_hand ? 'baseSync.plates.byHand' : 'baseSync.plates.moved')}
+            {t(plate.by_hand ? 'baseSync.plates.byHand' : plate.moved ? 'baseSync.plates.moved' : 'plateSplit.kept')}
           </p>
         )
       )}
@@ -201,17 +204,33 @@ function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, 
       )}
       {/* Fork: a waiting plate of the plan's moves to any printer, also one of another model. */}
       {canAct && plate.status === 'planned' && !plate.by_hand && plate.queue_item_id != null && (
-        <Button
-          size="sm"
-          variant="secondary"
-          className={`${TOUCH} mt-2 w-full sm:w-auto`}
-          onClick={onMove}
-          disabled={saving}
-          data-testid={`plate-move-${plate.job_id}`}
-        >
-          <ArrowRightLeft aria-hidden="true" className="w-4 h-4" />
-          {t('plateMove.open')}
-        </Button>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <Button
+            size="sm"
+            variant="secondary"
+            className={`${TOUCH} w-full sm:w-auto`}
+            onClick={onMove}
+            disabled={saving}
+            data-testid={`plate-move-${plate.job_id}`}
+          >
+            <ArrowRightLeft aria-hidden="true" className="w-4 h-4" />
+            {t('plateMove.open')}
+          </Button>
+          {/* Fork: a plate printing more than one piece splits into smaller plates of its model. */}
+          {plate.pieces.reduce((sum, p) => sum + p.pieces, 0) > 1 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className={`${TOUCH} w-full sm:w-auto`}
+              onClick={onSplit}
+              disabled={saving}
+              data-testid={`plate-split-${plate.job_id}`}
+            >
+              <Scissors aria-hidden="true" className="w-4 h-4" />
+              {t('plateSplit.open')}
+            </Button>
+          )}
+        </div>
       )}
     </li>
   );
@@ -250,8 +269,9 @@ export function OrderPlatesModal({
     queryFn: () => (manualId != null ? api.getManualOrderPlates(manualId) : api.getBaseOrderPlates(baseId as number)),
     refetchInterval: 60_000,
   });
-  // Fork: the plate being moved to another printer (its queue job).
+  // Fork: the plate being moved to another printer, or split into smaller plates (its queue job).
   const [moving, setMoving] = useState<number | null>(null);
+  const [splitting, setSplitting] = useState<number | null>(null);
   const prefer = useMutation({
     mutationFn: ({ jobId, printerId }: { jobId: number; printerId: number | null }) =>
       api.setProductJobPreference(jobId, printerId),
@@ -353,6 +373,7 @@ export function OrderPlatesModal({
                   timeFormat={timeFormat}
                   onPrefer={(printerId) => prefer.mutate({ jobId: plate.job_id, printerId })}
                   onMove={() => setMoving(plate.queue_item_id)}
+                  onSplit={() => setSplitting(plate.queue_item_id)}
                 />
               ))}
             </ul>
@@ -395,6 +416,11 @@ export function OrderPlatesModal({
       {moving != null && (
         <div onClick={(e) => e.stopPropagation()}>
           <PlateMoveSheet queueItemId={moving} onClose={() => setMoving(null)} />
+        </div>
+      )}
+      {splitting != null && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <PlateSplitSheet queueItemId={splitting} onClose={() => setSplitting(null)} />
         </div>
       )}
     </div>

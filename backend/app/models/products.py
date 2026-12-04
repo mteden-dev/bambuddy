@@ -213,6 +213,10 @@ class ProductJob(Base):
     # Queued by hand (a plate's file printed outside the planner), linked so its
     # pieces count; the planner never replaces or removes it.
     by_hand: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Split by hand off a bigger plate of the plan's (services/plate_split.py):
+    # the next plans keep it as it is, as one moved by hand, while the orders
+    # need it (they would print its pieces on the fewest plates again otherwise).
+    split_by_hand: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Its pieces count: in stock, as coming, for the orders. A plate printed by
     # hand while the products settings say such prints do not count is linked
     # (it shows, it can be checked) but counts for nothing, and its reprints

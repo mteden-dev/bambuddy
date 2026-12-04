@@ -2334,6 +2334,12 @@ def _moved_by_hand(job: ProductJob, placed_on: int | None) -> bool:
     return placed_on is not None and planned is not None and placed_on != planned
 
 
+def _kept_by_hand(job: ProductJob, placed_on: int | None) -> bool:
+    """A waiting job of the planner's the plans keep as the user left it: moved to
+    another printer, or split off a bigger plate (services/plate_split.py)."""
+    return bool(job.split_by_hand) or _moved_by_hand(job, placed_on)
+
+
 async def _misfit_moves(db: AsyncSession, jobs: list[ProductJob], items: dict[int, PrintQueueItem]) -> set[int]:
     """The ids of ``jobs`` pinned to a printer their file was not sliced for (fork, printer_model_guard)."""
     from backend.app.services.printer_model_guard import queue_job_refusal_async
@@ -2445,9 +2451,10 @@ async def replan(
 
     With its family: the products sharing plates with it are planned with it,
     as one plan (see "shared plates and families" above). Started jobs stay and count as coming. So do the waiting jobs that are the
-    user's: one queued by hand (linked here first, see ``link_hand_jobs``) and
-    one moved by hand to another printer (pinned, or held for it on the
-    timeline); a moved one the orders no longer need leaves the queue. A
+    user's: one queued by hand (linked here first, see ``link_hand_jobs``), one
+    moved by hand to another printer (pinned, or held for it on the timeline)
+    and one split by hand off a bigger plate (``ProductJob.split_by_hand``); a
+    moved or split one the orders no longer need leaves the queue. A
     waiting job the new plan has too (the same plate on the same printer) is
     kept where it is in the queue, with whatever was changed on it (filament
     mapping, options); the other waiting jobs leave the queue. New jobs go in
@@ -2542,18 +2549,18 @@ async def _replan_once(
             await db.execute(select(PrintQueueItem).where(PrintQueueItem.id.in_([j.queue_item_id for j in waiting])))
         ).scalars()
     }
-    # The user's waiting jobs: queued or moved by hand. They stay as they are
-    # while the orders need them; the plan goes around them.
+    # The user's waiting jobs: queued, moved or split by hand. They stay as they
+    # are while the orders need them; the plan goes around them.
     placed_on = await _placed_on(db, waiting, items)
     # Fork (services/printer_model_guard): a job moved onto a printer its file
     # was not sliced for can never print there (the scheduler holds it), so it
     # is not the user's to keep: the plan replaces it with a plate for a printer
     # it fits. One queued by hand stays theirs; its hold says what to do.
     misfits = await _misfit_moves(
-        db, [j for j in waiting if not j.by_hand and _moved_by_hand(j, placed_on.get(j.id))], items
+        db, [j for j in waiting if not j.by_hand and _kept_by_hand(j, placed_on.get(j.id))], items
     )
     held = sorted(
-        (j for j in waiting if j.by_hand or (_moved_by_hand(j, placed_on.get(j.id)) and j.id not in misfits)),
+        (j for j in waiting if j.by_hand or (_kept_by_hand(j, placed_on.get(j.id)) and j.id not in misfits)),
         key=lambda j: (items[j.queue_item_id or -1].position or 0, j.id),
     )
     for job in held:
@@ -2997,7 +3004,7 @@ async def replaceable_items(db: AsyncSession, product_ids: Iterable[int]) -> dic
     """Product id -> the queue jobs a replan of it is free to replace.
 
     Its planner's waiting jobs (planned, pending, not being sent) that were not
-    queued or moved by hand: the same test ``replan`` applies to its own.
+    queued, moved or split by hand: the same test ``replan`` applies to its own.
     """
     ids = list(product_ids)
     if not ids:
@@ -3017,7 +3024,7 @@ async def replaceable_items(db: AsyncSession, product_ids: Iterable[int]) -> dic
     result: dict[int, set[int]] = {}
     for job in waiting:
         item = items.get(job.queue_item_id or -1)
-        if item is None or not _same_item(job, item) or job.by_hand or _moved_by_hand(job, placed_on.get(job.id)):
+        if item is None or not _same_item(job, item) or job.by_hand or _kept_by_hand(job, placed_on.get(job.id)):
             continue
         for product_id in printing_for[job.id]:
             result.setdefault(product_id, set()).add(item.id)

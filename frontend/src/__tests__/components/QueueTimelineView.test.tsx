@@ -33,6 +33,25 @@ vi.mock('../../api/client', () => ({
     // Fork (products): where a plate of the plan's may move.
     getPlateMoveOptions: vi.fn(),
     movePlate: vi.fn(),
+    // Fork (products): how a plate of the plan's may split; a single piece unless a test says so.
+    getPlateSplitOptions: vi.fn().mockResolvedValue({
+      queue_item_id: 1,
+      job_id: 31,
+      splittable: false,
+      reason: 'one_piece',
+      printer_id: 1,
+      printer_name: 'P1S-01',
+      model: 'P1S',
+      filename: null,
+      plate_index: null,
+      products: [],
+      pieces: [],
+      duration_s: 3600,
+      splits: [],
+      printers: [],
+      sets: [],
+    }),
+    splitPlate: vi.fn(),
     getLibraryFileThumbnailUrl: (id: number) => `/thumb/${id}`,
     getLibraryFilePlateThumbnail: (id: number, plate: number) => `/thumb/${id}/plate/${plate}`,
   },
@@ -244,6 +263,24 @@ describe('QueueTimelineView', () => {
     vi.mocked(api.getQueueForecast).mockResolvedValue(forecast());
     // No job prints for orders unless a test says so (a planner's plate moves instead of pinning: fork).
     vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: {}, printers: {} });
+    // A plate of the plan prints one piece unless a test says so: nothing to split (fork).
+    vi.mocked(api.getPlateSplitOptions).mockResolvedValue({
+      queue_item_id: 1,
+      job_id: 31,
+      splittable: false,
+      reason: 'one_piece',
+      printer_id: 1,
+      printer_name: 'P1S-01',
+      model: 'P1S',
+      filename: null,
+      plate_index: null,
+      products: [],
+      pieces: [],
+      duration_s: 3600,
+      splits: [],
+      printers: [],
+      sets: [],
+    });
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
   });
   afterEach(() => {
@@ -1330,6 +1367,114 @@ describe('QueueTimelineView', () => {
       expect(screen.queryByRole('button', { name: /queue\.timeline\.details\.unpin/ })).toBeNull();
       fireEvent.click(open);
       expect(await screen.findByTestId('plate-move-sheet')).toBeInTheDocument();
+    });
+
+    it('splits a plate of the plan printing several pieces from its details (fork)', async () => {
+      vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: { 1: { orders: [], for_stock: true } }, printers: {} } as never);
+      vi.mocked(api.getPlateMoveOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        movable: true,
+        reason: null,
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        products: ['Box'],
+        pieces: [],
+        jobs: [],
+        targets: [],
+      });
+      const lid = { part_id: 1, name: 'Lid', pieces: 1 };
+      const splittable = {
+        queue_item_id: 1,
+        job_id: 31,
+        splittable: true,
+        reason: null,
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        model: 'P1S',
+        filename: 'lid_x2.gcode.3mf',
+        plate_index: null,
+        products: ['Box'],
+        pieces: [{ ...lid, pieces: 2 }],
+        duration_s: 7200,
+        splits: [
+          {
+            plates: [1, 2].map(() => ({
+              plate_id: 5,
+              library_file_id: 9,
+              filename: 'lid.gcode.3mf',
+              plate_index: null,
+              product_name: 'Box',
+              pieces: [lid],
+              duration_s: 4000,
+              printers: [1, 2],
+            })),
+            duration_s: 8000,
+            surplus: [],
+          },
+        ],
+        printers: [
+          { id: 1, name: 'P1S-01', available: true },
+          { id: 2, name: 'P1S-02', available: true },
+        ],
+        sets: [],
+      };
+      vi.mocked(api.getPlateSplitOptions).mockResolvedValue(splittable as never);
+      renderWithToasts({ onPinItem: vi.fn() });
+      await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
+      await waitFor(() => expect(api.getProductOrderTags).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      fireEvent.click(bar('Pinned box'));
+      const open = await screen.findByRole('button', { name: /plateSplit\.open/ });
+      expect(screen.getByTestId('queue-job-split-plate')).toHaveTextContent('plateSplit.detailsHelp');
+      fireEvent.click(open);
+      expect(await screen.findByTestId('plate-split-sheet')).toBeInTheDocument();
+    });
+
+    it('says a plate of the plan has no smaller plates to split into (fork)', async () => {
+      vi.mocked(api.getProductOrderTags).mockResolvedValue({ items: { 1: { orders: [], for_stock: true } }, printers: {} } as never);
+      vi.mocked(api.getPlateMoveOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        movable: true,
+        reason: null,
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        products: ['Box'],
+        pieces: [],
+        jobs: [],
+        targets: [],
+      });
+      vi.mocked(api.getPlateSplitOptions).mockResolvedValue({
+        queue_item_id: 1,
+        job_id: 31,
+        splittable: false,
+        reason: 'no_smaller',
+        printer_id: 1,
+        printer_name: 'P1S-01',
+        model: 'P1S',
+        filename: 'set.gcode.3mf',
+        plate_index: null,
+        products: ['Box'],
+        pieces: [],
+        duration_s: 7200,
+        splits: [],
+        printers: [],
+        sets: [],
+      });
+      renderWithToasts({ onPinItem: vi.fn() });
+      await within(lane(1)).findByTitle((title) => title.startsWith('Pinned box'));
+      await waitFor(() => expect(api.getProductOrderTags).toHaveBeenCalled());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+
+      fireEvent.click(bar('Pinned box'));
+      expect(await screen.findByTestId('queue-job-split-plate')).toHaveTextContent('plateSplit.notSplittable.no_smaller');
+      expect(screen.queryByRole('button', { name: /plateSplit\.open/ })).toBeNull();
     });
 
     it('keeps pinning for a plate of the plan that cannot move (queued by hand) (fork)', async () => {

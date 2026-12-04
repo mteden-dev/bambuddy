@@ -397,9 +397,11 @@ class JobOut(BaseModel):
     planned_seconds: int | None = None
     learned: bool = False
     # The user's, kept as it is by a plan: queued by hand (a plate's file
-    # printed outside the planner), or moved by hand to another printer.
+    # printed outside the planner), moved by hand to another printer, or split
+    # by hand off a bigger plate.
     by_hand: bool = False
     moved: bool = False
+    split: bool = False
     # Its pieces count (stock, orders); not for a plate printed by hand while such prints do not count.
     counted: bool = True
 
@@ -664,6 +666,7 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
                 printer_name=printer_names.get(printer_id or -1),
                 by_hand=bool(job.by_hand),
                 moved=job.id in moved,
+                split=bool(job.split_by_hand),
                 counted=job.counted is not False,
                 pinned=job.pinned,
                 pieces=[PartPieces(part_id=pid, pieces=n) for pid, n in pieces],
@@ -1111,6 +1114,8 @@ class OrderPlateOut(BaseModel):
     pinned: bool = False
     by_hand: bool = False
     moved: bool = False
+    # Split by hand off a bigger plate: the plans keep it as it is.
+    split: bool = False
     printer_id: int | None = None
     printer_name: str | None = None
     # From the queue forecast (a printing plate: its end only).
@@ -1124,7 +1129,7 @@ class OrderPlateOut(BaseModel):
     filament: list[PlateFilamentOut] = Field(default_factory=list)
     # The printers it may be preferred on: enabled, of the file's model, allowed by its tags.
     printers: list[PlatePrinterOut] = Field(default_factory=list)
-    # A preferred printer can be set: a waiting plate of the plan's, not queued or moved by hand.
+    # A preferred printer can be set: a waiting plate of the plan's, not queued, moved or split by hand.
     editable: bool = False
     # The orders it prints for (one plate may print for several).
     orders: list[str] = Field(default_factory=list)
@@ -1229,6 +1234,7 @@ async def order_plates_out(db: AsyncSession, product_order_ids: set[int]) -> lis
                 pinned=bool(job.pinned),
                 by_hand=bool(job.by_hand),
                 moved=entry.moved,
+                split=bool(job.split_by_hand),
                 printer_id=entry.printer_id,
                 printer_name=names.get(entry.printer_id) if entry.printer_id is not None else None,
                 start=_utc(entry.start),
@@ -1239,7 +1245,7 @@ async def order_plates_out(db: AsyncSession, product_order_ids: set[int]) -> lis
                 swap=info.get("swap"),
                 filament=[PlateFilamentOut(**f) for f in info.get("filament") or [] if isinstance(f, dict)],
                 printers=[PlatePrinterOut(id=c.printer_id, name=c.name, available=c.available) for c in entry.choices],
-                editable=entry.status == "planned" and not job.by_hand and not entry.moved,
+                editable=entry.status == "planned" and not job.by_hand and not entry.moved and not job.split_by_hand,
                 orders=[tag.label for tag in entry.orders],
                 planned_seconds=times.get(job.id, (None, False))[0],
                 learned=times.get(job.id, (None, False))[1],
@@ -1855,6 +1861,226 @@ async def move_queue_job(
     return MoveResultOut(**plan.model_dump(), moved=result.created, removed=result.removed)
 
 
+# --- splitting a plate into smaller plates (services/plate_split.py) --------------------------
+
+
+class SplitPlateOut(MovePlateOut):
+    # The printers it may go on (enabled, of its model, its tags let it, the
+    # model guard passes, within your printers), the default first.
+    printers: list[int]
+
+
+class SplitOut(BaseModel):
+    plates: list[SplitPlateOut]
+    duration_s: int
+    # Pieces printed beyond the plate's (they go to stock).
+    surplus: list[PlatePieceOut] = Field(default_factory=list)
+
+
+class SplitPrinterOut(BaseModel):
+    id: int
+    name: str
+    # Can take work now (connected, or an Auto On plug wakes it).
+    available: bool = False
+
+
+class SetPartOut(BaseModel):
+    part_id: int
+    per_unit: int
+
+
+class MatchedSetOut(BaseModel):
+    # A product's matched parts (a lid and its base): its pieces pair by printer.
+    product: str
+    parts: list[SetPartOut]
+
+
+class SplitOptionsOut(BaseModel):
+    queue_item_id: int
+    job_id: int
+    # A waiting plate of the plan's printing more than one piece, with smaller plates to print them.
+    splittable: bool
+    # Why not: not_planned, being_sent, one_piece, no_smaller.
+    reason: str | None = None
+    printer_id: int | None = None
+    printer_name: str | None = None
+    model: str | None = None
+    filename: str | None = None
+    plate_index: int | None = None
+    # The products it prints for (several: a shared plate).
+    products: list[str]
+    pieces: list[PlatePieceOut]
+    # The time the plan counts for it now.
+    duration_s: int | None = None
+    # The ways to split it: nothing extra first, then the fewest plates, then the shortest.
+    splits: list[SplitOut] = Field(default_factory=list)
+    # The printers the splits' plates name.
+    printers: list[SplitPrinterOut] = Field(default_factory=list)
+    sets: list[MatchedSetOut] = Field(default_factory=list)
+
+
+class SplitPlateIn(BaseModel):
+    plate_id: int
+    printer_id: int
+
+
+class SplitPlateRequest(BaseModel):
+    plates: list[SplitPlateIn] = Field(min_length=2, max_length=50)
+
+
+class SplitResultOut(PlanOut):
+    # The queue jobs made, and the one they replaced.
+    split: list[int] = Field(default_factory=list)
+    removed: list[int] = Field(default_factory=list)
+
+
+async def _split_options_out(db: AsyncSession, options, scope: PrinterScope) -> SplitOptionsOut:
+    from backend.app.services import plate_split
+
+    names = options.part_names
+    product_names = options.product_names
+    printer_name = None
+    if options.printer_id is not None:
+        printer = options.printers.get(options.printer_id) or await db.get(Printer, options.printer_id)
+        printer_name = printer.name if printer is not None else f"#{options.printer_id}"
+    library_file = (
+        await db.get(LibraryFile, options.item.library_file_id) if options.item.library_file_id is not None else None
+    )
+    splits = []
+    for split in options.splits:
+        plates = []
+        for split_plate in split.plates:
+            option = split_plate.option
+            plate = option.plate
+            plates.append(
+                SplitPlateOut(
+                    plate_id=plate.id,
+                    library_file_id=plate.library_file_id,
+                    filename=plate.library_file.filename if plate.library_file else None,
+                    plate_index=plate.plate_id,
+                    product_name=product_names.get(plate.product_id, f"#{plate.product_id}"),
+                    pieces=_move_pieces(option.pieces, names),
+                    duration_s=option.duration_s,
+                    printers=[pid for pid in split_plate.printers if scope.allows(pid)],
+                )
+            )
+        # A plate with no printer of yours: not a way you can split it.
+        if any(not p.printers for p in plates):
+            continue
+        splits.append(
+            SplitOut(plates=plates, duration_s=split.duration_s, surplus=_move_pieces(split.surplus.items(), names))
+        )
+    named = sorted({pid for split in splits for plate in split.plates for pid in plate.printers})
+    sets = []
+    for product_id, parts in sorted(options.sets.items()):
+        if len(parts) < 2 or not set(parts) & set(options.pieces):
+            continue
+        sets.append(
+            MatchedSetOut(
+                product=product_names.get(product_id, f"#{product_id}"),
+                parts=[SetPartOut(part_id=p, per_unit=n) for p, n in sorted(parts.items())],
+            )
+        )
+    # Splits whose plates fit none of your printers leave none: no smaller plates for you.
+    reason = options.reason if not options.splittable else (None if splits else plate_split.NO_SMALLER)
+    return SplitOptionsOut(
+        queue_item_id=options.item.id,
+        job_id=options.job.id,
+        splittable=reason is None,
+        reason=reason,
+        printer_id=options.printer_id,
+        printer_name=printer_name,
+        model=options.model,
+        filename=library_file.filename if library_file is not None else None,
+        plate_index=options.item.plate_id,
+        products=[product.name for product in options.products],
+        pieces=_move_pieces(options.pieces.items(), names),
+        duration_s=options.item.print_time_seconds,
+        splits=splits,
+        printers=[
+            SplitPrinterOut(id=pid, name=options.printers[pid].name, available=options.available.get(pid, False))
+            for pid in named
+            if pid in options.printers
+        ],
+        sets=sets,
+    )
+
+
+@router.get("/queue-items/{item_id}/split-options", response_model=SplitOptionsOut)
+async def queue_job_split_options(
+    item_id: int,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    _=ReadAccess,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """How a waiting plate of the plan's printing more than one piece may print on smaller plates of
+    its model instead: each way (``splits``) with its plates, the printers each may go on (its own
+    printer first when it may) and the pieces printed beyond the plate's (``surplus``); ``sets``
+    says which parts pair by printer (a lid and its base), so splitting them over printers can warn.
+    """
+    from backend.app.services import plate_move, plate_split
+
+    try:
+        options = await plate_split.split_options(db, item_id)
+    except plate_move.MoveError as e:
+        raise HTTPException(e.status, e.detail or e.code) from e
+    if not printer_scope.allows(options.item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    return await _split_options_out(db, options, printer_scope)
+
+
+@router.post("/queue-items/{item_id}/split", response_model=SplitResultOut)
+async def split_queue_job(
+    item_id: int,
+    data: SplitPlateRequest,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    auth_result: tuple[User | ApiKeyActor | None, bool] = Depends(
+        require_ownership_permission(Permission.QUEUE_UPDATE_ALL, Permission.QUEUE_UPDATE_OWN)
+    ),
+    _: User | None = RequirePermissionIfAuthEnabled(Permission.QUEUE_CREATE),
+    actor: User | ApiKeyActor | None = RequestActor,
+    review_required: bool = QueueReviewRequired,
+    printer_scope: PrinterScope = RequestPrinterScope,
+):
+    """Split a waiting plate of the plan's into smaller plates of its model, each on the printer given
+    for it: one of the ways ``split-options`` offers, or nothing changes (400). The new plates are
+    pinned there and kept by the next plans as split by hand; then the product is planned again.
+    Never a file of another model: each printer is the plate's model and passes the model guard.
+    """
+    from backend.app.models.print_queue import PrintQueueItem
+    from backend.app.services import base_sync, plate_move, plate_split
+
+    user, can_modify_all = auth_result
+    item = await db.get(PrintQueueItem, item_id)
+    if item is None or not printer_scope.allows(item.printer_id):
+        raise HTTPException(404, "Queue item not found")
+    if not all(printer_scope.allows(p.printer_id) for p in data.plates):
+        raise HTTPException(400, "The printer is outside your printers")
+    if not can_modify_all and item.created_by_id != (user.id if user else None):
+        raise HTTPException(403, "You can only split your own queue items")
+    try:
+        result = await plate_split.split_job(
+            db,
+            item_id,
+            [(p.plate_id, p.printer_id) for p in data.plates],
+            actor_id=actor.id if actor is not None else None,
+        )
+    except plate_move.MoveError as e:
+        await db.rollback()
+        raise HTTPException(e.status, e.detail or e.code) from e
+    # A plan for Base orders makes jobs that wait for Start when the Base settings say so.
+    open_orders = await svc.open_orders(db, result.product_id)
+    manual_start = review_required or (
+        any(o.external_source == base_sync.EXTERNAL_SOURCE for o in open_orders)
+        and (await base_sync.read_config(db)).manual_start
+    )
+    plan = await _plan_response(db, result.product_id, actor, manual_start, printer_scope)
+    # The split plates are new queue jobs: the queue's listeners (other screens, devices) hear of them.
+    await svc.announce_planned(result.created)
+    await svc.announce_replanned([result.product_id])
+    return SplitResultOut(**plan.model_dump(), split=result.created, removed=result.removed)
+
+
 # --- checking finished pieces ------------------------------------------------------------
 
 
@@ -2112,6 +2338,8 @@ async def set_job_preference(
     moved = (await svc.placed_by_hand(db, [job]))[1]
     if job.id in moved:
         raise HTTPException(409, "The plate was moved by hand: it stays where it was put")
+    if job.split_by_hand:
+        raise HTTPException(409, "The plate was split by hand: it stays where it was put")
     if data.printer_id is not None:
         printer = await db.get(Printer, data.printer_id)
         if printer is None or not printer.is_active:
