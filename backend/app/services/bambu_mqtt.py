@@ -1753,6 +1753,13 @@ class BambuMQTTClient:
         self._raw_message_handlers: list[Callable[[str, bytes], None]] = []
         self._disconnection_event: threading.Event | None = None
         self._previous_ams_hash: str | None = None  # Track AMS changes
+        # Slots whose stored presence bit says "no spool" while a later frame
+        # brought filament for them, already answered with a pushall; when each
+        # slot was last asked about, and when the last such pushall went out
+        # (see _settle_stale_presence).
+        self._presence_refreshed: set[tuple[object, object]] = set()
+        self._presence_asked_at: dict[tuple[object, object], float] = {}
+        self._presence_refresh_at: float = float("-inf")
         # Track external-spool (vt_tray) identity changes separately: the AMS
         # hash above covers only AMS units, so an external-spool-only filament
         # swap would never re-trigger inventory reconciliation (#2575).
@@ -3653,8 +3660,6 @@ class BambuMQTTClient:
         This is called when we receive top-level AMS data in MQTT messages.
         It detects changes and triggers the callback for Spoolman sync.
         """
-        import hashlib
-
         # Handle nested ams structure: {"ams": {"ams": [...]}} or {"ams": [...]}
         # Also handle P1S partial updates: {"tray_now": ..., "tray_tar": ...} without "ams" key
         ams_list = None
@@ -4033,6 +4038,14 @@ class BambuMQTTClient:
             # We've already processed the status fields above, so just return if no ams list
             if ams_list is None:
                 logger.debug("[%s] AMS partial update (no tray data)", self.serial_number)
+                # Such a partial can carry the presence bits alone, while a P1S
+                # sends its tray data without them. Dropping it can leave a
+                # refilled slot's "no spool" bit standing under the new roll
+                # (seen on two P1S), so the card offers no way to load it until
+                # the next full report. _settle_stale_presence covers a bit that
+                # never comes at all.
+                if "tray_exist_bits" in ams_data:
+                    self._apply_presence_partial(ams_data)
                 return
         elif isinstance(ams_data, list):
             ams_list = ams_data
@@ -4207,6 +4220,7 @@ class BambuMQTTClient:
                 log_label=self.serial_number,
                 annotate_exists=True,
             )
+        self._settle_stale_presence(merged_ams)
 
         self.state.raw_data["ams"] = merged_ams
 
@@ -4423,7 +4437,20 @@ class BambuMQTTClient:
                 if self.on_drying_cycle_end:
                     self.on_drying_cycle_end(self._drying_cycle_end(ams_id, previous, cycle))
 
-        # Create a hash of relevant AMS data to detect changes.
+        self._notify_ams_change(merged_ams)
+
+        # #2582: read-back check runs on EVERY AMS push, not just hash changes.
+        # The change hash keys on tray_type/tag_uid/remain — NOT tray_info_idx
+        # or cali_idx — so an assignment that only swaps the filament id on an
+        # already-loaded slot would not flip the hash, and gating the check on
+        # it would miss exactly the confirmation we are after.
+        if self._pending_assignments:
+            self._check_assignment_verifications()
+
+    def _notify_ams_change(self, merged_ams: list) -> None:
+        """Fire ``on_ams_change`` when the merged AMS state changed in a way tracking cares about."""
+        import hashlib
+
         # Hash the MERGED state, not the raw incoming ams_list: a removal signalled
         # only by tray_exist_bits (firmware still echoing the old tray_type in the
         # payload, unchanged remain) clears merged_ams via apply_tray_exist_bits
@@ -4432,13 +4459,17 @@ class BambuMQTTClient:
         # spool_assignment row bound to an emptied slot (#2670). merged_ams also
         # always spans every unit, so a partial single-unit update can't produce a
         # spuriously different hash from a full pushall.
+        #
+        # The presence bit is part of it: a roll put back into a slot whose
+        # filament setting the firmware kept changes nothing else, and the slot
+        # spool hook only sees the refill if the callback runs.
         ams_hash_data = []
         for ams_unit in merged_ams:
             for tray in ams_unit.get("tray", []):
                 # Include fields that matter for filament tracking
                 ams_hash_data.append(
                     f"{ams_unit.get('id')}:{tray.get('id')}:"
-                    f"{tray.get('tray_type')}:{tray.get('tag_uid')}:{tray.get('remain')}"
+                    f"{tray.get('tray_type')}:{tray.get('tag_uid')}:{tray.get('remain')}:{tray.get('exists')}"
                 )
         ams_hash = hashlib.md5(":".join(ams_hash_data).encode(), usedforsecurity=False).hexdigest()
 
@@ -4451,13 +4482,80 @@ class BambuMQTTClient:
                 # may lack fields like 'remain' that the merged state preserves
                 self.on_ams_change(merged_ams)
 
-        # #2582: read-back check runs on EVERY AMS push, not just hash changes.
-        # The change hash keys on tray_type/tag_uid/remain — NOT tray_info_idx
-        # or cali_idx — so an assignment that only swaps the filament id on an
-        # already-loaded slot would not flip the hash, and gating the check on
-        # it would miss exactly the confirmation we are after.
-        if self._pending_assignments:
-            self._check_assignment_verifications()
+    def _apply_presence_partial(self, ams_data: dict) -> None:
+        """Apply the presence bits of an AMS partial that carries no unit list.
+
+        The bits describe every slot, so they go onto the units already merged.
+        An all-zero mask is taken only with an explicit ``power_on_flag`` true:
+        a partial that leaves the flag out may be the shutdown push that
+        ``apply_tray_exist_bits`` guards against (#765), and wiping every slot
+        on that guess costs more than waiting for the next full report.
+        """
+        merged_ams = self.state.raw_data.get("ams")
+        if not isinstance(merged_ams, list) or not merged_ams:
+            return
+        apply_tray_exist_bits(
+            merged_ams,
+            ams_data.get("tray_exist_bits"),
+            power_on_flag=ams_data.get("power_on_flag") is True,
+            log_label=self.serial_number,
+            annotate_exists=True,
+        )
+        self._settle_stale_presence(merged_ams)
+        self.state.last_ams_update = time.time()
+        self._notify_ams_change(merged_ams)
+
+    # A pushall is a heavy report on the P1 series: one per slot event, spaced
+    # out across the printer and, for a slot that keeps contradicting itself,
+    # across that slot's events.
+    _PRESENCE_REFRESH_INTERVAL = 15.0
+    _PRESENCE_REFRESH_SLOT_INTERVAL = 120.0
+
+    def _settle_stale_presence(self, merged_ams: list) -> None:
+        """Ask for a full report when a slot reads "no spool" under filament data.
+
+        A frame without ``tray_exist_bits`` keeps the slot's last presence bit.
+        When that bit says empty but a later frame brought the slot a filament,
+        the bit is stale -- a spool went in and its presence change was never
+        seen -- and the card hides the slot's "load a roll" until the next full
+        report. Request one: its bits settle the slot either way.
+
+        Asked once per such episode of a slot (a new one starts only after the
+        slot read consistent), no sooner than ``_PRESENCE_REFRESH_SLOT_INTERVAL``
+        after that slot's last ask and ``_PRESENCE_REFRESH_INTERVAL`` after any
+        ask. A slot held back by the spacing is asked about on a later frame:
+        the AMS reports every few seconds.
+        """
+        stale: set[tuple[object, object]] = set()
+        for ams_unit in merged_ams:
+            if not isinstance(ams_unit, dict):
+                continue
+            for tray in ams_unit.get("tray") or []:
+                if isinstance(tray, dict) and tray.get("exists") is False and (tray.get("tray_type") or "").strip():
+                    stale.add((ams_unit.get("id"), tray.get("id")))
+        self._presence_refreshed &= stale
+        if not stale - self._presence_refreshed:
+            return
+        now = time.monotonic()
+        if now - self._presence_refresh_at < self._PRESENCE_REFRESH_INTERVAL:
+            return
+        fresh = {
+            slot
+            for slot in stale - self._presence_refreshed
+            if now - self._presence_asked_at.get(slot, float("-inf")) >= self._PRESENCE_REFRESH_SLOT_INTERVAL
+        }
+        if not fresh:
+            return
+        self._presence_refresh_at = now
+        self._presence_refreshed |= fresh
+        for slot in fresh:
+            self._presence_asked_at[slot] = now
+        logger.info(
+            "[%s] AMS slot(s) %s report filament but no spool present -- requesting full status",
+            self.serial_number,
+            sorted(fresh, key=str),
+        )
+        self._request_push_all()
 
     @staticmethod
     def _drying_cycle_end(ams_id: int, remaining: int, cycle: dict[str, object]) -> DryingCycleEnd:

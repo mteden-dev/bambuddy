@@ -1036,6 +1036,161 @@ class TestAMSDataMerging:
         assert ams_data[1]["tray"][0]["tray_type"] == "PETG", "AMS1 slot 0 preserved"
 
 
+def _p1s_tray(tray_id: int, tray_type: str = "PETG", color: str = "000000FF") -> dict:
+    return {"id": str(tray_id), "tray_type": tray_type, "tray_color": color, "state": 3, "remain": -1}
+
+
+class TestP1SPresenceBitsWithoutUnitList:
+    """A P1S sends its tray data without ``tray_exist_bits``; the bits come in
+    a partial without a unit list, or only with the next full report.
+
+    Seen on two P1S of a farm the same day: an emptied slot refilled with a
+    non-RFID roll read PETG again, but kept ``exists=False`` from the report
+    that emptied it, so the printer card offered no way to load the new roll.
+    """
+
+    @pytest.fixture
+    def mqtt_client(self):
+        from backend.app.services.bambu_mqtt import BambuMQTTClient
+
+        client = BambuMQTTClient(ip_address="192.168.1.100", serial_number="TEST123", access_code="12345678")
+        client._request_push_all = MagicMock()
+        return client
+
+    def _emptied_slot_2(self, client) -> None:
+        # Full report with slot 2 (bit 1) empty: 0b1101.
+        client._handle_ams_data(
+            {
+                "ams": [
+                    {"id": "0", "tray": [_p1s_tray(0), _p1s_tray(1), _p1s_tray(2), _p1s_tray(3, color="FFFFFFFF")]}
+                ],
+                "tray_exist_bits": "d",
+                "power_on_flag": False,
+            }
+        )
+        tray = client.state.raw_data["ams"][0]["tray"][1]
+        assert tray["exists"] is False
+        assert tray["tray_type"] == ""
+
+    def _slot_2_filament_without_bits(self, client) -> None:
+        # A P1S tray frame lists every slot; this one comes without the bits.
+        client._handle_ams_data({"ams": [{"id": "0", "tray": [_p1s_tray(i) for i in range(4)]}]})
+
+    def test_bits_only_partial_marks_refilled_slot_present(self, mqtt_client):
+        self._emptied_slot_2(mqtt_client)
+        self._slot_2_filament_without_bits(mqtt_client)
+        mqtt_client.on_ams_change = MagicMock()
+
+        mqtt_client._handle_ams_data({"tray_exist_bits": "f", "tray_read_done_bits": "f"})
+
+        tray = mqtt_client.state.raw_data["ams"][0]["tray"][1]
+        assert tray["exists"] is True
+        assert tray["tray_type"] == "PETG"
+        # The slot spool hook has to hear of the refill.
+        mqtt_client.on_ams_change.assert_called_once()
+
+    def test_bits_only_partial_before_the_tray_frame(self, mqtt_client):
+        self._emptied_slot_2(mqtt_client)
+        mqtt_client._handle_ams_data({"tray_exist_bits": "f"})
+        self._slot_2_filament_without_bits(mqtt_client)
+
+        tray = mqtt_client.state.raw_data["ams"][0]["tray"][1]
+        assert tray["exists"] is True
+        assert tray["tray_type"] == "PETG"
+
+    def test_bits_only_partial_clears_a_removed_slot(self, mqtt_client):
+        mqtt_client._handle_ams_data(
+            {"ams": [{"id": "0", "tray": [_p1s_tray(i) for i in range(4)]}], "tray_exist_bits": "f"}
+        )
+
+        mqtt_client._handle_ams_data({"tray_exist_bits": "b"})  # 0b1011: slot 3 out
+
+        trays = mqtt_client.state.raw_data["ams"][0]["tray"]
+        assert trays[2]["exists"] is False
+        assert trays[2]["tray_type"] == ""
+        assert trays[2]["state"] == 9
+        assert [t["exists"] for t in trays] == [True, True, False, True]
+
+    def test_all_zero_partial_needs_an_explicit_power_on_flag(self, mqtt_client):
+        mqtt_client._handle_ams_data(
+            {"ams": [{"id": "0", "tray": [_p1s_tray(i) for i in range(4)]}], "tray_exist_bits": "f"}
+        )
+
+        mqtt_client._handle_ams_data({"tray_exist_bits": "0"})
+        assert all(t["tray_type"] == "PETG" for t in mqtt_client.state.raw_data["ams"][0]["tray"])
+
+        mqtt_client._handle_ams_data({"tray_exist_bits": "0", "power_on_flag": True})
+        assert all(t["tray_type"] == "" for t in mqtt_client.state.raw_data["ams"][0]["tray"])
+
+    def test_bits_only_partial_before_any_unit_is_known_is_ignored(self, mqtt_client):
+        mqtt_client._handle_ams_data({"tray_exist_bits": "f"})
+        assert not mqtt_client.state.raw_data.get("ams")
+
+    def test_stale_presence_asks_for_a_full_report_once(self, mqtt_client):
+        self._emptied_slot_2(mqtt_client)
+        mqtt_client._request_push_all.assert_not_called()
+
+        self._slot_2_filament_without_bits(mqtt_client)
+        mqtt_client._request_push_all.assert_called_once()
+
+        # Later frames (humidity, the same tray again) don't repeat the ask.
+        mqtt_client._handle_ams_data({"ams": [{"id": "0", "humidity": "18"}]})
+        self._slot_2_filament_without_bits(mqtt_client)
+        mqtt_client._request_push_all.assert_called_once()
+
+        # The answer settles the slot.
+        mqtt_client._handle_ams_data(
+            {"ams": [{"id": "0", "tray": [_p1s_tray(i) for i in range(4)]}], "tray_exist_bits": "f"}
+        )
+        assert mqtt_client.state.raw_data["ams"][0]["tray"][1]["exists"] is True
+
+    def test_stale_presence_asks_are_spaced(self, mqtt_client, monkeypatch):
+        import backend.app.services.bambu_mqtt as bambu_mqtt
+
+        clock = [1000.0]
+        monkeypatch.setattr(bambu_mqtt.time, "monotonic", lambda: clock[0])
+        # Slots 2 and 3 empty: 0b1001.
+        mqtt_client._handle_ams_data(
+            {"ams": [{"id": "0", "tray": [_p1s_tray(i) for i in range(4)]}], "tray_exist_bits": "9"}
+        )
+
+        # Slot 2 refilled, slot 3 still empty.
+        mqtt_client._handle_ams_data(
+            {"ams": [{"id": "0", "tray": [_p1s_tray(0), _p1s_tray(1), _p1s_tray(2, tray_type=""), _p1s_tray(3)]}]}
+        )
+        assert mqtt_client._request_push_all.call_count == 1
+
+        # Slot 3 refilled a few seconds later waits for the spacing ...
+        clock[0] += 5
+        mqtt_client._handle_ams_data({"ams": [{"id": "0", "tray": [_p1s_tray(i) for i in range(4)]}]})
+        assert mqtt_client._request_push_all.call_count == 1
+
+        # ... and is asked about on a later frame once it has passed.
+        clock[0] += 15
+        mqtt_client._handle_ams_data({"ams": [{"id": "0", "humidity": "18"}]})
+        assert mqtt_client._request_push_all.call_count == 2
+
+    def test_a_slot_that_stays_contradictory_is_not_asked_about_in_a_loop(self, mqtt_client, monkeypatch):
+        import backend.app.services.bambu_mqtt as bambu_mqtt
+
+        clock = [1000.0]
+        monkeypatch.setattr(bambu_mqtt.time, "monotonic", lambda: clock[0])
+        self._emptied_slot_2(mqtt_client)
+
+        # Each full report clears the slot again and the next bit-less frame
+        # echoes its filament back: a new episode every time.
+        for _ in range(5):
+            self._slot_2_filament_without_bits(mqtt_client)
+            clock[0] += 20
+            self._emptied_slot_2(mqtt_client)
+        # 100 s of it: the slot's own spacing allows one ask.
+        assert mqtt_client._request_push_all.call_count == 1
+
+        clock[0] += 120
+        self._slot_2_filament_without_bits(mqtt_client)
+        assert mqtt_client._request_push_all.call_count == 2
+
+
 class TestAMSTrayStateClearning:
     """Tests for AMS tray state-based clearing (#784).
 
