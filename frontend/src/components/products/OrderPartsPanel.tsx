@@ -583,9 +583,10 @@ function ProductParts({
     queryKey: ['product', productId],
     queryFn: () => api.getProduct(productId),
   });
+  const server = product ? serverChoice(order, productId, wanted, product) : null;
   const { choice, change, saving, saved, stale, reload } = useSyncedChoice<Choice>({
     id: `p:${productId}`,
-    server: product ? serverChoice(order, productId, wanted, product) : null,
+    server,
     keyOf,
     save: (c) => api.saveBaseOrderDraft(orderId, { products: [toBody(productId, c)] }),
     accepted,
@@ -607,19 +608,60 @@ function ProductParts({
   });
   const nothingLeft = choice != null && (choice.units === 0 || (rows.length > 0 && rows.every((r) => r.toPrint === 0)));
   const touched = choice != null && (held > 0 || Object.values(choice.have).some((n) => n > 0));
+  // A full set of every part marked is a finished product too: "Whole product" counts it.
+  const fromParts =
+    choice != null && choice.units > 0 && rows.length > 0
+      ? Math.min(...rows.map(({ part, have }) => Math.floor(have / Math.max(1, part.quantity))))
+      : 0;
+  const wholeThere = held + fromParts;
+  const wholeToPrint = (choice?.units ?? 0) - fromParts;
 
-  const setHeld = (n: number) => {
-    if (!choice) return;
+  const setHeld = (n: number, have: Record<number, number> | undefined = choice?.have) => {
+    if (!choice || !have) return;
     const units = wanted - n;
     // Fewer to make: loose pieces cannot exceed what those need.
     change({
       units,
       have: Object.fromEntries(
-        Object.entries(choice.have).map(([partId, pieces]) => {
+        Object.entries(have).map(([partId, pieces]) => {
           const part = product?.parts.find((p) => p.id === Number(partId));
           return [partId, part ? Math.min(pieces, units * part.quantity) : pieces];
         }),
       ),
+    });
+  };
+
+  // "Whole product" set to n. Fewer takes the finished ones marked first, then a full set of
+  // parts each, so they print again. More brings back first the sets of parts the server counts
+  // (printed for the order, marked before), so down and up again changes nothing; the rest are
+  // finished ones taken out of printing.
+  const setWhole = (n: number) => {
+    if (!choice || n === wholeThere) return;
+    if (n > wholeThere) {
+      const back = rows.map(({ part, needed, have }) => ({
+        part,
+        pieces: Math.max(have, Math.min(server?.have[part.id] ?? 0, needed)),
+      }));
+      const sets = Math.min(
+        n - held,
+        back.length > 0 ? Math.min(...back.map(({ part, pieces }) => Math.floor(pieces / Math.max(1, part.quantity)))) : 0,
+      );
+      if (sets <= fromParts) {
+        setHeld(held + n - wholeThere);
+        return;
+      }
+      const have = Object.fromEntries(
+        rows.map(({ part, have: had }) => [part.id, Math.max(had, sets * part.quantity)]),
+      );
+      if (held + sets >= n) change({ ...choice, have });
+      else setHeld(n - sets, have);
+      return;
+    }
+    const fromHeld = Math.min(wholeThere - n, held);
+    const sets = wholeThere - n - fromHeld;
+    change({
+      units: choice.units + fromHeld,
+      have: Object.fromEntries(rows.map(({ part, have }) => [part.id, Math.max(0, have - sets * part.quantity)])),
     });
   };
 
@@ -658,19 +700,21 @@ function ProductParts({
             label={t('baseSync.parts.whole')}
             meta={t('baseSync.parts.ordered', { n: wanted })}
             strong
-            toPrint={t('baseSync.parts.units', { n: choice.units })}
-            toPrintLabel={t('baseSync.parts.productToPrint', { name, n: choice.units })}
-            printing={choice.units > 0}
+            toPrint={t('baseSync.parts.units', { n: wholeToPrint })}
+            toPrintLabel={t('baseSync.parts.productToPrint', { name, n: wholeToPrint })}
+            printing={wholeToPrint > 0}
           >
             <PieceStepper
               label={t('baseSync.parts.wholeLabel', { name })}
               max={wanted}
-              value={held}
+              value={wholeThere}
               tone="shelf"
               disabled={!canAct}
-              onChange={setHeld}
+              onChange={setWhole}
             />
-            {canAct && wanted > SEGMENTS_UP_TO && <AllButton disabled={held >= wanted} onClick={() => setHeld(wanted)} />}
+            {canAct && wanted > SEGMENTS_UP_TO && (
+              <AllButton disabled={wholeThere >= wanted} onClick={() => setWhole(wanted)} />
+            )}
           </PartsRow>
           {choice.units > 0 && (
             <>
