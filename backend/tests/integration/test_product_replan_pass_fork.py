@@ -205,6 +205,73 @@ async def test_jobs_that_wait_for_start_are_planned_from_when_someone_is_there(
     assert plate.start >= morning
 
 
+@pytest.mark.parametrize(
+    ("filament_short", "reason"),
+    [
+        (True, None),
+        (False, "Needs PETG #e2df60"),
+        (False, "Short of filament: PETG #000000 (64 g needed, 54 g left)"),
+        (False, "Filament loaded — press Start"),
+        (False, "Waiting for its order's print to be confirmed on the Orders page"),
+    ],
+)
+async def test_a_hold_is_not_waiting_for_start_by_choice(filament_short, reason):
+    from backend.app.services import products
+
+    held = PrintQueueItem(manual_start=True, filament_short=filament_short, waiting_reason=reason)
+    assert products.waits_for_start_by_choice(held) is False
+    staged = PrintQueueItem(manual_start=True, filament_short=False, waiting_reason=None)
+    assert products.waits_for_start_by_choice(staged) is True
+    assert products.waits_for_start_by_choice(PrintQueueItem(manual_start=False)) is False
+
+
+async def test_a_product_planned_again_does_not_wait_for_start_for_another_jobs_filament_hold(
+    async_client: AsyncClient, db_session, printer_factory
+):
+    """5.12.2026: a job held on 005 for PETG it lacked made the product's next plan for the H2S
+    wait for Start, and the H2S card asked for Start while it printed."""
+    from backend.app.services import products
+
+    printer = await printer_factory(name="P1S-A", model="P1S")
+    tag = await _product(async_client, db_session, "Tag", "P1S", 1 * H)
+    await _order(async_client, tag.id, 1, timedelta(days=1), {printer.id})
+    [item] = await _items(db_session, tag.file)
+    item.manual_start = True
+    item.waiting_reason = "Needs PETG #e2df60"
+    await db_session.commit()
+
+    assert (await products._standing_owner(db_session, (tag.id,)))[1] is False
+
+    # Staged on purpose (a review, the Base settings, by hand): the new jobs wait as it did.
+    item.waiting_reason = None
+    await db_session.commit()
+    assert (await products._standing_owner(db_session, (tag.id,)))[1] is True
+
+
+async def test_held_jobs_of_base_orders_leave_waiting_for_start_to_the_base_settings(
+    async_client: AsyncClient, db_session, printer_factory
+):
+    from backend.app.models.products import ProductOrder
+    from backend.app.services import base_sync, products
+
+    printer = await printer_factory(name="P1S-A", model="P1S")
+    tag = await _product(async_client, db_session, "Tag", "P1S", 1 * H)
+    await _order(async_client, tag.id, 1, timedelta(days=1), {printer.id})
+    [item] = await _items(db_session, tag.file)
+    item.manual_start = True
+    item.filament_short = True
+    row = (await db_session.execute(select(ProductOrder).where(ProductOrder.product_id == tag.id))).scalar_one()
+    row.external_source = base_sync.EXTERNAL_SOURCE
+    row.external_ref = "1"
+    await db_session.commit()
+
+    config = await base_sync.read_config(db_session)
+    for wait in (True, False):
+        config.manual_start = wait
+        with patch.object(base_sync, "read_config", return_value=config):
+            assert await products.waits_for_start(db_session, [item], [tag.id]) is wait
+
+
 async def _waiting_tags(async_client: AsyncClient, db_session, printer_factory, quantity: int):
     printer = await printer_factory(name="P1S-A", model="P1S")
     connected = {printer.id}

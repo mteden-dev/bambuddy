@@ -554,8 +554,13 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
     await lock_queue_positions(db)
     position = min(i.position or 0 for i in old_items)
     waits = any(j.awaiting_confirm for j in group)
-    # Waiting for Start stays as it was (the Base settings' "wait for Start"), apart from a confirmation.
-    manual = any(i.manual_start and not j.awaiting_confirm for i, j in zip(old_items, group, strict=True))
+    # Waiting for Start stays as it was by choice (the Base settings' "wait for Start"), apart
+    # from a confirmation or a filament hold: those were for the old printer (svc.waits_for_start).
+    manual = await svc.waits_for_start(
+        db,
+        [i for i, j in zip(old_items, group, strict=True) if not j.awaiting_confirm],
+        await svc.family_of(db, options.job.product_id),
+    )
     planned_printer = group[0].planned_printer_id if group[0].planned_printer_id is not None else group[0].printer_id
     settings = await svc.read_plan_settings(db)
     defaults = await default_print_options(db)
