@@ -315,8 +315,9 @@ async def split_job(
     await lock_queue_positions(db)
     position = item.position or 0
     waits = bool(job.awaiting_confirm)
-    # Waiting for Start stays as it was (the Base settings' "wait for Start"), apart from a confirmation.
-    manual = bool(item.manual_start and not job.awaiting_confirm)
+    # Waiting for Start stays as it was by choice (the Base settings' "wait for Start"), apart
+    # from a confirmation or a filament hold: those were for the old plate (svc.waits_for_start).
+    manual = not job.awaiting_confirm and await svc.waits_for_start(db, [item], await svc.family_of(db, job.product_id))
     planned_printer = job.planned_printer_id if job.planned_printer_id is not None else job.printer_id
     matched_ids = {part_id for parts in options.sets.values() for part_id in parts}
     settings = await svc.read_plan_settings(db)

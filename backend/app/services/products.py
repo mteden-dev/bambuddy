@@ -3146,6 +3146,53 @@ async def replaceable_items(db: AsyncSession, product_ids: Iterable[int]) -> dic
     return {product_id: frozenset(item_ids) for product_id, item_ids in result.items()}
 
 
+def waits_for_start_by_choice(item: PrintQueueItem) -> bool:
+    """Whether a waiting job waits for Start because it was planned or staged so.
+
+    The Base settings' "wait for Start", a review (#1620) or someone staging it
+    by hand. A hold is not that: a filament hold (print_scheduler
+    ``staged_for_filament``) or an order whose Print is not confirmed
+    (print_confirm) belongs to that job on its printer and is found again for
+    a new job if it still stands.
+    """
+    from backend.app.services.print_scheduler import staged_for_filament
+
+    return (
+        bool(item.manual_start)
+        and item.waiting_reason != print_confirm.WAITING_REASON
+        and not staged_for_filament(item)
+    )
+
+
+async def waits_for_start(db: AsyncSession, items: Iterable[PrintQueueItem], product_ids: Iterable[int]) -> bool:
+    """Whether new jobs taking the place of ``items`` (jobs of ``product_ids``) wait for Start.
+
+    As the old ones did by choice (``waits_for_start_by_choice``), never for a
+    hold: 5.12.2026 a job held on 005 for PETG it lacked made its product's new
+    plan for the H2S wait for Start, and its card asked for Start while it
+    printed. Old jobs that were only held say nothing of the choice: then the
+    Base settings answer, as for a plate moved or split.
+    """
+    items = list(items)
+    if any(waits_for_start_by_choice(item) for item in items):
+        return True
+    if not any(item.manual_start for item in items):
+        return False
+    return await base_wants_start(db, product_ids)
+
+
+async def base_wants_start(db: AsyncSession, product_ids: Iterable[int]) -> bool:
+    """Whether the Base settings make the plan of these products wait for Start (open Base orders)."""
+    from backend.app.services import base_sync
+
+    if not (await base_sync.read_config(db)).manual_start:
+        return False
+    for product_id in product_ids:
+        if any(order.external_source == base_sync.EXTERNAL_SOURCE for order in await open_orders(db, product_id)):
+            return True
+    return False
+
+
 async def _standing_owner(
     db: AsyncSession, product_ids: Iterable[int]
 ) -> tuple[int | None, bool, frozenset[int] | None]:
@@ -3155,10 +3202,11 @@ async def _standing_owner(
     new jobs belong to whoever their waiting jobs belong to. The actor is the
     most common ``created_by_id`` of the planner's waiting jobs (None without
     any, or when the system queued them), manual start when any of them waits
-    for it.
+    for it by choice (``waits_for_start``).
     """
     from backend.app.core.printer_scope import resolve_user_id_printer_scope
 
+    product_ids = tuple(product_ids)
     waiting = [job for job in await waiting_jobs(db, await active_jobs_of(db, product_ids)) if not job.by_hand]
     items = []
     if waiting:
@@ -3174,7 +3222,7 @@ async def _standing_owner(
     owners = Counter(item.created_by_id for item in items)
     actor_id = owners.most_common(1)[0][0] if owners else None
     scope = await resolve_user_id_printer_scope(db, actor_id)
-    return actor_id, any(item.manual_start for item in items), scope.printer_ids
+    return actor_id, await waits_for_start(db, items, product_ids), scope.printer_ids
 
 
 async def replan_pass(
@@ -3644,7 +3692,7 @@ async def after_queue_items_changed(db: AsyncSession, queue_item_ids: list[int])
             continue
         source = next(items[j.queue_item_id or -1] for j in started if lead[j.id] == product_id)
         task = asyncio.get_running_loop().create_task(
-            _replan_later(product_id, source.created_by_id, bool(source.manual_start))
+            _replan_later(product_id, source.created_by_id, waits_for_start_by_choice(source))
         )
         _background.add(task)
         task.add_done_callback(_background.discard)

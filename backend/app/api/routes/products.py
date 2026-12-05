@@ -1631,7 +1631,8 @@ async def cancel_queue_job(
         db,
         changed,
         actor_id=actor_id,
-        manual_start=review_required or bool(item.manual_start),
+        # Waiting for Start carries over by choice, not for the hold of the job taken out.
+        manual_start=review_required or await svc.waits_for_start(db, [item], changed),
         printer_ids=printer_scope.printer_ids,
     )
     # What it says is about the products changed here; the ones planned

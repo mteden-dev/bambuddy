@@ -790,6 +790,25 @@ def _short_clause(reason: str | None) -> str | None:
     return None
 
 
+def staged_for_filament(item: PrintQueueItem) -> bool:
+    """Fork: whether a job waits for Start because a filament hold staged it, not by choice.
+
+    The deficit gate (``filament_short``) and the unmatched-filament hold stage a
+    job for the spool on the printer it was matched on, and while it waits its
+    reason says what that spool lacks now ("Needs …", "Short of filament: …") or
+    that it is in (``_FILAMENT_LOADED_REASON``), :meth:`PrintScheduler._staged_filament_reason`.
+    """
+    if not item.manual_start:
+        return False
+    reason = item.waiting_reason or ""
+    return (
+        bool(item.filament_short)
+        or _is_unmatched_hold_reason(reason)
+        or reason == _FILAMENT_LOADED_REASON
+        or reason.startswith(_SHORT_AHEAD_PREFIX)
+    )
+
+
 def _filament_asks(reason: str | None) -> set[str]:
     """Fork: the filament a waiting reason asks someone to load, by filament, not by grams.
 
