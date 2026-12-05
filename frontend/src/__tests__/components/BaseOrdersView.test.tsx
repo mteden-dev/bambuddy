@@ -509,6 +509,43 @@ describe('BaseOrdersView', () => {
     expect(screen.getByText('You have every part – nothing to print.')).toBeInTheDocument();
   });
 
+  it('a full set of parts counts as a finished product, and taking it back prints the parts again', async () => {
+    const user = userEvent.setup();
+    render(<BaseOrdersView hasPermission={allowAll} />);
+    await user.click(await screen.findByRole('button', { name: 'Parts' }));
+    const whole = await screen.findByRole('radiogroup', { name: 'Finished 9mm 100 Black on hand' });
+    const base = screen.getByRole('radiogroup', { name: 'Base of 9mm 100 Black on hand' });
+    const lid = screen.getByRole('radiogroup', { name: 'Lid of 9mm 100 Black on hand' });
+    await user.click(within(base).getByRole('radio', { name: '1' }));
+    // One part alone is no product.
+    expect(within(whole).getByRole('radio', { name: '0' })).toBeChecked();
+    await user.click(within(lid).getByRole('radio', { name: '1' }));
+    expect(within(whole).getByRole('radio', { name: '1' })).toBeChecked();
+    expect(screen.getByText('9mm 100 Black: 1 to print')).toBeInTheDocument();
+    await user.click(within(base).getByRole('radio', { name: '2' }));
+    await user.click(within(lid).getByRole('radio', { name: '2' }));
+    expect(within(whole).getByRole('radio', { name: '2' })).toBeChecked();
+    expect(screen.getByText('9mm 100 Black: 0 to print')).toBeInTheDocument();
+    // Down to one: a set of parts goes back to printing.
+    await user.click(within(whole).getByRole('radio', { name: '1' }));
+    expect(screen.getByText('Base: 1 to print')).toBeInTheDocument();
+    expect(screen.getByText('Lid: 1 to print')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(drafts.at(-1)?.body).toEqual({
+        products: [
+          {
+            product_id: 4,
+            units: 2,
+            have: [
+              { part_id: 41, pieces: 1 },
+              { part_id: 42, pieces: 1 },
+            ],
+          },
+        ],
+      }),
+    );
+  });
+
   it('a big order steps the count and takes "all" in one tap', async () => {
     orders = [{ ...ORDER, lines: [{ ...LINE, quantity: 10 }] }];
     const user = userEvent.setup();
@@ -1128,6 +1165,27 @@ describe('BaseOrdersView', () => {
           ],
         },
       });
+    });
+
+    it('parts printed for it show as the finished product, and taking it back and marking it again changes nothing', async () => {
+      const printed = {
+        ...IN_PRODUCTION,
+        parts: IN_PRODUCTION.parts.map((part) => ({ ...part, ready: 2 })),
+      };
+      orders = [{ ...ORDER, state: 'accepted', progress: [printed] }];
+      const user = userEvent.setup();
+      render(<BaseOrdersView hasPermission={allowAll} />);
+      await user.click(await screen.findByRole('button', { name: 'Parts' }));
+      const whole = await screen.findByRole('radiogroup', { name: 'Finished 9mm 100 Black on hand' });
+      expect(within(whole).getByRole('radio', { name: '2' })).toBeChecked();
+      expect(screen.getByText('9mm 100 Black: 0 to print')).toBeInTheDocument();
+      await user.click(within(whole).getByRole('radio', { name: '0' }));
+      expect(screen.getByText('Lid: 2 to print')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
+      // Back up: the printed parts again, not finished products from elsewhere.
+      await user.click(within(whole).getByRole('radio', { name: '2' }));
+      expect(screen.getByText('Lid: 0 to print')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
     });
 
     it('offers pieces on the shelf and takes them only when asked', async () => {
