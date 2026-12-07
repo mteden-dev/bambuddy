@@ -38,7 +38,13 @@ class TestGetInventoryRemain:
             return_value=None,
         ):
             result = await _call_endpoint(db)
-        assert result == {"inventory_remain_g": {}, "slot_materials": [], "per_slot": False}
+        assert result == {
+            "inventory_remain_g": {},
+            "slot_materials": [],
+            "per_slot": False,
+            # Fork (services/tray_choice): no Tray tag, so the smallest spool that fits.
+            "tray_choice": {"mode": "smallest_fit", "margin_pct": 0.0},
+        }
 
     @pytest.mark.asyncio
     async def test_serialises_globaltrayid_keys_as_strings(self, db):

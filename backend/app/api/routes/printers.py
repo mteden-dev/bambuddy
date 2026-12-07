@@ -2584,6 +2584,7 @@ async def get_inventory_remain(
     `inventory_remain_g` it covers every binding, not just currently-loaded
     slots — again matching what the dispatcher pools.
     """
+    from backend.app.services import tray_choice
     from backend.app.services.filament_deficit import build_slot_materials
     from backend.app.services.print_scheduler import PrintScheduler
     from backend.app.services.slot_spools import load_check_settings
@@ -2592,8 +2593,11 @@ async def get_inventory_remain(
     # own spool, the per-slot setting less the printers with the Tray tag.
     per_slot = (await load_check_settings(db)).per_slot_on(printer_id)
     state = printer_manager.get_status(printer_id)
+    # Fork (services/tray_choice): which of several matching trays the scheduler
+    # takes on this printer, so the dialog's auto-mapping picks the same one.
+    order = await tray_choice.describe_for(db, printer_id, state)
     if not state:
-        return {"inventory_remain_g": {}, "slot_materials": [], "per_slot": per_slot}
+        return {"inventory_remain_g": {}, "slot_materials": [], "per_slot": per_slot, "tray_choice": order}
 
     scheduler = PrintScheduler()
     loaded = scheduler._build_loaded_filaments(state)
@@ -2603,6 +2607,7 @@ async def get_inventory_remain(
         "inventory_remain_g": {str(k): v for k, v in overrides.items()},
         "slot_materials": [s.to_dict() for s in slot_materials],
         "per_slot": per_slot,
+        "tray_choice": order,
     }
 
 

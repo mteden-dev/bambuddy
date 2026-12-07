@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '../api/client';
-import type { PrinterStatus, Printer } from '../api/client';
+import type { PrinterStatus, Printer, TrayChoice } from '../api/client';
 import {
   buildLoadedFilaments,
   computeAmsMapping,
@@ -13,9 +13,9 @@ import {
   colorsAreSimilar,
   filamentTypesCompatible,
   findNearestSimilar,
-  preferLowestSortKey,
-  compareSortKeys,
   effectivePreferLowest,
+  orderForPick,
+  type PickOrder,
 } from '../utils/amsHelpers';
 
 /**
@@ -65,6 +65,8 @@ export interface PrinterMappingResult {
   config: PerPrinterConfig;
   /** Per-globalTrayId inventory grams remaining, for the lowest-remain sort (#1766) */
   inventoryByTrayId?: Map<number, number>;
+  /** Fork: the printer's own tray order (services/tray_choice), when the backend says */
+  trayChoice?: TrayChoice;
 }
 
 /**
@@ -96,7 +98,7 @@ function computeMatchDetails(
   filamentReqs: FilamentRequirement[] | undefined,
   loadedFilaments: LoadedFilament[],
   manualMappings: Record<number, number>,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
 ): { exactMatches: number; typeOnlyMatches: number; missingTypes: number; totalSlots: number; status: PrinterMatchStatus } {
   if (!filamentReqs || filamentReqs.length === 0) {
@@ -142,14 +144,8 @@ function computeMatchDetails(
       }
     }
 
-    if (preferLowest) {
-      candidates = [...candidates].sort((a, b) =>
-        compareSortKeys(
-          preferLowestSortKey(a, inventoryByTrayId),
-          preferLowestSortKey(b, inventoryByTrayId),
-        ),
-      );
-    }
+    // Fork: the printer's tray order (orderForPick) or upstream's prefer-lowest sort.
+    candidates = orderForPick(candidates, req, preferLowest, inventoryByTrayId);
 
     const exactMatch = candidates.find(
       (f) =>
@@ -202,7 +198,7 @@ function computeMappingWithOverrides(
   filamentReqs: { filaments: FilamentRequirement[] } | undefined,
   printerStatus: PrinterStatus | undefined,
   manualMappings: Record<number, number>,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
 ): number[] | undefined {
   if (!filamentReqs?.filaments || filamentReqs.filaments.length === 0) return undefined;
@@ -231,14 +227,8 @@ function computeMappingWithOverrides(
       }
     }
 
-    if (preferLowest) {
-      candidates = [...candidates].sort((a, b) =>
-        compareSortKeys(
-          preferLowestSortKey(a, inventoryByTrayId),
-          preferLowestSortKey(b, inventoryByTrayId),
-        ),
-      );
-    }
+    // Fork: the printer's tray order (orderForPick) or upstream's prefer-lowest sort.
+    candidates = orderForPick(candidates, req, preferLowest, inventoryByTrayId);
 
     const exactMatch = candidates.find(
       (f) =>
@@ -310,6 +300,8 @@ export function useMultiPrinterFilamentMapping(
    * then empty anyway.
    */
   defaultMappingsPrinterId?: number | null,
+  /** Fork: each printer's own tray order from `GET .../inventory-remain` (services/tray_choice). */
+  trayChoicePerPrinter?: Map<number, TrayChoice>,
 ): UseMultiPrinterFilamentMappingResult {
   // Fetch printer status for all selected printers in parallel
   const statusQueries = useQueries({
@@ -335,7 +327,8 @@ export function useMultiPrinterFilamentMapping(
       // Per-printer gate (#1766): two printers in the same dispatch can have
       // different AMS Backup states; the sort must be skipped on the OFF ones
       // and kept on the ON ones. Computing inside the loop captures both.
-      const printerPreferLowest = effectivePreferLowest(preferLowest, printerStatus?.ams_filament_backup);
+      const trayChoice = trayChoicePerPrinter?.get(printerId);
+      const printerPreferLowest = effectivePreferLowest(preferLowest, printerStatus?.ams_filament_backup, trayChoice);
 
       // Compute auto mapping for this printer
       const autoMapping = computeAmsMapping(filamentReqs, printerStatus, printerPreferLowest, inventoryByTrayId);
@@ -394,9 +387,10 @@ export function useMultiPrinterFilamentMapping(
         totalSlots: matchDetails.totalSlots,
         config,
         inventoryByTrayId,
+        trayChoice,
       };
     });
-  }, [selectedPrinterIds, statusQueries, printers, filamentReqs, perPrinterConfigs, defaultMappings, preferLowest, inventoryByTrayIdPerPrinter, defaultMappingsPrinterId]);
+  }, [selectedPrinterIds, statusQueries, printers, filamentReqs, perPrinterConfigs, defaultMappings, preferLowest, inventoryByTrayIdPerPrinter, defaultMappingsPrinterId, trayChoicePerPrinter]);
 
   const isLoading = statusQueries.some((q) => q.isLoading);
 
@@ -420,7 +414,7 @@ export function useMultiPrinterFilamentMapping(
     const autoMapping = computeAmsMapping(
       filamentReqs,
       result.status,
-      effectivePreferLowest(preferLowest, result.status?.ams_filament_backup),
+      effectivePreferLowest(preferLowest, result.status?.ams_filament_backup, result.trayChoice),
       inventoryByTrayIdPerPrinter?.get(printerId),
     );
     if (!autoMapping) return;

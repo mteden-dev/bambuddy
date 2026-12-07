@@ -15,6 +15,9 @@ the dispatch agree:
 * a printer whose spools the filament check pools (AMS backup on, and the
   per-slot check off or the printer carrying the Tray tag) has its trays
   grouped as the check groups them (``PrinterSpools.pools``);
+* of several matching trays a printer takes the one its tray order puts first
+  (services/tray_choice: the emptiest on a Tray printer, else the smallest that
+  holds the plate), as the scheduler will;
 * the queue's work takes its share first: the print running now in full (its
   usage is charged when it ends) and every job forecast onto the printer
   before the product's own, each with the trays the scheduler would give it.
@@ -35,7 +38,8 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.models.print_queue import PrintQueueItem
-from backend.app.services import product_planner as planner
+from backend.app.services import product_planner as planner, tray_choice
+from backend.app.services.tray_choice import TrayChoice
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +62,8 @@ class PrinterSpools:
     # pool together (filament_deficit's material key and extruder side); empty
     # where every tray is weighed on its own.
     pools: dict[int, str] = field(default_factory=dict)
+    # Which of several matching trays the printer takes (services/tray_choice).
+    choice: TrayChoice | None = None
 
 
 @contextmanager
@@ -136,7 +142,7 @@ def match(reqs: list[dict], spools: PrinterSpools, *, force: bool) -> tuple[plan
     if spools.loaded:
         with _quiet(print_scheduler.logger):
             mapping = print_scheduler.scheduler._match_filaments_to_slots(
-                wanted, spools.loaded, fts_installed=spools.fts
+                wanted, spools.loaded, fts_installed=spools.fts, tray_order=spools.choice
             )
     return _uses(wanted, mapping)
 
@@ -183,10 +189,16 @@ async def load_spools(db: AsyncSession, printer_ids: Iterable[int]) -> dict[int,
     from backend.app.services import print_scheduler
     from backend.app.services.filament_deficit import _warnings_disabled, build_slot_materials
     from backend.app.services.printer_manager import printer_manager
-    from backend.app.services.slot_spools import load_check_settings
+    from backend.app.services.slot_spools import load_check_settings, pooled_printer_ids
 
     amounts = not await _warnings_disabled(db)
     check = await load_check_settings(db)
+    try:
+        tray_printers = await pooled_printer_ids(db)
+        prefer_lowest = await print_scheduler.scheduler._get_bool_setting(db, "prefer_lowest_filament")
+    except Exception as e:  # without them every printer takes the smallest spool that fits
+        logger.debug("[PRODUCTS] Could not read how printers order their trays: %s", e)
+        tray_printers, prefer_lowest = frozenset(), False
     result: dict[int, PrinterSpools] = {}
     for printer_id in printer_ids:
         status = printer_manager.get_status(printer_id)
@@ -210,7 +222,14 @@ async def load_spools(db: AsyncSession, printer_ids: Iterable[int]) -> dict[int,
             except Exception as e:  # amounts are a nicety; types and colours still count
                 logger.debug("[PRODUCTS] Could not read what is left on printer %s's spools: %s", printer_id, e)
         fts = bool(getattr(getattr(status, "fila_switch", None), "installed", False))
-        result[printer_id] = PrinterSpools(loaded=loaded, fts=fts, left=left, pools=pools)
+        choice = TrayChoice(
+            mode=tray_choice.mode_for(
+                printer_id, tray_printers, getattr(status, "ams_filament_backup", None), prefer_lowest=prefer_lowest
+            ),
+            left=dict(left),
+            margin_pct=check.margin_pct,
+        )
+        result[printer_id] = PrinterSpools(loaded=loaded, fts=fts, left=left, pools=pools, choice=choice)
     return result
 
 

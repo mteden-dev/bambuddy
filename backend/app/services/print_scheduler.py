@@ -45,6 +45,7 @@ from backend.app.services import (
     printer_hours,  # fork: hours copied from the printer, named in the trace
     start_stagger,  # fork: the whole queue's staggered start
     stock_forecast,
+    tray_choice,  # fork: which of several matching trays a printer takes
 )
 from backend.app.services.bambu_ftp import (
     BambuFTPClient,
@@ -5611,9 +5612,15 @@ class PrintScheduler:
         if prefer_lowest:
             inventory_remain_overrides = await self._build_inventory_remain_overrides(db, printer_id, loaded_filaments)
 
+        # Fork (services/tray_choice): without the global preference, each
+        # printer orders its matching trays its own way: the emptiest first on a
+        # printer that pools its spools (Tray tag), else the smallest that fits.
+        choice = None if prefer_lowest else await tray_choice.load(db, printer_id, status)
+
         if explain is not None:  # fork: decision trace
             explain.update(
                 prefer_lowest=prefer_lowest,
+                tray_choice=choice.describe() if choice is not None else None,
                 ams_backup=getattr(status, "ams_filament_backup", None),
                 fts_installed=fts_installed or None,
                 reserved_trays=sorted(reserved_trays) if reserved_trays else None,
@@ -5624,6 +5631,8 @@ class PrintScheduler:
             )
             explain["slots"] = []
         match_extra: dict[str, Any] = {"explain": explain["slots"]} if explain is not None else {}
+        if choice is not None:
+            match_extra["tray_order"] = choice
 
         # Compute mapping: match required filaments to available slots
         return self._match_filaments_to_slots(
@@ -6044,11 +6053,14 @@ class PrintScheduler:
         inventory_remain_overrides: dict[int, float] | None = None,
         fts_installed: bool = False,
         explain: list[dict] | None = None,
+        tray_order: tray_choice.TrayChoice | None = None,
     ) -> list[int] | None:
         """Match required filaments to loaded filaments and build AMS mapping.
 
         Fork: ``explain`` gets, per filament slot, the tray it took, how, and
         the trays it could also have used (services/decision_trace).
+        ``tray_order`` orders the trays of one match bucket for the printer
+        (services/tray_choice); the global ``prefer_lowest`` sort wins over it.
 
         Priority: unique tray_info_idx match > exact color match > similar color match > type-only match
 
@@ -6116,6 +6128,9 @@ class PrintScheduler:
             # _prefer_lowest_sort_key for the full rationale.
             if prefer_lowest:
                 available.sort(key=lambda f: self._prefer_lowest_sort_key(f, inventory_remain_overrides))
+            elif tray_order is not None:  # fork: services/tray_choice
+                available = tray_order.order(req, available)
+            if prefer_lowest:
                 # INFO-level decision trace for "Prefer Lowest Filament" #1766.
                 # One line per filament req so a bug report can be diagnosed
                 # without enabling debug logging: shows what the matcher saw
@@ -6292,12 +6307,16 @@ class PrintScheduler:
                         "tray": picked,
                         "via": via,
                         "deltaE": similar_distance if via == "similar_color" else None,
+                        # Grams left on the picked tray and the others, where the
+                        # printer's tray order went by them (services/tray_choice).
+                        "left_g": tray_order.left_of(match) if tray_order is not None and match else None,
                         "alternatives": [
                             {
                                 "tray": f.get("global_tray_id"),
                                 "type": f.get("type"),
                                 "color": f.get("color"),
                                 "remain": f.get("remain"),
+                                **({"left_g": tray_order.left_of(f)} if tray_order is not None else {}),
                             }
                             for f in available
                             if f.get("global_tray_id") != picked

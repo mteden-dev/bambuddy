@@ -116,7 +116,11 @@ function InlineMappingEditor({
         req,
         printerResult.loadedFilaments,
         usedTrayIds,
-        effectivePreferLowest(uiSettings?.prefer_lowest_filament, printerResult.status?.ams_filament_backup),
+        effectivePreferLowest(
+          uiSettings?.prefer_lowest_filament,
+          printerResult.status?.ams_filament_backup,
+          printerResult.trayChoice,
+        ),
         printerResult.inventoryByTrayId,
       ) as LoadedFilament | undefined;
     }

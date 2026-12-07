@@ -4621,6 +4621,17 @@ export interface InventoryRemainResponse {
   /** Fork: this printer weighs every slot on its own spool (the per-slot setting,
    *  except on printers with the Tray tag, which pool). Absent on an older backend. */
   per_slot?: boolean;
+  /** Fork (services/tray_choice): which of several matching trays the scheduler
+   *  takes on this printer. Absent on an older backend. */
+  tray_choice?: TrayChoice | null;
+}
+
+/** Fork (services/tray_choice): how a printer orders the trays a filament could
+ *  take: the emptiest first on a printer that pools its spools (the Tray tag),
+ *  else the smallest spool that holds the slot's grams plus `margin_pct`. */
+export interface TrayChoice {
+  mode: 'emptiest' | 'smallest_fit';
+  margin_pct: number;
 }
 
 /** Fork (slot spools): a slot emptied and refilled under its slot spool, asking "same roll?". */

@@ -6,6 +6,7 @@
 import { aliasColor } from './filamentAliases';
 import { parseUTCDate } from './date';
 import { settingIdToFilamentId } from './filamentIds';
+import type { TrayChoice } from '../api/client';
 import {
   AmsType,
   EXTERNAL_AMS_ID,
@@ -617,6 +618,27 @@ export function compareSortKeys(
 }
 
 /**
+ * How the auto-match orders a printer's matching trays: `true` is the
+ * prefer-lowest sort, `false` slot order, and a `TrayChoice` the fork's
+ * per-printer order (backend services/tray_choice).
+ */
+export type PickOrder = boolean | TrayChoice;
+
+// The smallest-fit variant of an 'emptiest' choice, kept per choice so a memo
+// that depends on the order sees the same object from one render to the next.
+const smallestFitVariants = new WeakMap<TrayChoice, TrayChoice>();
+
+function asSmallestFit(choice: TrayChoice): TrayChoice {
+  if (choice.mode === 'smallest_fit') return choice;
+  let fit = smallestFitVariants.get(choice);
+  if (!fit) {
+    fit = { mode: 'smallest_fit', margin_pct: choice.margin_pct };
+    smallestFitVariants.set(choice, fit);
+  }
+  return fit;
+}
+
+/**
  * Effective "Prefer lowest remaining filament" preference for a given printer,
  * gated on its AMS Filament Backup state (#1766).
  *
@@ -625,13 +647,56 @@ export function compareSortKeys(
  * leaves the print at risk. Mirrors the backend gate in
  * `print_scheduler.py::_compute_ams_mapping_for_printer`. `null`/`undefined`
  * (unknown state, e.g. A1 family) preserves today's behaviour intentionally.
+ *
+ * Fork: `trayChoice` is the printer's own order from `GET .../inventory-remain`,
+ * used where the setting does not apply, as the scheduler does: the emptiest
+ * spool first comes back as `true`, the smallest that fits as the choice
+ * itself. Without it (an older backend) the result is upstream's.
  */
 export function effectivePreferLowest(
   setting: boolean | undefined,
   amsFilamentBackup: boolean | null | undefined,
-): boolean {
-  if (!setting) return false;
-  return amsFilamentBackup !== false;
+  trayChoice?: TrayChoice | null,
+): PickOrder {
+  const backupOn = amsFilamentBackup !== false;
+  if (setting && backupOn) return true;
+  if (!trayChoice) return false;
+  if (trayChoice.mode === 'emptiest' && backupOn) return true;
+  return asSmallestFit(trayChoice);
+}
+
+/**
+ * `candidates` (in slot order) in the order a printer takes them for `req`
+ * (fork, mirrors backend `TrayChoice.order`). The smallest-fit order puts the
+ * smallest spool holding the slot's grams (plus the margin) first, then spools
+ * of unknown amount, then those too small, the largest first. A stable sort:
+ * spools that rank the same keep their slot order.
+ */
+export function orderForPick<T extends { globalTrayId: number; amsId?: number; trayId?: number; remain?: number }>(
+  candidates: T[],
+  req: { used_grams?: number },
+  order: PickOrder | undefined,
+  inventoryByTrayId: Map<number, number> | undefined,
+): T[] {
+  if (!order) return candidates;
+  if (order === true || order.mode === 'emptiest') {
+    return [...candidates].sort((a, b) =>
+      compareSortKeys(preferLowestSortKey(a, inventoryByTrayId), preferLowestSortKey(b, inventoryByTrayId)),
+    );
+  }
+  const grams = req.used_grams;
+  if (typeof grams !== 'number' || !(grams > 0)) return candidates;
+  const need = grams * (1 + (order.margin_pct || 0) / 100);
+  const fitKey = (f: T): [number, number] => {
+    const left = inventoryByTrayId?.get(f.globalTrayId);
+    if (left === undefined) return [1, 0];
+    return left >= need ? [0, left] : [2, -left];
+  };
+  return [...candidates].sort((a, b) => {
+    const ka = fitKey(a);
+    const kb = fitKey(b);
+    return ka[0] - kb[0] || ka[1] - kb[1];
+  });
 }
 
 /**
@@ -639,22 +704,19 @@ export function effectivePreferLowest(
  * Used by both single-printer (FilamentMapping) and multi-printer (InlineMappingEditor) paths.
  */
 export function autoMatchFilament(
-  req: { type?: string; color?: string; nozzle_id?: number | null },
+  req: { type?: string; color?: string; nozzle_id?: number | null; used_grams?: number },
   loadedFilaments: { globalTrayId: number; amsId?: number; trayId?: number; type?: string; color?: string; extruderId?: number; remain?: number }[],
   usedTrayIds: Set<number>,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
 ): typeof loadedFilaments[number] | undefined {
-  let nozzleFilaments = filterFilamentsByNozzle(loadedFilaments, req.nozzle_id);
-
-  if (preferLowest) {
-    nozzleFilaments = [...nozzleFilaments].sort((a, b) =>
-      compareSortKeys(
-        preferLowestSortKey(a, inventoryByTrayId),
-        preferLowestSortKey(b, inventoryByTrayId),
-      ),
-    );
-  }
+  // Fork: the printer's tray order (orderForPick) or upstream's prefer-lowest sort.
+  const nozzleFilaments = orderForPick(
+    filterFilamentsByNozzle(loadedFilaments, req.nozzle_id),
+    req,
+    preferLowest,
+    inventoryByTrayId,
+  );
 
   const exactMatch = nozzleFilaments.find(
     (f) =>
