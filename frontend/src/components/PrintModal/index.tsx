@@ -3,7 +3,7 @@ import { isSlicedLibraryFile } from '../../utils/libraryFiles';
 import { AlertCircle, AlertTriangle, Eraser, Layers, Loader2, Pencil, Printer, ThumbsUp, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { CostCenterSummary, PrintQueueItemCreate, PrintQueueItemUpdate, SlotMaterial, UiSettings } from '../../api/client';
+import type { CostCenterSummary, PrintQueueItemCreate, PrintQueueItemUpdate, SlotMaterial, TrayChoice, UiSettings } from '../../api/client';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { Card, CardContent } from '../Card';
@@ -614,6 +614,17 @@ export function PrintModal({
     return result;
   }, [selectedPrinters, inventoryRemainQueries]);
 
+  // Fork (services/tray_choice): which of several matching trays each printer
+  // takes, so the auto-mapping here picks the tray the scheduler would.
+  const trayChoicePerPrinter = useMemo(() => {
+    const result = new Map<number, TrayChoice>();
+    selectedPrinters.forEach((printerId, idx) => {
+      const choice = inventoryRemainQueries[idx]?.data?.tray_choice;
+      if (choice) result.set(printerId, choice);
+    });
+    return result;
+  }, [selectedPrinters, inventoryRemainQueries]);
+
   const slotMaterialsPerPrinter = useMemo(() => {
     const result = new Map<number, Map<number, SlotMaterial>>();
     selectedPrinters.forEach((printerId, idx) => {
@@ -1005,6 +1016,7 @@ export function PrintModal({
   const singlePrinterPreferLowest = effectivePreferLowest(
     settings?.prefer_lowest_filament,
     printerStatus?.ams_filament_backup,
+    effectivePrinterId ? trayChoicePerPrinter.get(effectivePrinterId) : undefined,
   );
 
   const asapToastShouldPromiseLaterStart = async (): Promise<boolean> => {
@@ -1180,6 +1192,7 @@ export function PrintModal({
     inventoryByTrayIdPerPrinter,
     sharedMappingPrinterId,
     filamentPolicies,
+    trayChoicePerPrinter,
   );
 
   // --- Per-file filament mapping (separate jobs on one printer) ------------

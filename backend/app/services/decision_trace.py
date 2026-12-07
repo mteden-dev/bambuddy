@@ -112,6 +112,7 @@ VOLATILE = frozenset(
         "remain",
         "remain_pct",
         "remaining_g",
+        "left_g",
         "need_g",
         "have_g",
         "hours",
@@ -796,6 +797,7 @@ def add_slots(decision: Decision, explain: dict | None, label: Callable[[int], s
                 nozzle=slot.get("nozzle"),
                 forced=slot.get("forced"),
                 deltaE=slot.get("deltaE"),
+                left_g=slot.get("left_g"),  # fork: services/tray_choice
                 alternatives=alternatives or None,
                 trays_taken_by_other_slots=[name(t) for t in slot.get("trays_taken_by_other_slots") or []] or None,
             )

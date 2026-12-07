@@ -368,6 +368,19 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     są ważone razem. Tylko wbudowany magazyn (nie Spoolman; karta ustawień to mówi). Ukrycie
     presetu w oknie konfiguracji slotu ma „Cofnij” w toaście. Logika: `services/slot_spools.py`,
     API `/slot-spools`,
+  - **która z kilku pasujących szpul**: przy kilku trayach z tym samym filamentem kolejka nie bierze
+    już pierwszego w kolejności slotów. Drukarka z tagiem **Tray** (z włączonym AMS Filament Backup)
+    bierze **najpustszą** szpulę, żeby końcówki się zużywały, a backup przechodzi na kolejną.
+    Każda inna drukarka bierze **najmniejszą szpulę, na której zmieści się cały slot** (gramy
+    z pliku plus zapas kontroli), potem szpule bez ilości w ewidencji, a na końcu za małe,
+    od największej; wtedy kontrola filamentu i tak wstrzyma zadanie. Ilości są te same, które waży
+    kontrola (`build_slot_materials`). Zmienia się tylko kolejność w obrębie jednego kubełka
+    dopasowania: tray wskazany przez `tray_info_idx` i dokładny kolor dalej wygrywają. Działa
+    w schedulerze, w planerze produktów (`PrinterSpools.choice`) i w automatycznym mapowaniu okna
+    druku (`tray_choice` z `/printers/{id}/inventory-remain`). Ślad decyzji pokazuje tryb w faktach
+    `ams.mapping` (`tray_choice`) i gramy przy wybranym trayu i alternatywach (`left_g`). Włączone
+    globalnie ustawienie upstream „Preferuj najmniejszą pozostałą ilość filamentu” ma pierwszeństwo:
+    wtedy każda drukarka z backupem bierze najpustszą. Logika: `services/tray_choice.py`,
   - **te same kolory i profile** (Ustawienia → Filament, jak scalanie w SimplyPrint): grupy
     kolorów (np. stary i nowy FDE) i profili filamentu (`tray_info_idx`, np. GFG99 i własny
     preset tego samego PETG), które dopasowanie w kolejce traktuje jak jedno. Zadanie

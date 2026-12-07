@@ -11,8 +11,8 @@ import {
   formatSlotLabel,
   getGlobalTrayId,
   isAmsHtUnit,
-  preferLowestSortKey,
-  compareSortKeys,
+  orderForPick,
+  type PickOrder,
   rackExternalLabel,
 } from '../utils/amsHelpers';
 import { externalSlotIndex, trayLayoutOf } from '../utils/trayIds';
@@ -167,7 +167,7 @@ export function buildLoadedFilaments(
 export function computeAmsMapping(
   filamentReqs: { filaments: FilamentRequirement[] } | undefined,
   printerStatus: PrinterStatus | undefined,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
   policies?: FilamentPolicy[] | null,
 ): number[] | undefined {
@@ -328,7 +328,7 @@ export function buildFilamentComparison(
   filamentReqs: FilamentRequirementsResponse | undefined,
   loadedFilaments: LoadedFilament[],
   manualMappings: Record<number, number>,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
   ftsActive = false,
 ): FilamentComparison[] {
@@ -374,14 +374,8 @@ export function buildFilamentComparison(
     }
     // Sort lowest-first when the preference is on. Inventory-tracked spools
     // sort before MQTT-only ones; see preferLowestSortKey for the rationale.
-    if (preferLowest) {
-      available = [...available].sort((a, b) =>
-        compareSortKeys(
-          preferLowestSortKey(a, inventoryByTrayId),
-          preferLowestSortKey(b, inventoryByTrayId),
-        ),
-      );
-    }
+    // Fork: or in the printer's own tray order (orderForPick).
+    available = orderForPick(available, req, preferLowest, inventoryByTrayId);
     return available;
   };
 
@@ -398,7 +392,8 @@ export function buildFilamentComparison(
         // Unique tray_info_idx - only definitive when the colour matches too
         if (coloursMatch(idxMatches[0].color, req.color)) return idxMatches[0];
       } else if (idxMatches.length > 1) {
-        // Multiple trays with same tray_info_idx - use color matching among them
+        // Multiple trays with same tray_info_idx - use color matching among them.
+        // They keep the order `available` was put in above.
         const compatible = idxMatches.filter((f) => filamentTypesCompatible(f.type, req.type));
         const match =
           compatible.find((f) => normalizeColorForCompare(f.color) === normalizeColorForCompare(req.color)) ??
@@ -505,7 +500,7 @@ export function useFilamentMapping(
   filamentReqs: FilamentRequirementsResponse | undefined,
   printerStatus: PrinterStatus | undefined,
   manualMappings: Record<number, number>,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
   slotSpools?: SlotSpoolIdentities,
   /** The signed-in user's filament rules (#3522), from `useFilamentPolicies` */

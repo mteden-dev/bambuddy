@@ -4,7 +4,7 @@ import {
   type FilamentComparison,
   type LoadedFilament,
 } from '../../hooks/useFilamentMapping';
-import { filamentTypesCompatible } from '../../utils/amsHelpers';
+import { filamentTypesCompatible, type PickOrder } from '../../utils/amsHelpers';
 import type { FilamentReqsData } from './types';
 
 /**
@@ -40,7 +40,7 @@ export function perFileAmsMapping(
   reqs: FilamentReqsData | undefined,
   loaded: LoadedFilament[],
   picks: Record<number, number> | undefined,
-  preferLowest?: boolean,
+  preferLowest?: PickOrder,
   inventoryByTrayId?: Map<number, number>,
   ftsActive = false,
 ): number[] | undefined {
