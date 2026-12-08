@@ -774,6 +774,23 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     **„Dlaczego?”**: zwinięte, dopóki ktoś nie kliknie, potem pokazuje decyzje o zadaniu od
     najnowszej, każdą z rozważonymi drukarkami (albo slotami) i powodami, po polsku albo
     angielsku (teksty w `i18n/serverMessages`, inne języki biorą angielski), na telefonie też,
+  - **drukarka, na którą kolejka nie może wysłać pliku, widać ją od razu** (8.12.2026 usługa
+    plików 006 BigBoy przyjmowała połączenie i nic nie odpowiadała; kolejka ponawiała co godzinę
+    przez kilka godzin, a mówił o tym tylko wiersz w kolejce): karta drukarki ma czerwoną albo
+    bursztynową ramkę i pasek z przyczyną (usługa plików nie odpowiada, karta SD, kod dostępu,
+    brak sesji, TLS), radą (restart / karta / kod / samo minie), od kiedy, ile prób, kiedy
+    następna, ile zadań czeka, linkiem „Dlaczego?” do pierwszego z nich i przyciskiem **„Ponów
+    teraz”** (uprawnienie `printers:control`; kończy przerwę jak ponowne połączenie drukarki,
+    następny przebieg kolejki próbuje od razu, seria i jej powiadomienie zostają). Czerwona, gdy
+    trzeba coś zrobić od razu (karta, kod, sesje) albo seria trwa 30 min; wtedy idzie też jedno
+    przypomnienie „Zadanie czeka” z „zrestartuj drukarkę”. Pasek na górze ma „N zablokowana
+    kolejka” (klik filtruje drukarki; filtr „Zablokowana kolejka” sam wraca na wszystkie, gdy nic
+    nie jest zablokowane), szczegóły zadania mają ten sam pasek, wiersz kolejki godzinę następnej
+    próby, a oś czasu „Kolejka zablokowana” pod nazwą drukarki. Przekroczenie czasu ma w kolejce
+    własny powód („usługa plików nie odpowiada — jeśli to nie minie, uruchom drukarkę ponownie”).
+    Stan serii jest w pamięci schedulera (bez zmian w bazie); `GET /api/v1/queue-blocks` (odczyt
+    drukarek) łączy go z zadaniami, `POST /api/v1/queue-blocks/{id}/retry` ponawia, a ślad decyzji
+    zapisuje to jako `dispatch.result retry_asked [user_retry]` (`services/queue_blocks.py`),
   - workflowy forka i ten plik.
 - **Obraz Dockera**: `ghcr.io/mteden-dev/bambuddy`, tylko `linux/arm64` (Raspberry Pi):
   - `:custom` – zawsze najnowszy build,

@@ -76,6 +76,8 @@ import { StaffedHoursDialog } from './StaffedHoursDialog';
 import { PlateMoveSheet } from './products/PlateMoveSheet';
 import { PlateSplitSheet } from './products/PlateSplitSheet';
 import { useJobOrders } from '../hooks/useJobOrders';
+import { usePrinterQueueBlocks } from '../hooks/usePrinterQueueBlocks';
+import { queueBlockFailure } from '../utils/queueBlock';
 import { jobOrdersText, urgentFirst } from '../utils/baseOrders';
 import { fitBarHeight, LANE_BAR_HEIGHT_PX, LANE_PADDING_PX } from '../utils/timelineLayout';
 import { holdIsProblem, queueHold } from '../utils/queueHold';
@@ -917,6 +919,8 @@ export function QueueTimelineView({
     () => new Map((forecast?.printers ?? []).map((p) => [p.printer_id, p])),
     [forecast],
   );
+  // Fork: printers the queue cannot send files to; their lanes say so (services/queue_blocks).
+  const queueBlocks = usePrinterQueueBlocks();
 
   // ── The plan being laid out ──────────────────────────────────────────────
   // Nothing is saved until it is applied; until then the lanes show the plan.
@@ -2160,13 +2164,24 @@ export function QueueTimelineView({
                 const laneEvents = eventsByPrinter.get(printer.id) ?? [];
                 const live = lanePrinterState.get(printer.id);
                 const offline = live != null && !live.connected;
+                const queueBlock = offline ? undefined : queueBlocks?.find((block) => block.printer_id === printer.id);
                 return (
                   <div key={printer.id} className="flex border-b border-bambu-dark-tertiary/40 last:border-b-0">
                     <div className="w-32 sm:w-40 shrink-0 px-3 py-2 border-r border-bambu-dark-tertiary flex items-center gap-2 min-w-0 sticky left-0 z-30 bg-bambu-dark-secondary">
                       <PrinterIcon className={`w-3.5 h-3.5 shrink-0 ${offline || !printer.is_active ? 'text-bambu-gray' : 'text-bambu-green'}`} />
                       <div className="min-w-0">
                         <div className={`text-sm truncate ${offline || !printer.is_active ? 'text-bambu-gray' : 'text-white'}`}>{printer.name}</div>
-                        {(offline || live?.awaiting_plate_clear) && (
+                        {queueBlock ? (
+                          // Fork: why its lane is empty while its jobs wait off the timeline.
+                          <div
+                            className={`text-[10px] truncate flex items-center gap-1 ${queueBlock.needs_action ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-300'}`}
+                            title={t(`printers.queueBlock.failure.${queueBlockFailure(queueBlock.failure)}`)}
+                            data-testid="timeline-queue-block"
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5 shrink-0" aria-hidden />
+                            <span className="truncate">{t('printers.queueBlock.compact')}</span>
+                          </div>
+                        ) : (offline || live?.awaiting_plate_clear) && (
                           <div className="text-[10px] text-bambu-gray truncate">
                             {offline ? t('queue.timeline.offline') : t('queue.timeline.plateClear')}
                           </div>

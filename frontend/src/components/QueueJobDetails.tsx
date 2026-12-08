@@ -35,6 +35,8 @@ import { Button } from './Button';
 import { QueueItemTagChips } from './QueueItemTagChips';
 import { OrderLabelChip } from './OrderLabelChip';
 import { QueueJobWhy } from './QueueJobWhy';
+import { PrinterQueueBlockBanner } from './PrinterQueueBlockBanner';
+import { useQueueBlockForItem } from '../hooks/usePrinterQueueBlocks';
 import { PlateOrderPicker } from './products/PlateOrderPicker';
 import { queueHold } from '../utils/queueHold';
 import { translateWaitingReason } from '../utils/serverMessages';
@@ -242,6 +244,8 @@ export function QueueJobDetails({
         : t('queue.filter.unassigned');
   // Fork: a job waiting for Start never starts by itself; say why, loudly when a problem holds it.
   const hold = isPrinting ? null : queueHold(item, t);
+  // Fork: the printer it waits on cannot take files: why, when it tries again, "Retry now".
+  const queueBlock = useQueueBlockForItem(item.id);
   const status = isPrinting
     ? progress != null
       ? t('queue.timeline.details.printingProgress', { progress: Math.round(progress) })
@@ -330,6 +334,9 @@ export function QueueJobDetails({
               </div>
             ) : (
               <div className="mt-2 text-xs text-bambu-gray break-words">{withColorSquares(status)}</div>
+            )}
+            {queueBlock && !isPrinting && (
+              <PrinterQueueBlockBanner block={queueBlock} variant="details" printerName={nameOf(queueBlock.printer_id)} />
             )}
             {isPrinting && progress != null && (
               <div className="mt-2 h-1.5 rounded-full bg-bambu-dark overflow-hidden">
