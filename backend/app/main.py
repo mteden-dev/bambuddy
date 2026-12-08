@@ -13518,6 +13518,11 @@ from backend.app.api.routes import decision_traces as decision_traces_routes  # 
 
 app.include_router(decision_traces_routes.router, prefix=app_settings.api_prefix)
 
+# Fork: printers the queue cannot send to, and "Retry now" (services/queue_blocks.py).
+from backend.app.api.routes import queue_blocks as queue_blocks_routes  # noqa: E402
+
+app.include_router(queue_blocks_routes.router, prefix=app_settings.api_prefix)
+
 # Fork: orders from Base (base.com) become product orders (services/base_sync.py).
 from backend.app.api.routes import base_sync as base_sync_routes  # noqa: E402
 

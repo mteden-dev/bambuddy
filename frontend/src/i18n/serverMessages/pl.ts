@@ -162,6 +162,7 @@ export default {
     refusedStorage: '{{printer}} odmówiła zapisania pliku — sprawdź jej kartę SD lub dysk USB. Bambuddy sam spróbuje ponownie',
     refusedAuth: '{{printer}} odrzuciła przesłanie pliku — sprawdź jej kod dostępu na stronie Drukarki. Bambuddy sam spróbuje ponownie',
     refusedSessions: '{{printer}} nie ma wolnych sesji przesyłania plików (421 too many connections) — jeśli to nie minie w ciągu kilku minut, uruchom drukarkę ponownie. Bambuddy sam spróbuje ponownie',
+    refusedTimeout: 'Usługa plików drukarki {{printer}} nie odpowiada — jeśli to nie minie, uruchom drukarkę ponownie. Bambuddy sam spróbuje ponownie',
     refusedOther: '{{printer}} nie przyjmuje plików — Bambuddy sam spróbuje ponownie',
     noFilamentNoAms: 'Żaden filament załadowany w tej drukarce nie pasuje do pliku. Potrzebny: {{want}}; drukarka ma {{have}} i nie ma AMS. Załaduj potrzebny filament na szpulę zewnętrzną albo wyślij zadanie na drukarkę, która go ma.',
     unassigned: 'bez przypisania',

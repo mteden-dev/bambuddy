@@ -499,6 +499,8 @@ export const handlers = [
   http.get('/api/v1/queue/forecast', () =>
     HttpResponse.json({ generated_at: new Date().toISOString(), placements: [], off_timeline: [], printers: [], refusals: {} }),
   ),
+  // Fork: printers the queue cannot send files to (none by default).
+  http.get('/api/v1/queue-blocks', () => HttpResponse.json([])),
   http.get('/api/v1/auth/oidc/providers', () => HttpResponse.json([])),
   http.get('/api/v1/auth/oidc/providers/all', () => HttpResponse.json([])),
   // OIDC icon proxy (#1333). Default returns a tiny PNG; individual tests

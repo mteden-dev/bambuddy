@@ -182,11 +182,14 @@ import { HMSErrorModal, filterKnownHMSErrors, isSevereHMSError } from '../compon
 import { AiDetectionModal } from '../components/AiDetectionModal';
 import { aiDetectionClass, OCTOEVERYWHERE_USAGE_LIMIT, type AiDetection } from '../utils/aiDetection';
 import { PrinterQueueWidget } from '../components/PrinterQueueWidget';
+import { PrinterQueueBlockBanner } from '../components/PrinterQueueBlockBanner';
+import { queueBlockRing } from '../utils/queueBlock';
+import { usePrinterQueueBlocks, useQueueBlockFor } from '../hooks/usePrinterQueueBlocks';
 import { PrinterHASensorRow } from '../components/PrinterHASensorRow';
 import { AMSHistoryModal } from '../components/AMSHistoryModal';
 import { AmsBackupModal } from '../components/AmsBackupModal';
 import { HeaterHistoryModal } from '../components/HeaterHistoryModal';
-import type { HeaterSensorKind, PrintQueueItem, QueueForecast } from '../api/client';
+import type { HeaterSensorKind, PrinterQueueBlock, PrintQueueItem, QueueForecast } from '../api/client';
 import { filamentToLoad, queueHold } from '../utils/queueHold';
 import { queueItemDisplayName } from '../utils/queueItemName';
 import { nextQueueItemFor, takesIfClearedNow } from '../utils/queueOnClear';
@@ -255,6 +258,8 @@ const STATUS_FILTER_OPTIONS = [
   { value: 'finished', labelKey: 'printers.status.finished' },
   { value: 'error', labelKey: 'printers.status.error' },
   { value: 'offline', labelKey: 'printers.status.offline' },
+  // Fork: printers the queue cannot send files to (services/queue_blocks).
+  { value: 'queue_blocked', labelKey: 'printers.queueBlock.filter' },
 ] as const;
 
 function isKnownStatusFilter(value: string | null): boolean {
@@ -1258,7 +1263,16 @@ interface PrinterMaintenanceInfo {
 }
 
 // Status summary bar component - uses queryClient to read cached statuses
-function StatusSummaryBar({ printers }: { printers: Printer[] | undefined }) {
+function StatusSummaryBar({
+  printers,
+  queueBlocks,
+  onShowQueueBlocked,
+}: {
+  printers: Printer[] | undefined;
+  // Fork: printers the queue cannot send files to, and how to list just them.
+  queueBlocks?: PrinterQueueBlock[];
+  onShowQueueBlocked?: () => void;
+}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
 
@@ -1359,8 +1373,31 @@ function StatusSummaryBar({ printers }: { printers: Printer[] | undefined }) {
     { count: counts.offline, dot: 'bg-gray-400', label: t('printers.status.offline').toLowerCase() },
   ];
 
+  // Fork: only printers on this page; red once any of them needs someone.
+  const blocked = (queueBlocks ?? []).filter((block) => printers.some((p) => p.id === block.printer_id));
+  const blockedNeedsAction = blocked.some((block) => block.needs_action);
+
   return (
     <div className="mt-1 flex flex-wrap items-center gap-4 gap-y-2 text-bambu-gray">
+      {blocked.length > 0 && (
+        // Fork: which printers, one tap away: the filter lists just them.
+        <button
+          type="button"
+          onClick={onShowQueueBlocked}
+          data-testid="summary-queue-blocked"
+          className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 min-h-[32px] font-medium hover:opacity-80 ${
+            blockedNeedsAction
+              ? 'border-red-400/60 bg-red-500/10 text-red-700 dark:text-red-300'
+              : 'border-amber-400/60 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+          }`}
+          title={blocked.map((block) => printers.find((p) => p.id === block.printer_id)?.name).filter(Boolean).join(', ')}
+        >
+          <AlertTriangle className="w-3.5 h-3.5" aria-hidden />
+          <span>
+            <span className="font-semibold">{blocked.length}</span> {t('printers.queueBlock.summary', { count: blocked.length })}
+          </span>
+        </button>
+      )}
       {badges.map(({ count, dot, label }) => count > 0 && (
         <div key={label} className="flex items-center gap-1.5">
           <div className={`w-2 h-2 rounded-full ${dot}`} />
@@ -2211,6 +2248,8 @@ function PrinterCard({
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { hasPermission, hasAnyPermission, canModify, authEnabled, isAdmin } = useAuth();
+  // Fork: the queue cannot send files to this printer (services/queue_blocks).
+  const queueBlock = useQueueBlockFor(printer.id);
   const [showMenu, setShowMenu] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteArchives, setDeleteArchives] = useState(true);
@@ -4101,7 +4140,8 @@ function PrinterCard({
   return (
     <Card
       id={`printer-card-${printer.id}`}
-      className={`relative flex h-full flex-col ${isSelected ? 'ring-2 ring-bambu-green' : ''} ${selectionMode || viewMode === 'compact' ? 'cursor-pointer' : ''}`}
+      className={`relative flex h-full flex-col ${isSelected ? 'ring-2 ring-bambu-green' : queueBlock ? queueBlockRing(queueBlock) : ''} ${selectionMode || viewMode === 'compact' ? 'cursor-pointer' : ''}`}
+      data-queue-block={queueBlock ? (queueBlock.needs_action ? 'action' : 'warning') : undefined}
       style={cardScaleStyle}
       onClick={handleCardClick}
       onDragEnter={handleCardDragEnter}
@@ -4583,6 +4623,11 @@ function PrinterCard({
               </CardContent>
             </Card>
           </div>
+        )}
+
+        {/* Fork: the queue cannot send files to this printer: why, and "Retry now". */}
+        {queueBlock && printer.is_active !== false && (
+          <PrinterQueueBlockBanner block={queueBlock} variant={viewMode === 'compact' ? 'compact' : 'card'} />
         )}
 
         {/* Status — see the equivalent defensive `=== false` check on the
@@ -9551,6 +9596,8 @@ export function PrintersPage() {
   const [locationFilter, setLocationFilter] = useState<string>(
     () => localStorage.getItem('printerLocationFilter') || 'all'
   );
+  // Fork: printers the queue cannot send files to (summary count and filter).
+  const queueBlocks = usePrinterQueueBlocks();
   const [statusCacheVersion, setStatusCacheVersion] = useState(0);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() => {
     try {
@@ -9923,6 +9970,13 @@ export function PrintersPage() {
     setStatusFilter(value);
     localStorage.setItem('printerStatusFilter', value);
   };
+  // Fork: the blocked-queue filter goes back to every printer once nothing is
+  // blocked, so a remembered filter never greets anyone with an empty page.
+  useEffect(() => {
+    if (statusFilter === 'queue_blocked' && queueBlocks !== undefined && queueBlocks.length === 0) {
+      handleStatusFilterChange('all');
+    }
+  }, [statusFilter, queueBlocks]);
 
   const handleLocationFilterChange = (value: string) => {
     setLocationFilter(value);
@@ -9985,7 +10039,10 @@ export function PrintersPage() {
     }
 
     // Status filter
-    if (statusFilter !== 'all') {
+    if (statusFilter === 'queue_blocked') {
+      // Fork: the printers the queue cannot send files to.
+      result = result.filter(p => queueBlocks?.some(block => block.printer_id === p.id));
+    } else if (statusFilter !== 'all') {
       result = result.filter(p => {
         const status = queryClient.getQueryData<{ connected: boolean; state: string | null; hms_errors?: HMSError[] }>(['printerStatus', p.id]);
         if (!status?.connected) return statusFilter === 'offline';
@@ -10004,7 +10061,7 @@ export function PrintersPage() {
 
     return result;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- statusCacheVersion is intentional: it forces recompute when WebSocket updates printer status cache
-  }, [printers, search, statusFilter, locationFilter, queryClient, statusCacheVersion]);
+  }, [printers, search, statusFilter, locationFilter, queryClient, statusCacheVersion, queueBlocks]);
 
   // Derive unique locations for the location filter dropdown
   const availableLocations = useMemo(() => {
@@ -10470,7 +10527,11 @@ export function PrintersPage() {
             <PrinterIcon className="w-7 h-7 text-bambu-green" />
             {t('printers.title')}
           </h1>
-          <StatusSummaryBar printers={printers} />
+          <StatusSummaryBar
+            printers={printers}
+            queueBlocks={queueBlocks}
+            onShowQueueBlocked={() => handleStatusFilterChange('queue_blocked')}
+          />
         </div>
         <div ref={toolbarRef} className="relative flex items-center gap-2">
           {/* Only show search bar when printers exist */}

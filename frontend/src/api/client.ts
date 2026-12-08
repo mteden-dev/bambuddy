@@ -3294,6 +3294,25 @@ export interface QueueForecastOnClear {
   first_variant?: QueueForecastVariant | null;
 }
 
+/**
+ * Fork: a printer the queue cannot send files to (services/queue_blocks): a run
+ * of refused uploads, with the jobs it holds up. Lasts until an upload succeeds.
+ */
+export interface PrinterQueueBlock {
+  printer_id: number;
+  kind: 'upload_refused';
+  /** The last refusal's FTP failure: timeout, storage, auth, sessions, handshake, cooloff, network. */
+  failure: string | null;
+  refusals: number;
+  since: string | null;
+  /** When the next upload is tried; null once it is due or under way. */
+  retry_at: string | null;
+  retrying: boolean;
+  /** Needs someone now (card, access code, sessions) or has lasted 30 min: red, not amber. */
+  needs_action: boolean;
+  item_ids: number[];
+}
+
 export interface QueueForecastPlateWait {
   printer_id: number;
   start: string;
@@ -7964,6 +7983,10 @@ export const api = {
   getPrinterQueue: (printerId: number, status: string) => printerQueueBatch(status)(printerId),
   // Where and when each pending job is expected to run, for the timeline (fork).
   getQueueForecast: () => request<QueueForecast>('/queue/forecast'),
+  // Fork: printers the queue cannot send to, and "Retry now" (services/queue_blocks).
+  getQueueBlocks: () => request<PrinterQueueBlock[]>('/queue-blocks'),
+  retryQueueBlock: (printerId: number) =>
+    request<{ printer_id: number; backoff_ended: boolean }>(`/queue-blocks/${printerId}/retry`, { method: 'POST' }),
   // Why the queue did what it did with one job, newest last (fork; services/decision_trace).
   getQueueDecisions: (itemId: number, limit = 60) =>
     request<{ code_version: string; decisions: QueueDecision[] }>(

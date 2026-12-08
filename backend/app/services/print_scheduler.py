@@ -461,10 +461,28 @@ def _refused_upload_hold_reason(printer_label: str, kind: FtpFailureKind | None)
             f"{printer_label} has no file-transfer sessions left (421 too many connections) — "
             f"if this does not clear within a few minutes, restart the printer. {_REFUSED_UPLOAD_TAIL}"
         )
+    if kind is FtpFailureKind.TIMEOUT:
+        # Fork: its file service took the connection and never answered (006
+        # BigBoy, 8.12.2026: hours of hourly retries while MQTT looked fine).
+        # Retrying does not fix that; a restart does, and the reconnect ends
+        # the backoff at once (`printer_reconnected`).
+        return (
+            f"{printer_label}'s file service is not answering — if this does not clear, restart the printer. "
+            f"{_REFUSED_UPLOAD_TAIL}"
+        )
     return f"{printer_label} is not accepting files — {_REFUSED_UPLOAD_TAIL}"
 
 
 _REFUSED_UPLOAD_TAIL = "Bambuddy will retry automatically"
+
+# Fork: a run of refused uploads this long is something to act on: the card
+# turns red and one more "job waiting" notification says to restart the printer.
+UPLOAD_REFUSAL_REMINDER_SECONDS = 1800
+
+
+def _still_refused_reason(printer_label: str, minutes: int) -> str:
+    """Fork: the reminder a run of refused uploads sends once it outlasts the threshold."""
+    return f"{printer_label} has not accepted a file for {minutes} min — restart the printer. {_REFUSED_UPLOAD_TAIL}"
 
 
 def _asks_nothing_new(waiting_reason: str) -> bool:
@@ -1555,6 +1573,11 @@ class PrintScheduler:
         # notifies once, and again only if it turns into something the user
         # has to fix. Cleared with `_upload_refusals`.
         self._upload_refusal_notified: dict[int, str] = {}
+        # Fork: when each printer's current run of refusals began (wall clock),
+        # for the card's "since" and the reminder. Cleared with `_upload_refusals`.
+        self._upload_refusal_since: dict[int, float] = {}
+        # Fork: printers whose run already sent its "still refusing" reminder.
+        self._upload_refusal_reminded: set[int] = set()
         # Track which printers are currently auto-drying (printer_id -> start timestamp)
         self._drying_in_progress: dict[int, float] = {}
         # Per-AMS memory of the auto-drying cycles WE armed, keyed by
@@ -1898,6 +1921,7 @@ class PrintScheduler:
             self._upload_refusals,
             self._upload_refusal_kind,
             self._upload_refusal_notified,
+            self._upload_refusal_since,  # fork
             self._wake_failures,
             self._drying_in_progress,
             self._dispatch_holds,
@@ -1906,6 +1930,7 @@ class PrintScheduler:
             self._terminal_since,
         ):
             keyed.pop(printer_id, None)
+        self._upload_refusal_reminded.discard(printer_id)  # fork
         for keyed in (self._auto_dry_units, self._auto_dry_above):
             for key in [key for key in keyed if key[0] == printer_id]:
                 del keyed[key]
@@ -1930,6 +1955,46 @@ class PrintScheduler:
             logger.info("Printer %s reconnected; retrying uploads to it without waiting for the backoff", printer_id)
         if ip_address:
             BambuFTPClient.clear_handshake_cooloff(ip_address)
+
+    def retry_uploads_now(self, printer_id: int, ip_address: str | None) -> bool:
+        """Fork: the card's "Retry now": end a printer's upload backoff before its timer does.
+
+        What a reconnect does (`printer_reconnected`), on the user's word: the
+        next pass, within the check interval, tries the upload again. The run
+        stays (count, since, notified text), so a printer that still refuses
+        gets the next window and no second notification. True when a backoff
+        was running.
+        """
+        ended = self._upload_backoff.pop(printer_id, None) is not None
+        if ip_address:
+            BambuFTPClient.clear_handshake_cooloff(ip_address)
+        logger.info(
+            "Printer %s: retry of refused uploads asked for by the user%s",
+            printer_id,
+            "; backoff ended" if ended else " (no backoff was running)",
+        )
+        return ended
+
+    def upload_refusal_runs(self) -> dict[int, dict[str, Any]]:
+        """Fork: each printer in a run of refused uploads, for services/queue_blocks.
+
+        ``retry_at`` is wall-clock seconds, None once the window has ended (the
+        next pass retries, or an upload is under way).
+        """
+        now_mono = time.monotonic()
+        now_wall = time.time()
+        runs: dict[int, dict[str, Any]] = {}
+        for printer_id, refusals in self._upload_refusals.items():
+            retry_mono = self._upload_backoff.get(printer_id)
+            window_left = retry_mono - now_mono if retry_mono is not None else 0.0
+            runs[printer_id] = {
+                "refusals": refusals,
+                "kind": self._upload_refusal_kind.get(printer_id),
+                "since": self._upload_refusal_since.get(printer_id),
+                "retry_at": now_wall + window_left if window_left > 0 else None,
+                "inflight": any(pid == printer_id for (_task, pid) in self._inflight.values()),
+            }
+        return runs
 
     async def check_queue(self) -> bool:
         """Check for prints ready to start.
@@ -3415,6 +3480,7 @@ class PrintScheduler:
         refusals = self._upload_refusals.get(printer.id, 0) + 1
         self._upload_refusals[printer.id] = refusals
         self._upload_refusal_kind[printer.id] = kind
+        run_since = self._upload_refusal_since.setdefault(printer.id, time.time())  # fork
         backoff = _upload_backoff_seconds(refusals)
         self._upload_backoff[printer.id] = time.monotonic() + backoff
         refused = decision_trace.decide(decision_trace.KIND_DISPATCH, item=item, printer_id=printer.id)  # fork
@@ -3470,6 +3536,26 @@ class PrintScheduler:
             except Exception as e:
                 # The job is safe in the queue either way.
                 logger.debug("Waiting notification failed for item %s: %s", item.id, e)
+        elif (
+            # Fork: a run that outlasts the threshold says so once more, with
+            # what to do: the first notification is hours old by then.
+            printer.id not in self._upload_refusal_reminded
+            and time.time() - run_since >= UPLOAD_REFUSAL_REMINDER_SECONDS
+            and await self._still_waiting_on(db, item.id, None if released else printer.id)
+        ):
+            self._upload_refusal_reminded.add(printer.id)
+            try:
+                await notification_service.on_queue_job_waiting(
+                    job_name=await self._get_job_name(db, item),
+                    target_model=item.target_model or printer.model or "",
+                    waiting_reason=_still_refused_reason(
+                        printer.name or f"printer {printer.id}", int((time.time() - run_since) // 60)
+                    ),
+                    db=db,
+                    printer_id=printer.id,
+                )
+            except Exception as e:
+                logger.debug("Reminder notification failed for item %s: %s", item.id, e)
         try:
             # Closes the dispatch toast for this attempt. Without it the toast
             # keeps spinning on an upload that has ended.
@@ -11093,6 +11179,8 @@ class PrintScheduler:
         self._upload_refusals.pop(printer.id, None)
         self._upload_refusal_kind.pop(printer.id, None)
         self._upload_refusal_notified.pop(printer.id, None)
+        self._upload_refusal_since.pop(printer.id, None)  # fork
+        self._upload_refusal_reminded.discard(printer.id)  # fork
 
         # Parse AMS mapping if stored
         ams_mapping = None

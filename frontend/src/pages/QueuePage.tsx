@@ -23,6 +23,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { queueItemDisplayName } from '../utils/queueItemName';
 import { queueItemThumbnailUrl } from '../utils/queueItemThumbnail';
 import { translateWaitingReason } from '../utils/serverMessages';
+import { QueueBlockRetryHint } from '../components/PrinterQueueBlockBanner';
 import {
   Clock,
   Trash2,
@@ -1109,7 +1110,10 @@ function SortableQueueItem({
           {item.waiting_reason && item.status === 'pending' && (
             <p className="text-[10px] sm:text-xs text-purple-700 dark:text-purple-400 mt-1.5 sm:mt-2 flex items-start gap-1">
               <AlertCircle className="w-3 h-3 mt-0.5 flex-shrink-0" />
-              <span>{withColorSquares(translateWaitingReason(item.waiting_reason, t))}</span>
+              <span>
+                {withColorSquares(translateWaitingReason(item.waiting_reason, t))}
+                <QueueBlockRetryHint itemId={item.id} />
+              </span>
             </p>
           )}
 

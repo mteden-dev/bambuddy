@@ -348,6 +348,39 @@ export default {
       finished: '완료',
       unknown: '알 수 없음'
     },
+    queueBlock: {
+      // Fork: a printer the queue cannot send files to (services/queue_blocks).
+      title: '대기열이 이 프린터로 파일을 보낼 수 없습니다',
+      titleOn: '대기열이 {{printer}}(으)로 파일을 보낼 수 없습니다',
+      compact: '대기열 막힘',
+      failure: {
+        timeout: '파일 서비스가 응답하지 않습니다.',
+        storage: '파일 저장을 거부했습니다.',
+        auth: '파일 전송을 거부했습니다.',
+        sessions: '남은 파일 전송 세션이 없습니다.',
+        handshake: '파일 서비스가 응답했지만 TLS가 아닙니다.',
+        cooloff: 'TLS 핸드셰이크 실패 후 Bambuddy가 대기 중입니다.',
+        network: '파일 서비스 연결이 끊어졌습니다.',
+        other: '파일을 받지 않고 있습니다.',
+      },
+      advice: {
+        restart: '보통 프린터를 재시작하면 해결됩니다. 다시 연결되면 Bambuddy가 바로 파일을 보냅니다.',
+        storage: 'SD 카드나 USB 드라이브를 확인하세요.',
+        auth: '프린터 페이지에서 액세스 코드를 확인하세요.',
+        wait: '보통 저절로 해결됩니다.',
+      },
+      since: '{{time}}부터 · 시도: {{n}}회',
+      nextTry: '다음 시도 {{time}}',
+      tryingNow: '지금 다시 시도 중…',
+      waiting: '대기 중인 작업: {{n}}',
+      retryNow: '지금 다시 시도',
+      retryQueued: 'Bambuddy가 30초 안에 다시 시도합니다',
+      retryFailed: '재시도를 요청하지 못했습니다',
+      why: '이유',
+      filter: '대기열 막힘',
+      summary_one: '개 대기열 막힘',
+      summary_other: '개 대기열 막힘',
+    },
     temperatures: {
       nozzle: '노즐',
       // The H3C's nozzle on the toolhead, by its rack position (#3442).

@@ -129,6 +129,11 @@ const SHAPES: Shape[] = [
     re: /^(?<printer>.+) has no file-transfer sessions left \(421 too many connections\) — if this does not clear within a few minutes, restart the printer\. Bambuddy will retry automatically$/,
     key: 'refusedSessions',
   },
+  // Fork: its file service took the connection and never answered (print_scheduler TIMEOUT).
+  {
+    re: /^(?<printer>.+)'s file service is not answering — if this does not clear, restart the printer\. Bambuddy will retry automatically$/,
+    key: 'refusedTimeout',
+  },
   { re: /^(?<printer>.+) is not accepting files — Bambuddy will retry automatically$/, key: 'refusedOther' },
   {
     re: /^No filament loaded on this printer matches the file\. It needs (?<want>.+); the printer has (?<have>.+) and no AMS\. Load the required filament on the external spool holder, or send this job to a printer that has it\.$/,
