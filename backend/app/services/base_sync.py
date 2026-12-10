@@ -1313,6 +1313,15 @@ async def accept(
         choices = await _draft_choices(db, order, skus, had)
     order.draft = None
     order.have_lines = had or None
+    if order.state != "accepted":
+        # Sent again after it was withdrawn: its cancelled product orders open again, and they are
+        # as new ones are. What no open order counts (pieces printed for it before) goes on the
+        # shelf first, where the panel offered it: only marks take it, not the order by itself.
+        for po in await product_orders_of(db, order.order_id):
+            if po.status == "cancelled":
+                product = await product_service.load_product(db, po.product_id)
+                if product is not None:
+                    await product_service.shelve_free(db, product, note=f"{_label(order)}: sent again")
     if choices is not None:
         wanted = wanted_products(lines_to_make(order, had), skus)
         held = held_products(order)

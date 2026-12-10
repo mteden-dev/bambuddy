@@ -1802,3 +1802,37 @@ async def test_pieces_no_order_counts_go_on_the_shelf_before_a_new_order(
     assert body["shelf"] == {str(parts["Lid"]): 1}
     assert await _planned(db_session) == {parts["Lid"]: 1, parts["Base"]: 1}
     assert await _stock_rows(async_client, shop.product_id) == {"Lid": (1, 1)}
+
+
+async def test_an_order_sent_again_with_nothing_had_prints_it_all(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    """The bug: withdrawn after a lid printed for it, sent again with "I have" at 0, the
+    order took that lid by itself, and printed one lid less than the panel said."""
+    fake_base.orders = [_order(5941, [("SKU-BOX-100-B", 2)])]
+    await _sync(async_client, {shop.printer})
+    await _accept(async_client, 5941, {shop.printer})
+    parts = await _box_parts(async_client, shop.product_id, {shop.printer})
+    # A lid printed for it: it counts for the order.
+    db_session.add(ProductStockAdjustment(part_id=parts["Lid"], printer_id=shop.printer, delta=1))
+    await db_session.commit()
+
+    online, status = _live({shop.printer})
+    with online, status:
+        response = await async_client.post("/api/v1/base-sync/orders/5941/skip")
+    assert response.status_code == 200, response.text
+    # Withdrawn, the lid is offered on the shelf.
+    [waiting] = await _listed(async_client, "skipped", {shop.printer})
+    assert waiting["shelf"] == {str(parts["Lid"]): 1}
+
+    # Sent again with nothing had: the whole order prints, the lid stays on the shelf.
+    body = await _set(async_client, 5941, shop.product_id, 2, {})
+    [po] = await _product_orders(db_session)
+    assert po.status == "open"
+    assert body["shelf"] == {str(parts["Lid"]): 1}
+    assert await _planned(db_session) == {parts["Lid"]: 2, parts["Base"]: 2}
+
+    # Marked as had, it takes that lid off the shelf.
+    body = await _set(async_client, 5941, shop.product_id, 2, {parts["Lid"]: 1})
+    assert body["shelf"] == {}
+    assert await _planned(db_session) == {parts["Lid"]: 1, parts["Base"]: 2}
