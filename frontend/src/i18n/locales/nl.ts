@@ -9477,7 +9477,7 @@ export default {
       preferPct: '% van de printtijd van de plaat (de grootste van de twee)',
       preferHint: 'Een voorkeur beslist gelijke standen en kleine verschillen; een printer die duidelijk eerder klaar is, of het juiste filament geladen heeft, wint toch.',
       swap: 'Een spoel laden of wisselen duurt',
-      swapHint: 'Gerekend vanaf het moment dat er iemand bij de printers is (bemande uren); daarna rekent het plan op een volle spoel.',
+      swapHint: 'Gerekend vanaf het moment dat er iemand bij de printers is (bemande uren); daarna rekent het plan op een volle spoel. Er wordt geen spoel geplaatst als een andere printer het filament al heeft, behalve op de printer met de andere helft van een set.',
       forceColor: 'Platen van bestellingen vragen de kleuren uit hun bestand',
       forceColorHint: 'De wachtrij wacht op de juiste kleur in plaats van te printen met een willekeurige spoel van dat type.',
       handPrints: 'Met de hand geprinte platen tellen mee voor de voorraad',

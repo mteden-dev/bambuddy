@@ -9508,7 +9508,7 @@ errors: {
       preferPct: '% av plattans utskriftstid (det större av de två)',
       preferHint: 'En preferens avgör lika lägen och små skillnader; en skrivare som blir klar klart tidigare, eller har rätt filament laddat, vinner ändå.',
       swap: 'Att ladda eller byta en spole tar',
-      swapHint: 'Räknas från när någon är vid skrivarna (bemannade tider); därefter räknar planen med en full spole.',
+      swapHint: 'Räknas från när någon är vid skrivarna (bemannade tider); därefter räknar planen med en full spole. Ingen spole laddas om en annan skrivare redan har filamentet, utom på den som har andra halvan av ett set.',
       forceColor: 'Plattor från ordrar kräver färgerna i sin fil',
       forceColorHint: 'Kön väntar på rätt färg i stället för att skriva ut från valfri spole av den typen.',
       handPrints: 'Plattor som skrivs ut för hand räknas till lagret',

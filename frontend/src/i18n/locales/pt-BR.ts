@@ -9411,7 +9411,7 @@ export default {
       preferPct: '% do tempo de impressão da placa (o maior dos dois)',
       preferHint: 'Uma preferência decide empates e pequenas diferenças; uma impressora que termina claramente antes, ou com o filamento certo carregado, ainda vence.',
       swap: 'Carregar ou trocar um carretel leva',
-      swapHint: 'Contado a partir de quando há alguém nas impressoras (horário de presença); depois o plano conta com um carretel cheio.',
+      swapHint: 'Contado a partir de quando há alguém nas impressoras (horário de presença); depois o plano conta com um carretel cheio. Nenhum carretel é carregado se outra impressora já tem esse filamento, exceto na que tem a outra metade de um conjunto.',
       forceColor: 'Placas de pedidos exigem as cores do arquivo',
       forceColorHint: 'A fila espera a cor certa em vez de imprimir com qualquer carretel desse tipo.',
       handPrints: 'Placas impressas à mão contam no estoque',

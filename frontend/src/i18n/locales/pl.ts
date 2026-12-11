@@ -9564,7 +9564,7 @@ export default {
       preferPct: '% czasu druku płyty (większe z dwóch)',
       preferHint: 'Preferencja rozstrzyga remisy i małe różnice; drukarka, która skończy wyraźnie wcześniej albo ma założony właściwy filament, i tak wygrywa.',
       swap: 'Założenie lub wymiana szpuli trwa',
-      swapHint: 'Liczone od chwili, gdy ktoś jest przy drukarkach (godziny obsady); potem plan zakłada pełną szpulę.',
+      swapHint: 'Liczone od chwili, gdy ktoś jest przy drukarkach (godziny obsady); potem plan zakłada pełną szpulę. Szpuli nie zakłada się tam, gdzie inna drukarka ma już ten filament; wyjątek: drukarka z drugą połową zestawu.',
       forceColor: 'Płyty z zamówień wymagają koloru z pliku',
       forceColorHint: 'Kolejka poczeka na właściwy kolor zamiast drukować z dowolnej szpuli tego typu.',
       handPrints: 'Płyty drukowane ręcznie liczą się na stan',

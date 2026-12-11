@@ -9479,7 +9479,7 @@ export default {
       preferPct: '% of the plate’s print time (whichever is more)',
       preferHint: 'A preference settles ties and small differences; a printer done clearly sooner, or one with the right filament loaded, still wins.',
       swap: 'Loading or changing a spool takes',
-      swapHint: 'Counted from when someone is at the printers (staffed hours); after it the plan counts on a full spool.',
+      swapHint: 'Counted from when someone is at the printers (staffed hours); after it the plan counts on a full spool. No spool is loaded where another printer has the filament already, except on a printer holding the other half of a set.',
       forceColor: 'Order plates ask for the colours in their files',
       forceColorHint: 'The queue waits for the right colour instead of printing from any spool of that type.',
       handPrints: 'Plates printed by hand count',

@@ -9353,7 +9353,7 @@ export default {
       preferPct: '% (tabla baskı süresinin; ikisinden büyük olanı)',
       preferHint: 'Tercih, eşitlikleri ve küçük farkları belirler; belirgin şekilde daha erken bitiren veya doğru filamenti takılı olan yazıcı yine de kazanır.',
       swap: 'Makara takmak veya değiştirmek sürer:',
-      swapHint: 'Yazıcıların başında biri olduğu andan itibaren sayılır (mesai saatleri); sonrasında plan dolu bir makara varsayar.',
+      swapHint: 'Yazıcıların başında biri olduğu andan itibaren sayılır (mesai saatleri); sonrasında plan dolu bir makara varsayar. Başka bir yazıcıda bu filament zaten varsa makara takılmaz; bir setin diğer yarısını tutan yazıcı hariç.',
       forceColor: 'Sipariş tablaları dosyalarındaki renkleri ister',
       forceColorHint: 'Kuyruk, o türden herhangi bir makarayla basmak yerine doğru rengi bekler.',
       handPrints: 'Elle basılan tablalar stoğa sayılır',

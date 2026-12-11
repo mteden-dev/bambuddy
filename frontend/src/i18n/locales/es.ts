@@ -9434,7 +9434,7 @@ export default {
       preferPct: '% del tiempo de impresión de la placa (el mayor de los dos)',
       preferHint: 'La preferencia decide empates y diferencias pequeñas; una impresora que termina claramente antes, o con el filamento adecuado cargado, gana igualmente.',
       swap: 'Cargar o cambiar una bobina tarda',
-      swapHint: 'Se cuenta desde que hay alguien junto a las impresoras (horario de presencia); después el plan cuenta con una bobina llena.',
+      swapHint: 'Se cuenta desde que hay alguien junto a las impresoras (horario de presencia); después el plan cuenta con una bobina llena. No se carga ninguna bobina si otra impresora ya tiene ese filamento, salvo en la que tiene la otra mitad de un juego.',
       forceColor: 'Las placas de pedidos exigen los colores de su archivo',
       forceColorHint: 'La cola espera el color correcto en lugar de imprimir con cualquier bobina de ese tipo.',
       handPrints: 'Las placas impresas a mano cuentan para el stock',

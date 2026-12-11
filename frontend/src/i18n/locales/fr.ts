@@ -9412,7 +9412,7 @@ export default {
       preferPct: '% du temps d’impression du plateau (le plus grand des deux)',
       preferHint: 'Une préférence départage les égalités et les petits écarts ; une imprimante qui finit nettement plus tôt, ou qui a le bon filament chargé, gagne quand même.',
       swap: 'Charger ou changer une bobine prend',
-      swapHint: 'Compté à partir du moment où quelqu’un est aux imprimantes (heures de présence) ; ensuite le plan compte sur une bobine pleine.',
+      swapHint: 'Compté à partir du moment où quelqu’un est aux imprimantes (heures de présence) ; ensuite le plan compte sur une bobine pleine. Aucune bobine n\'est chargée si une autre imprimante a déjà ce filament, sauf sur celle qui a l\'autre moitié d\'un ensemble.',
       forceColor: 'Les plateaux des commandes exigent les couleurs de leur fichier',
       forceColorHint: 'La file attend la bonne couleur au lieu d’imprimer avec n’importe quelle bobine de ce type.',
       handPrints: 'Les plateaux imprimés à la main comptent dans le stock',

@@ -163,6 +163,30 @@ describe('QueueJobWhy', () => {
     expect(entry).not.toHaveTextContent('10 h');
   });
 
+  it('says where the planner passed over a printer rather than load a spool, by name', async () => {
+    vi.mocked(api.getQueueDecisions).mockResolvedValue({
+      code_version: 'x',
+      decisions: [
+        decision({
+          source: 'planner',
+          kind: 'planner.job',
+          outcome: 'planned',
+          code: 'pinned',
+          printer_id: 2,
+          candidates: [
+            { id: 2, name: 'printer #2', verdict: 'planned', code: 'pinned', detail: { no_load_on: [1] } },
+            { id: 1, name: 'printer #1', verdict: 'planned', code: 'pinned', detail: { spool: 'load' } },
+          ],
+        }),
+      ],
+    });
+    await renderWhy('pl');
+    fireEvent.click(screen.getByRole('button', { name: /Dlaczego\?/ }));
+    const entry = await screen.findByTestId('queue-job-why-entry');
+    expect(entry).toHaveTextContent('nie na P1S-A: tam trzeba by założyć szpulę, ta ma filament');
+    expect(entry).toHaveTextContent('trzeba założyć szpulę');
+  });
+
   it('shows a code it does not know as it came', async () => {
     vi.mocked(api.getQueueDecisions).mockResolvedValue({
       code_version: 'x',

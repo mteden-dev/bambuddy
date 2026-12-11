@@ -9411,7 +9411,7 @@ export default {
       preferPct: '% del tempo di stampa del piatto (il maggiore dei due)',
       preferHint: 'Una preferenza decide i pareggi e le piccole differenze; una stampante che finisce chiaramente prima, o con il filamento giusto caricato, vince comunque.',
       swap: 'Caricare o cambiare una bobina richiede',
-      swapHint: 'Contato da quando qualcuno è presso le stampanti (orari di presenza); dopo il piano conta su una bobina piena.',
+      swapHint: 'Contato da quando qualcuno è presso le stampanti (orari di presenza); dopo il piano conta su una bobina piena. Nessuna bobina viene caricata se un\'altra stampante ha già quel filamento, tranne su quella che ha l\'altra metà di un set.',
       forceColor: 'I piatti degli ordini richiedono i colori del loro file',
       forceColorHint: 'La coda aspetta il colore giusto invece di stampare con qualsiasi bobina di quel tipo.',
       handPrints: 'I piatti stampati a mano contano per il magazzino',

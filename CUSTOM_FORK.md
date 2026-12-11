@@ -517,7 +517,21 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     włączony, a „każdy slot osobno” wyłączone albo tag Tray — liczy się cała pula tego filamentu,
     a płyta zużywa najpierw swój slot, potem resztę puli), rusza dopiero, gdy ktoś jest przy
     drukarkach (godziny obsady), plus czas wymiany (domyślnie 10 min); potem plan liczy pełną
-    szpulę 1 kg. Zadania w kolejce czekające na filament, który ktoś musi założyć, też zajmują pas
+    szpulę 1 kg. **Szpuli nie zakłada się tam, gdzie inna drukarka ma już filament**: drukarka,
+    na której ktoś musiałby założyć szpulę (żaden slot nie ma tego typu w tym kolorze), nie
+    dostaje paczki, gdy inna drukarka, na którą paczka może iść, drukuje ją całą z tego, co ma
+    w AMS — choćby ta skończyła wiele godzin później (wcześniej wystarczyło 10 minut kary, więc
+    zielona baza 223 poszła na wolną 001 bez zielonego, zamiast czekać na 004/005 z zielonym).
+    Pierwszeństwo mają góra i dół z jednej drukarki: paczka to cały zestaw, więc drukarka „ma
+    filament” tylko, gdy ma go na wszystkie płyty zestawu (zestaw nigdy nie rozdziela się, żeby
+    uniknąć założenia szpuli), a drukarka, na której leżą już części zestawu (wieko do
+    wydrukowanej tam bazy), dalej go kończy, także z założeniem szpuli. Wymiana kończącej się
+    szpuli tego samego koloru to nie założenie i liczy się jak dotąd. Drukarka o nieznanym stanie
+    AMS nie blokuje innych. Poprawianie planu (`_improve`) nie przenosi płyt na drukarkę, której
+    trzeba by założyć szpulę. Ślad planera ma przy płycie `no_load_on` (drukarki pominięte
+    z tego powodu), w „Dlaczego?”: „nie na 001: tam trzeba by założyć szpulę, ta ma filament”;
+    preferowana drukarka pominięta tak samo ma `overruled_filament`. Logika:
+    `product_planner._build` (wybór drukarki paczki) i `_improve` (`needless_loads`). Zadania w kolejce czekające na filament, który ktoś musi założyć, też zajmują pas
     w planie od chwili, gdy ktoś będzie na miejscu, plus czas wymiany, więc nowe płyty idą za nimi
     (oś czasu dalej wypisuje je osobno; prognoza gotowości zamówień i okno „Zaplanowane płyty”
     liczą je jak planer). Zadania planera dostają „wymuś kolor” z pliku (do wyłączenia w Planowaniu), żeby

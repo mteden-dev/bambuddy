@@ -9426,7 +9426,7 @@ export default {
       preferPct: '% der Druckzeit der Platte (der größere Wert)',
       preferHint: 'Eine Vorliebe entscheidet Gleichstände und kleine Unterschiede; ein deutlich früher fertiger Drucker oder einer mit dem passenden Filament gewinnt trotzdem.',
       swap: 'Spule einlegen oder wechseln dauert',
-      swapHint: 'Gezählt ab dem Moment, in dem jemand an den Druckern ist (Anwesenheitszeiten); danach rechnet der Plan mit einer vollen Spule.',
+      swapHint: 'Gezählt ab dem Moment, in dem jemand an den Druckern ist (Anwesenheitszeiten); danach rechnet der Plan mit einer vollen Spule. Eine Spule wird nicht eingelegt, wenn ein anderer Drucker das Filament schon hat; ausgenommen ein Drucker mit der anderen Hälfte eines Sets.',
       forceColor: 'Platten aus Bestellungen verlangen die Farben aus ihrer Datei',
       forceColorHint: 'Die Warteschlange wartet auf die richtige Farbe, statt von irgendeiner Spule dieses Typs zu drucken.',
       handPrints: 'Von Hand gedruckte Platten zählen zum Bestand',

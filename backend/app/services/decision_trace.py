@@ -950,6 +950,9 @@ def _plate_detail(plate: Any) -> dict[str, Any]:
         detail["risk"] = option.risk
     if plate.swap:
         detail["spool"] = plate.swap
+    # Fork: printers passed over because a spool would have to be loaded there.
+    if getattr(plate, "load_avoided", ()):
+        detail["no_load_on"] = list(plate.load_avoided)
     if plate.preferred is not None:
         detail["preferred"] = plate.preferred
     if plate.overruled:
@@ -1098,10 +1101,17 @@ def planner_job(
             f"; front of the queue: prints for priority order(s) #{', #'.join(map(str, priority))}" if priority else ""
         )
         waiting = "; waits for its order's print to be confirmed" if waits_for_confirm else ""
+        avoided = getattr(plate, "load_avoided", ())
+        spool = (
+            f"; not on #{', #'.join(map(str, avoided))}: a spool would have to be loaded there, this printer has the filament"
+            if avoided
+            else ""
+        )
         decision.finish(
             outcome,
             "priority_order" if priority else code,
-            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)}; {why}{first}{waiting}",
+            f"{label}: printer #{plate.printer_id}, {_when(plate.start)} → {_when(plate.end)};"
+            f" {why}{spool}{first}{waiting}",
         )
     except Exception as e:
         logger.debug("decision trace: planner job failed: %s", e)
