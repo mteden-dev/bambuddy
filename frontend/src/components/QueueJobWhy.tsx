@@ -66,6 +66,13 @@ function details(
     out.push(t(`${KEY}.details.preferred`, { printer: printerName(d.preferred) }));
   }
   if (typeof d.sooner_by_min === 'number') out.push(t(`${KEY}.details.soonerBy`, { min: d.sooner_by_min }));
+  // Fork: the planner's spool swaps, and the printers it passed over rather than load a spool.
+  if (d.spool === 'load') out.push(t(`${KEY}.details.spoolLoad`));
+  if (d.spool === 'change') out.push(t(`${KEY}.details.spoolChange`));
+  if (Array.isArray(d.no_load_on) && d.no_load_on.length > 0) {
+    const names = d.no_load_on.map((id) => (typeof id === 'number' ? printerName(id) : String(id)));
+    out.push(t(`${KEY}.details.noLoadOn`, { printers: names.join(', ') }));
+  }
   if (typeof d.recent_starts === 'number' && typeof d.interval_min === 'number') {
     out.push(t(`${KEY}.details.recentStarts`, { min: d.interval_min, count: d.recent_starts }));
   }

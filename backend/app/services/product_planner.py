@@ -60,6 +60,16 @@ printer that pools (``filament_pools``: the Tray printer tag, where the AMS
 backup runs a print on into the next spool of the same filament) a spool runs
 out only when its pool does.
 
+A spool is never loaded for work another printer has the filament for: a
+printer that would need one loaded (no spool holds the type and colour) takes
+a package only when no other printer the package can go on prints all of it
+from the spools it has, however much sooner it would be done
+(``PlannedPlate.load_avoided`` names the printers passed over). Matched parts
+come first: the package is the whole set, so a printer counts as having the
+filament only for all of the set's plates, and a printer holding a set's
+pieces already (a lid whose base it printed) still takes the rest of the set,
+a spool loaded or not. A spool changed because one runs out is not a load.
+
 A *preference* (someone would rather a plate printed on a given printer) is a
 nudge, not a pin: in the "who is done first" comparison the preferred printer
 counts as done ``max(prefer_min_s, prefer_pct % of the package's print time)``
@@ -292,6 +302,9 @@ class PlannedPlate:
     overruled: str | None = None
     # With OVERRULED_EARLIER: how much sooner its printer is done.
     overruled_by_s: int = 0
+    # Printers passed over for it because someone would have to load a spool
+    # there, and its printer has the filament (the module docstring, "never loaded").
+    load_avoided: tuple[int, ...] = ()
 
 
 @dataclass
@@ -1031,6 +1044,14 @@ def _to_make(inputs: PlanInputs, have: Pool) -> dict[int, int]:
     return to_make
 
 
+def _holds(inputs: PlanInputs, option: PlateOption, printer_id: int) -> bool:
+    """Whether a spool on the printer holds every filament of ``option`` now (the printer's status known)."""
+    uses = inputs.filament_use.get(option.id, {}).get(printer_id)
+    if not uses:
+        return False
+    return all(use.tray is not None for use in uses)
+
+
 def _fresh_spools(inputs: PlanInputs, printer_id: int) -> _Spools:
     return _Spools(
         inputs.filament_left.get(printer_id, {}),
@@ -1208,12 +1229,16 @@ def _build(
     ) -> tuple[datetime, bool]:
         return _run(inputs, printer_id, chosen, at, state, record)
 
-    def schedule(printer: PlannerPrinter, chosen: tuple[PlateOption, ...], pinned: bool) -> list[PlannedPlate]:
+    def schedule(
+        printer: PlannerPrinter, chosen: tuple[PlateOption, ...], pinned: bool, avoided: tuple[int, ...] = ()
+    ) -> list[PlannedPlate]:
         record: list = []
         free[printer.id], _ = run(printer.id, ordered(chosen), free[printer.id], spools[printer.id], record)
         placed = []
         for option, start, end, ready, notes, needs in record:
-            planned = PlannedPlate(option, printer.id, start, end, ready, pinned, filament=notes, swap=needs)
+            planned = PlannedPlate(
+                option, printer.id, start, end, ready, pinned, filament=notes, swap=needs, load_avoided=avoided
+            )
             plates.append(planned)
             placed.append(planned)
             for part_id, n in option.pieces:
@@ -1259,8 +1284,19 @@ def _build(
             schedule(printer, chosen, True)
             take_matched(printer, units, chosen)
 
-    def finish(printer: PlannerPrinter, chosen: tuple[PlateOption, ...]) -> tuple[datetime, bool]:
-        return run(printer.id, ordered(chosen), free[printer.id], spools[printer.id].copy(), None)
+    def finish(printer: PlannerPrinter, chosen: tuple[PlateOption, ...]) -> tuple[datetime, bool, bool]:
+        """When ``printer`` would be done with ``chosen``, whether a spool is swapped, and whether one is loaded."""
+        record: list = []
+        done_at, swapped = run(printer.id, ordered(chosen), free[printer.id], spools[printer.id].copy(), record)
+        return done_at, swapped, any(needs == SWAP_LOAD for *_, needs in record)
+
+    def has_filament(printer: PlannerPrinter, chosen: tuple[PlateOption, ...], loads: bool) -> bool:
+        """Whether ``printer`` prints all of ``chosen`` from the spools it has (its filament known)."""
+        return not loads and bool(chosen) and all(inputs.filament_use.get(o.id, {}).get(printer.id) for o in chosen)
+
+    def set_here(printer: PlannerPrinter, kind: str) -> bool:
+        """Whether ``printer`` holds pieces of a set the matched package finishes (a lid whose base it printed)."""
+        return kind == "matched" and any(leftover[m.id].get(printer.id, 0) > 0 for m in matched)
 
     prefs = list(inputs.preferences)
     matched_ids = frozenset(m.id for m in matched)
@@ -1270,7 +1306,9 @@ def _build(
         """How much sooner another printer must be done to beat the preferred one."""
         return _prefer_margin_s(inputs, chosen)
 
-    def settle(relevant: list[Preference], placed: list[PlannedPlate], best: tuple, candidates: dict) -> float:
+    def settle(
+        relevant: list[Preference], placed: list[PlannedPlate], best: tuple, candidates: dict, barred: set[int]
+    ) -> float:
         """Hand a placed package's preferences to its plates; returns the cost of those it overrules."""
         winner = best[0].id
         mine = [pr for pr in relevant if pr.printer_id == winner]
@@ -1291,7 +1329,7 @@ def _build(
             rival = candidates.get(pr.printer_id)
             if rival is None:
                 planned.overruled = OVERRULED_UNAVAILABLE
-            elif rival[5] and not best[5]:
+            elif pr.printer_id in barred or (rival[5] and not best[5]):
                 planned.overruled = OVERRULED_FILAMENT
             else:
                 planned.overruled = OVERRULED_EARLIER
@@ -1320,7 +1358,8 @@ def _build(
             group_parts = matched_ids if kind == "matched" else frozenset((part_id,))
             relevant = [pr for pr in prefs if pr.parts & group_parts]
             preferred_ids = {pr.printer_id for pr in relevant}
-            # printer id -> (printer, units, chosen, products, done at, spool swapped)
+            # printer id -> (printer, units, chosen, products, done at, spool swapped,
+            # spool loaded, prints it all from the spools it has)
             candidates: dict[int, tuple] = {}
             for printer in inputs.printers:
                 cap = caps.get((printer.model, kind), wanted) or wanted
@@ -1339,17 +1378,26 @@ def _build(
                     units = target
                 if chosen is None or (not chosen and kind != "matched"):
                     continue
-                done_at, swapped = finish(printer, chosen)
-                candidates[printer.id] = (printer, units, chosen, products, done_at, swapped)
+                done_at, swapped, loads = finish(printer, chosen)
+                holds = has_filament(printer, chosen, loads)
+                candidates[printer.id] = (printer, units, chosen, products, done_at, swapped, loads, holds)
             if not candidates:
                 continue
+            # No spool is loaded for a package another printer has the filament
+            # for, however much sooner it would be done, except to finish a set
+            # whose pieces the printer holds (the module docstring).
+            barred: set[int] = set()
+            if any(c[7] for c in candidates.values()):
+                barred = {pid for pid, c in candidates.items() if c[6] and not set_here(c[0], kind)}
+            choices = [c for pid, c in candidates.items() if pid not in barred]
+            avoided = tuple(sorted(barred))
             # A preferred printer that needs a spool swapped for the package
             # loses its nudge to one that does not.
-            clean = any(not c[5] for c in candidates.values())
+            clean = any(not c[5] for c in choices)
             best_key = None
             best: tuple = ()
-            for candidate in candidates.values():
-                printer, _, chosen, products, done_at, swapped = candidate
+            for candidate in choices:
+                printer, _, chosen, products, done_at, swapped, _, _ = candidate
                 wait = (done_at - now).total_seconds()
                 # Someone's preference for the group, else the plates' printer tags.
                 nudged = printer.id in preferred_ids
@@ -1360,11 +1408,11 @@ def _build(
                 if best_key is None or key < best_key:
                     best_key, best = key, candidate
             printer, units, chosen = best[0], best[1], best[2]
-            placed_plates = schedule(printer, chosen, kind == "matched")
+            placed_plates = schedule(printer, chosen, kind == "matched", avoided)
             if kind == "matched":
                 take_matched(printer, units, chosen)
             if relevant:
-                pref_penalty += settle(relevant, placed_plates, best, candidates)
+                pref_penalty += settle(relevant, placed_plates, best, candidates, barred)
             placed = True
             break
         if not placed:
@@ -1460,7 +1508,10 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
     Plates someone preferred a printer for are only reordered, so the plan's
     preference cost stays as it was. Matched pieces never drop on their
     printer and loose pieces never below what the orders need, so nothing
-    becomes short. Bounded by ``IMPROVE_MAX_MOVES`` and ``IMPROVE_MAX_TRIES``.
+    becomes short. No move adds a spool loaded for a plate another printer has
+    the filament for (``_build`` already chose where one is loaded: the spool
+    rule in the module docstring). Bounded by ``IMPROVE_MAX_MOVES`` and
+    ``IMPROVE_MAX_TRIES``.
     """
     if not start.plates:
         return start
@@ -1505,6 +1556,26 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
 
     def finishing(option: PlateOption) -> int:
         return max((finish_of.get(part_id, 0) for part_id, _ in option.pieces), default=0)
+
+    held_elsewhere: dict[tuple[int, int], bool] = {}
+
+    def needless_loads(candidate: Lanes, printer_ids: Iterable[int]) -> int:
+        """The plates on ``printer_ids`` loading a spool another printer they run on holds already."""
+        count = 0
+        for printer_id in printer_ids:
+            for planned in candidate[printer_id]:
+                if planned.swap != SWAP_LOAD:
+                    continue
+                key = (planned.option.id, printer_id)
+                if key not in held_elsewhere:
+                    held_elsewhere[key] = any(
+                        other.id != printer_id
+                        and planned.option.runs_on(other)
+                        and _holds(inputs, planned.option, other.id)
+                        for other in inputs.printers
+                    )
+                count += held_elsewhere[key]
+        return count
 
     def swaps(current: Lanes, printer_id: int) -> Iterable[Lanes]:
         made: dict[int, int] = {}
@@ -1603,6 +1674,8 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
                     if tries > IMPROVE_MAX_TRIES:
                         break
                     candidate = {**lanes, **{pid: timed(pid, lane) for pid, lane in changed.items()}}
+                    if needless_loads(candidate, changed) > needless_loads(lanes, changed):
+                        continue
                     # Cheaper by more than rounding: no endless moves between equals.
                     scored = evaluate(candidate, cost - 1e-6)
                     if scored is not None and scored[0] < cost - 1e-6:
