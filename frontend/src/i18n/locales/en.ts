@@ -7182,6 +7182,8 @@ export default {
     insufficientFilamentMessage: 'Some assigned spools have less filament remaining than this print needs:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: needs {{required}}g, remaining {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: needs {{required}}g, {{remaining}}g available across matching spools (AMS Filament Backup)',
+    queueWaitForSpool: 'Queue, wait for a spool',
+    insufficientFilamentChoices: '"{{wait}}": the queue holds these jobs until the slot has a spool that is enough. "{{anyway}}": only for the spools in the slots now; once a slot is emptied or gets another spool, the queue checks again.',
     printAnyway: 'Print anyway',
     forceColorMatch: 'Force color match',
     forcedColorStandIn: 'Waits for {{color}}; the spool shown will not be used. Pick a slot to print with that spool instead.',

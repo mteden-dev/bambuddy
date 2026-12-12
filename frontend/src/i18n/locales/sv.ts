@@ -7210,6 +7210,8 @@ errors: {
     insufficientFilamentMessage: 'Vissa tilldelade rullar har mindre filament kvar än denna utskrift behöver:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: behöver {{required}}g, återstående {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: behöver {{required}}g, {{remaining}}g tillgängligt över matchande rullar (AMS-filamentbackup)',
+    queueWaitForSpool: 'Köa, vänta på spole',
+    insufficientFilamentChoices: '"{{wait}}": kön håller dessa jobb tills facket har en spole som räcker. "{{anyway}}": bara för spolarna som sitter i facken nu; töms ett fack eller får en annan spole kontrollerar kön igen.',
     printAnyway: 'Skriv ut ändå',
     forceColorMatch: 'Tvinga färgmatchning',
     forcedColorStandIn: 'Väntar på {{color}}; den visade spolen används inte. Välj ett fack för att skriva ut med den spolen i stället.',

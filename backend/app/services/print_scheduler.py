@@ -57,6 +57,7 @@ from backend.app.services import (
     file_colors,  # fork: every job asks for its file's colours
     kprofile_drift,
     plate_clear,
+    print_anyway,  # fork: Print Anyway holds for the spools it was given for
     print_confirm,  # fork: nothing of an order prints before its Print is confirmed
     print_dispatch_context,
     printer_hours,  # fork: hours copied from the printer, named in the trace
@@ -3266,6 +3267,12 @@ class PrintScheduler:
                     await hold_item(item, print_confirm.WAITING_REASON, notify=False)
                     skip_reasons["awaiting_confirm"] = skip_reasons.get("awaiting_confirm", 0) + 1
                     continue
+                # Fork (services/print_anyway.py): before the look-ahead and the gates
+                # below, so a job whose spool is gone says so while it waits.
+                try:
+                    await self._take_back_print_anyway(db, item)
+                except Exception as e:
+                    logger.warning("Queue item %s: checking its Print Anyway failed: %s", item.id, e)
                 # Check scheduled time first (scheduled_time is stored in UTC from ISO string)
                 if item.scheduled_time:
                     sched = item.scheduled_time
@@ -7173,6 +7180,63 @@ class PrintScheduler:
             return []
         return missing if len(missing) == len(printed) else [r for r in missing if r.get("force_color_match")]
 
+    async def _take_back_print_anyway(self, db: AsyncSession, item: PrintQueueItem) -> bool:
+        """Fork: drop ``item``'s Print Anyway once a tray it prints from is empty or holds another spool.
+
+        The answer was about the spools in those trays (services/print_anyway.py).
+        The first pass that sees it notes them; a later one compares, and when
+        one is gone the job is judged again like any other: held for the
+        filament with no tray, staged for a spool too light. Nothing changes
+        without evidence: no printer, mapping, status, reported trays or
+        readable file. Returns True when the answer was taken back.
+        """
+        if not item.skip_filament_check or not item.printer_id or item.use_ams is False:
+            return False
+        try:
+            mapping = json.loads(item.ams_mapping) if item.ams_mapping else None
+        except (json.JSONDecodeError, TypeError):
+            return False
+        if not isinstance(mapping, list):
+            return False
+        status = printer_manager.get_status(item.printer_id)
+        if status is None:
+            return False
+        loaded = {f["global_tray_id"] for f in self._build_loaded_filaments(status)}
+        if not loaded:
+            return False
+        required = await self._get_filament_requirements(db, item)
+        if not required:
+            return False
+        layout = printer_tray_layout(item.printer_id)
+        spoolman = await self._get_bool_setting(db, "spoolman_enabled")
+        trays = print_anyway.printed_trays(required, mapping)
+        noted = print_anyway.load_note(item.print_anyway_spools, item.printer_id)
+        if noted is None:
+            # Trays empty now are left out: loading them is what the answer waited for.
+            here = [tray for tray in trays if tray in loaded or layout.is_external(tray)]
+            spools = await print_anyway.spools_in_trays(db, item.printer_id, here, layout, spoolman=spoolman)
+            item.print_anyway_spools = print_anyway.dump_note(item.printer_id, spools)
+            await db.commit()
+            return False
+        spools_now = await print_anyway.spools_in_trays(
+            db,
+            item.printer_id,
+            [tray for tray in noted if tray in loaded or layout.is_external(tray)],
+            layout,
+            spoolman=spoolman,
+        )
+        reasons = print_anyway.taken_back(
+            noted, loaded, spools_now, layout, lambda tray: _slot_label_from_global_tray(tray, layout)
+        )
+        if not reasons:
+            return False
+        item.skip_filament_check = False  # the note goes with it (print_anyway.install_hooks)
+        await db.commit()
+        logger.info("Queue item %s: Print Anyway taken back, it was for other spools (%s)", item.id, "; ".join(reasons))
+        if (trace_pass := decision_trace.current_pass()) is not None:  # fork: decision trace
+            trace_pass.current.note(print_anyway_taken_back=reasons)
+        return True
+
     async def _stored_mapping_conflict(
         self,
         db: AsyncSession,
@@ -7218,9 +7282,10 @@ class PrintScheduler:
         only a forced slot (#3280) whose tray now holds its type in another
         colour or profile is a conflict: the spool it was matched to has moved
         (4.12.2026: 004 was held with ``[2]``, green PETG in A3; a day later A3
-        held black and green was in A2). Not a conflict there: an empty tray,
-        a short mapping, an empty external spool, which is what Print Anyway
-        acknowledges. And a slot on a tray of another material marks the whole
+        held black and green was in A2). Nor a forced slot whose AMS tray is
+        empty now (12.12.2026). Not a conflict there: an empty tray of a slot
+        not forced, a short mapping, an empty external spool, which is what
+        Print Anyway acknowledges. And a slot on a tray of another material marks the whole
         mapping as chosen by hand: the print dialog sends such a pick with
         ``skip_filament_check`` so that it is kept (``mappingSubstitutesMaterial``),
         and keeps its other slots out of the colour check too, so nothing in it
@@ -7296,6 +7361,13 @@ class PrintScheduler:
 
             loaded_tray = by_tray.get(tray)
             if loaded_tray is None and print_anyway:
+                # Fork: not a forced slot on an empty AMS tray. The printer would
+                # load nothing there, or whatever goes in next in any colour
+                # (12.12.2026: 004 sent FDE to an empty A3, see services/print_anyway.py).
+                if req.get("force_color_match") and tray < 254 and not layout.is_external(tray):
+                    forced_conflict = forced_conflict or (
+                        f"slot {slot_id} is forced to {req.get('type')} {req.get('color')} but tray {tray} is empty"
+                    )
                 continue
             if loaded_tray is None:
                 # A mapping made for a printer that feeds this slot from its

@@ -7121,6 +7121,8 @@ export default {
     insufficientFilamentMessage: 'Certaines bobines assignées ont moins de filament restant que nécessaire pour cette impression :',
     insufficientFilamentLine: '{{printer}} - {{slot}} : nécessite {{required}}g, restant {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}} : nécessite {{required}}g, {{remaining}}g disponibles sur les bobines correspondantes (AMS Filament Backup)',
+    queueWaitForSpool: 'Mettre en file, attendre une bobine',
+    insufficientFilamentChoices: '« {{wait}} » : la file retient ces travaux jusqu’à ce que le slot ait une bobine suffisante. « {{anyway}} » : seulement pour les bobines actuellement dans les slots ; si un slot est vidé ou reçoit une autre bobine, la file vérifie à nouveau.',
     printAnyway: 'Imprimer quand même',
     forceColorMatch: 'Forcer correspondance des couleurs',
     forcedColorStandIn: 'Attend {{color}} ; la bobine affichée ne sera pas utilisée. Choisissez un emplacement pour imprimer avec cette bobine à la place.',

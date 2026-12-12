@@ -325,6 +325,23 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     bez gramów: `_filament_asks`), a blokada, która potem wstrzyma zadanie, drugiego nie wysyła.
     Ważone jest tylko to pierwsze zadanie, ze stanem szpul na teraz (zużycie trwającego druku
     księguje się po jego końcu). Fakt w śladzie decyzji: `short_ahead`.
+  - **„Drukuj mimo to” tylko dla szpul, przy których kliknięto**: 12.12.2026 na 004 dwie płyty
+    FDE (Bottom 98 g, Top 69 g) dodano o 09:19 z „Drukuj mimo to” przy szpuli z 60 g w A3, bo
+    „Anuluj” w oknie „Za mało filamentu” wycofywał też zadania na 001 i 003. Zgoda działała bez
+    końca: Bottom ruszył o 13:53 i skończył się w połowie, a Top po potwierdzeniu płyty o 20:30
+    poszedł z `[2, 0]` na pusty A3. Teraz: (1) okno ma trzeci przycisk **„Dodaj i czekaj na
+    szpulę”** (na górze, zielony; przyciski jeden pod drugim, bo trzy obok siebie nie mieszczą się
+    na telefonie): zadania idą do kolejki bez zgody, a krótkie kolejka wstrzymuje jak każde
+    (`filament_short`) i puszcza po włożeniu szpuli, która wystarczy. Przy samych slotach bez
+    liczonej ilości przycisku nie ma, bo kolejka nie ma czego pilnować. (2) Kolejka przy pierwszym
+    przebiegu ze zgodą zapisuje szpulę każdego traya, z którego płyta drukuje
+    (`print_anyway_spools`), i cofa zgodę, gdy tray jest pusty albo ma inną szpulę; zadanie jest
+    wtedy sprawdzane jak każde inne. Tray pusty w chwili zgody nie jest zapisany (jego załadowania
+    zgoda właśnie czekała). Zapis znika przy zmianie zgody, mapowania albo drukarki. W śladzie
+    fakt `print_anyway_taken_back`. (3) Slot z wymuszonym kolorem na pustym trayu AMS jest
+    konfliktem także przy zgodzie (`_stored_mapping_conflict`), więc mapowanie liczy się od nowa i
+    zadanie czeka na kolor („Needs PETG #E2DF60”), a Start odmawia „Drukuj mimo to”. Logika:
+    `services/print_anyway.py`, testy `test_print_anyway_spools_fork.py`.
   - **szpule slotów** (licznik filamentu bez numerów, tagów i QR): rolka w slocie AMS bez
     przypisanej szpuli świeci się na karcie drukarki (niebieski pierścień i plakietka „NOWA”);
     nic nie świeci, dopóki karta nie zna trybu magazynu i przypisań slotów. Pod rzędem AMS jedna

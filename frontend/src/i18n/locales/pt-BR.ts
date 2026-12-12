@@ -7120,6 +7120,8 @@ export default {
     insufficientFilamentMessage: 'Alguns dos carretéis atribuídos têm menos filamento restante do que o necessário para esta impressão:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: necessário {{required}}g, restante {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: necessário {{required}}g, {{remaining}}g disponíveis entre bobinas correspondentes (AMS Filament Backup)',
+    queueWaitForSpool: 'Enfileirar, aguardar carretel',
+    insufficientFilamentChoices: '"{{wait}}": a fila segura estes trabalhos até o slot ter um carretel suficiente. "{{anyway}}": só para os carretéis que estão agora nos slots; se um slot esvaziar ou receber outro carretel, a fila verifica de novo.',
     printAnyway: 'Imprimir mesmo assim',
     forceColorMatch: 'Forçar correspondência de cor',
     forcedColorStandIn: 'Aguardando {{color}}; o carretel mostrado não será usado. Escolha um slot para imprimir com esse carretel.',

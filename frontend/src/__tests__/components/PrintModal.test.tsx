@@ -2348,6 +2348,43 @@ describe('PrintModal — per-plate filament mapping (#2551 follow-up)', () => {
     expect(screen.queryByText(/- External: needs/)).not.toBeInTheDocument();
   });
 
+  it('queues every printer without Print Anyway when the warning is answered with wait for a spool', async () => {
+    // Fork, 12.12.2026: Cancel dropped the other printers' jobs too, so Print
+    // Anyway was the only way to queue them, and it waved the short printer's
+    // job past the scheduler's check hours later. Without it the scheduler
+    // stages that job until a spool that is enough is loaded.
+    const queued: { printer_id: number; skip_filament_check?: boolean }[] = [];
+    server.use(
+      http.get('/api/v1/printers/:id/inventory-remain', ({ params }) => {
+        const grams = params.id === '1' ? 10 : 1000;
+        return HttpResponse.json({
+          inventory_remain_g: { '0': grams },
+          slot_materials: [
+            { ams_id: 0, tray_id: 0, global_tray_id: 0, material_key: 'preset:GFA00|color:FF0000', remaining_g: grams, extruder: 0 },
+          ],
+        });
+      }),
+      http.post('/api/v1/queue/', async ({ request }) => {
+        queued.push((await request.json()) as { printer_id: number; skip_filament_check?: boolean });
+        return HttpResponse.json({ id: queued.length, status: 'pending' });
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<PrintModal mode="create" archiveId={1} archiveName="Two.gcode.3mf" onClose={mockOnClose} />);
+    await waitFor(() => expect(screen.getByText('X1 Carbon')).toBeInTheDocument());
+    await user.click(screen.getByText('X1 Carbon'));
+    await user.click(screen.getByText('P1S'));
+
+    await user.click(document.querySelector('button[type="submit"]') as HTMLElement);
+    await waitFor(() => expect(screen.getByText(/Not enough filament/i)).toBeInTheDocument());
+    expect(screen.getByText(/the queue holds these jobs until the slot has a spool/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /queue, wait for a spool/i }));
+
+    await waitFor(() => expect(queued.length).toBe(2));
+    queued.forEach((q) => expect(q.skip_filament_check).toBeUndefined());
+  });
+
   it('sums what the plates draw from one spool before warning about it', async () => {
     // Both plates map to the same red tray. 60 g left covers either plate on its
     // own (40 g), but not both — the check has to add them up, not test them

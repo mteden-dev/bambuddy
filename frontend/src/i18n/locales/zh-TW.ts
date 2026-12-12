@@ -7120,6 +7120,8 @@ export default {
     insufficientFilamentMessage: '部分已分配料盤的剩餘耗材少於本次列印所需：',
     insufficientFilamentLine: '{{printer}} - {{slot}}：需要 {{required}}g，剩餘 {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}：需要 {{required}}g，相符料卷共剩餘 {{remaining}}g（AMS 備用料盤）',
+    queueWaitForSpool: '加入佇列，等待線軸',
+    insufficientFilamentChoices: '「{{wait}}」：佇列會暫緩這些工作，直到槽位中有足夠的線軸。「{{anyway}}」：僅適用於目前槽位中的線軸；槽位清空或換上其他線軸後，佇列會重新檢查。',
     printAnyway: '仍然列印',
     forceColorMatch: '強制顏色匹配',
     forcedColorStandIn: '等待 {{color}}；不會使用所示耗材。選擇一個槽位以改用該耗材列印。',

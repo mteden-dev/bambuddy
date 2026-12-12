@@ -7281,6 +7281,8 @@ export default {
     insufficientFilamentMessage: 'Niektóre przypisane szpule mają mniej filamentu, niż wymaga ten wydruk:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: wymagane {{required}}g, pozostało {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: wymagane {{required}}g, dostępne {{remaining}}g łącznie na pasujących szpulach (AMS Filament Backup)',
+    queueWaitForSpool: 'Dodaj i czekaj na szpulę',
+    insufficientFilamentChoices: '„{{wait}}”: kolejka wstrzyma te zadania, aż w slocie będzie szpula, która wystarczy. „{{anyway}}”: tylko dla szpul, które są teraz w slotach; gdy slot się opróżni albo dostanie inną szpulę, kolejka sprawdzi znowu.',
     printAnyway: 'Drukuj mimo to',
     forceColorMatch: 'Wymuś dopasowanie koloru',
     forcedColorStandIn: 'Czeka na {{color}}; pokazana szpula nie zostanie użyta. Wybierz slot, aby zamiast tego drukować tą szpulą.',

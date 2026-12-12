@@ -7274,6 +7274,8 @@ export default {
     insufficientFilamentMessage: "У деяких призначених котушках залишилося менше філаменту, ніж потрібно для друку:",
     insufficientFilamentLine: "{{printer}} - {{slot}}: потрібно {{required}}g, залишилося {{remaining}}g",
     insufficientFilamentLinePooled: "{{printer}} - {{slot}}: потрібно {{required}}g, доступно {{remaining}}g на відповідних котушках (резервне перемикання філаменту AMS)",
+    queueWaitForSpool: "Додати в чергу, чекати котушку",
+    insufficientFilamentChoices: "«{{wait}}»: черга затримає ці завдання, доки в слоті не буде котушки, якої вистачить. «{{anyway}}»: лише для котушок, які зараз у слотах; якщо слот спорожніє або отримає іншу котушку, черга перевірить знову.",
     printAnyway: "Усе одно друкувати",
     forceColorMatch: "Примусовий збіг кольорів",
     forcedColorStandIn: 'Очікує {{color}}; показану котушку не буде використано. Виберіть слот, щоб друкувати цією котушкою.',

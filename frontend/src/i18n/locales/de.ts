@@ -7134,6 +7134,8 @@ export default {
     insufficientFilamentMessage: 'Einige zugewiesene Spulen haben weniger Filament als dieser Druck benötigt:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: benötigt {{required}}g, verbleibend {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: benötigt {{required}}g, {{remaining}}g über passende Spulen verfügbar (AMS Filament Backup)',
+    queueWaitForSpool: 'Einreihen, auf Spule warten',
+    insufficientFilamentChoices: '„{{wait}}“: Die Warteschlange hält diese Aufträge zurück, bis im Slot eine Spule ist, die reicht. „{{anyway}}“: nur für die Spulen, die jetzt in den Slots sind; wird ein Slot leer oder bekommt eine andere Spule, prüft die Warteschlange erneut.',
     printAnyway: 'Trotzdem drucken',
     forceColorMatch: 'Farbe erzwingen',
     forcedColorStandIn: 'Wartet auf {{color}}; die angezeigte Spule wird nicht verwendet. Wählen Sie einen Slot, um stattdessen mit dieser Spule zu drucken.',

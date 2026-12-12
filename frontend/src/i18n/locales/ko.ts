@@ -6904,6 +6904,8 @@ export default {
     insufficientFilamentMessage: '일부 할당된 스풀에 이 인쇄에 필요한 것보다 적은 필라멘트가 남아 있습니다:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: {{required}}g 필요, {{remaining}}g 남음',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: {{required}}g 필요, 일치하는 스풀 합계 {{remaining}}g (AMS 필라멘트 백업)',
+    queueWaitForSpool: '대기열에 추가하고 스풀 기다리기',
+    insufficientFilamentChoices: '"{{wait}}": 슬롯에 충분한 스풀이 들어올 때까지 대기열이 이 작업들을 보류합니다. "{{anyway}}": 지금 슬롯에 있는 스풀에만 적용됩니다. 슬롯이 비거나 다른 스풀로 바뀌면 대기열이 다시 확인합니다.',
     printAnyway: '그래도 인쇄',
     forceColorMatch: '색상 일치 강제',
     forcedColorStandIn: '{{color}} 대기 중. 표시된 스풀은 사용되지 않습니다. 대신 해당 스풀로 인쇄하려면 슬롯을 선택하세요.',

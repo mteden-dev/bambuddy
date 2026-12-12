@@ -6440,6 +6440,9 @@ async def _run_migrations(conn):
     )
     # Fork (products): the order a job was assigned to by hand; its pieces go there first.
     await _safe_execute(conn, "ALTER TABLE custom_product_jobs ADD COLUMN for_order_id INTEGER")
+    # Fork (queue): the spools a "Print Anyway" was given for (services/print_anyway.py).
+    # Nullable TEXT (JSON), no default -- identical DDL on SQLite and Postgres.
+    await _safe_execute(conn, "ALTER TABLE print_queue ADD COLUMN print_anyway_spools TEXT")
     # Fork (products): whether a job's pieces count. Plates printed by hand do
     # not by default, so the ones linked before the column (stock nobody can
     # vouch for) stop counting once, when it is added.

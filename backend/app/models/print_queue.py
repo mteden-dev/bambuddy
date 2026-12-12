@@ -194,6 +194,14 @@ class PrintQueueItem(Base):
     # "scheduler re-flagged" (#1698-followup).
     skip_filament_check: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
+    # Fork (services/print_anyway.py): the spools in the trays the plate prints
+    # when the queue first saw "Print Anyway", as JSON {"printer_id", "trays":
+    # {global tray id: spool id or null}}. The answer was about those spools: a
+    # tray emptied or given another spool since takes it back. NULL until the
+    # queue has looked, and again whenever the answer, the mapping or the
+    # printer changes.
+    print_anyway_spools: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # Tracking
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

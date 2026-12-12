@@ -7134,6 +7134,8 @@ export default {
     insufficientFilamentMessage: '割り当てられたスプールの一部は、この印刷に必要な量より残量が少ないです:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: 必要 {{required}}g、残り {{remaining}}g',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: 必要 {{required}}g、一致するスプール合計で {{remaining}}g（AMSフィラメントバックアップ）',
+    queueWaitForSpool: 'キューに追加してスプールを待つ',
+    insufficientFilamentChoices: '「{{wait}}」: スロットに十分なスプールが入るまで、キューはこれらのジョブを保留します。「{{anyway}}」: 現在スロットにあるスプールに対してのみ有効です。スロットが空になるか別のスプールに替わると、キューは再確認します。',
     printAnyway: 'それでも印刷',
     forceColorMatch: 'カラーマッチを強制',
     forcedColorStandIn: '{{color}} を待機中。表示中のスプールは使用されません。代わりにそのスプールで印刷するにはスロットを選択してください。',

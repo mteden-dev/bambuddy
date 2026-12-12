@@ -7179,6 +7179,8 @@ export default {
     insufficientFilamentMessage: 'Sommige toegewezen spoelen bevatten minder filament dan deze afdruk nodig heeft:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: vereist {{required}}g, {{remaining}}g resterend',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: vereist {{required}}g, {{remaining}}g beschikbaar over overeenkomende spoelen (AMS Filament Backup)',
+    queueWaitForSpool: 'In wachtrij, wacht op spoel',
+    insufficientFilamentChoices: '"{{wait}}": de wachtrij houdt deze taken vast tot de slot een spoel heeft die genoeg is. "{{anyway}}": alleen voor de spoelen die nu in de slots zitten; raakt een slot leeg of krijgt het een andere spoel, dan controleert de wachtrij opnieuw.',
     printAnyway: 'Toch afdrukken',
     forceColorMatch: 'Kleurmatch afdwingen',
     forcedColorStandIn: 'Wacht op {{color}}; de getoonde spoel wordt niet gebruikt. Kies een slot om in plaats daarvan met die spoel te printen.',

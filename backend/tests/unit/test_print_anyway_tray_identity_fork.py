@@ -9,7 +9,8 @@ saw nothing wrong: green was loaded, just not in the tray the mapping named.
 
 What Print Anyway still keeps: a tray of another material picked by hand in
 the print dialog (``mappingSubstitutesMaterial`` sends it with
-``skip_filament_check``, #2799), an empty tray, and the mapping's gaps.
+``skip_filament_check``, #2799), the empty tray of a slot not forced to its
+colour, and the mapping's gaps.
 """
 
 from __future__ import annotations
@@ -154,10 +155,13 @@ class TestDispatchUnderPrintAnyway:
 
     @pytest.mark.asyncio
     async def test_an_empty_tray_is_what_print_anyway_acknowledges(self):
+        """Of a slot not forced to its colour: a forced one is matched again
+        (12.12.2026, test_print_anyway_spools_fork.py)."""
+        green = [_req(1, GREEN, forced=False)]
         trays = [t for t in TRAYS_004_NOW if t["global_tray_id"] != 2]
-        scheduler = _scheduler(GREEN_FORCED, trays)
+        scheduler = _scheduler(green, trays)
         scheduler._compute_ams_mapping_for_printer = AsyncMock(return_value=[1])
-        item = _item(GREEN_FORCED)
+        item = _item(green)
 
         assert await _dispatch_checks(scheduler, item) is False
         assert json.loads(item.ams_mapping) == [2]
@@ -206,13 +210,19 @@ class TestConflictUnderPrintAnyway:
     @pytest.mark.parametrize(
         "mapping",
         [
-            [7],  # a tray this printer does not have loaded
             [-1],  # a gap
             [],  # too short for the plate
         ],
     )
     async def test_missing_filament_is_not_a_conflict(self, mapping):
         assert await self._conflict(GREEN_FORCED, TRAYS_004_NOW, mapping) is None
+
+    @pytest.mark.asyncio
+    async def test_a_tray_this_printer_does_not_have_loaded_is_a_conflict_only_for_a_forced_slot(self):
+        """12.12.2026: FDE forced, sent to an empty A3 (test_print_anyway_spools_fork.py)."""
+        conflict = await self._conflict(GREEN_FORCED, TRAYS_004_NOW, [7])
+        assert conflict is not None and "slot 1" in conflict and "tray 7 is empty" in conflict
+        assert await self._conflict([_req(1, GREEN, forced=False)], TRAYS_004_NOW, [7]) is None
 
     @pytest.mark.asyncio
     async def test_an_unforced_slot_in_another_colour_is_not_a_conflict(self):

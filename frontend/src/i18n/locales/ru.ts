@@ -6993,6 +6993,8 @@ export default {
     insufficientFilamentMessage: "На некоторых назначенных катушках осталось меньше филамента, чем требуется для этой печати:",
     insufficientFilamentLine: "{{printer}} — {{slot}}: требуется {{required}} г, осталось {{remaining}} г",
     insufficientFilamentLinePooled: "{{printer}} — {{slot}}: требуется {{required}} г, доступно {{remaining}} г на подходящих катушках (резервный филамент AMS)",
+    queueWaitForSpool: "Добавить в очередь, ждать катушку",
+    insufficientFilamentChoices: "«{{wait}}»: очередь задержит эти задания, пока в слоте не будет катушки, которой хватит. «{{anyway}}»: только для катушек, которые сейчас в слотах; если слот опустеет или получит другую катушку, очередь проверит снова.",
     printAnyway: "Всё равно печатать",
     forceColorMatch: "Обязательно учитывать цвет",
     forcedColorStandIn: 'Ожидает {{color}}; показанная катушка не будет использована. Выберите слот, чтобы печатать этой катушкой.',

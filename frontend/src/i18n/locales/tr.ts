@@ -7110,6 +7110,8 @@ export default {
     insufficientFilamentMessage: 'Bazı atanmış makaralarda bu baskının ihtiyaç duyduğundan daha az filament kaldı:',
     insufficientFilamentLine: '{{printer}} - {{slot}}: {{required}}g gerekli, {{remaining}}g kaldı',
     insufficientFilamentLinePooled: '{{printer}} - {{slot}}: {{required}}g gerekli, eşleşen makaralarda toplam {{remaining}}g (AMS Filament Backup)',
+    queueWaitForSpool: 'Kuyruğa ekle, makara bekle',
+    insufficientFilamentChoices: '"{{wait}}": kuyruk, yuvada yeterli bir makara olana kadar bu işleri bekletir. "{{anyway}}": yalnızca şu an yuvalardaki makaralar için; bir yuva boşalırsa veya başka bir makara alırsa kuyruk yeniden kontrol eder.',
     printAnyway: 'Yine de yazdır',
     forceColorMatch: 'Renk eşleşmesini zorla',
     forcedColorStandIn: '{{color}} bekleniyor; gösterilen makara kullanılmayacak. Bunun yerine o makarayla yazdırmak için bir yuva seçin.',

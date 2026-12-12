@@ -1575,6 +1575,7 @@ export function PrintModal({
     );
     return [t('printModal.insufficientFilamentMessage'), ...lines].join('\n');
   }, [filamentWarningItems, t]);
+  const warningHasShortage = !!filamentWarningItems?.some((item) => !item.unknown);
 
   // Add to queue mutation (single printer)
   const addToQueueMutation = useMutation({
@@ -3839,13 +3840,32 @@ export function PrintModal({
           confirmText={t('printModal.printAnyway')}
           cancelText={t('common.cancel')}
           variant="warning"
+          // Fork: queued without Print Anyway, a job short of filament is staged
+          // by the scheduler and goes once a spool that is enough is loaded.
+          // Cancel was the only other answer, and it dropped every printer's
+          // job (12.12.2026: 004's two FDE plates went with Print Anyway).
+          // Not for a slot nobody counts: the scheduler has no amount to hold it on.
+          altText={warningHasShortage ? t('printModal.queueWaitForSpool') : undefined}
+          onAlt={() => {
+            setFilamentWarningItems(null);
+            void handleSubmit(undefined, { skipFilamentCheck: true, acknowledgedPrinters: [] });
+          }}
           onConfirm={() => {
             const acknowledgedPrinters = [...new Set(filamentWarningItems.map((item) => item.printerId))];
             setFilamentWarningItems(null);
             void handleSubmit(undefined, { skipFilamentCheck: true, acknowledgedPrinters });
           }}
           onCancel={() => setFilamentWarningItems(null)}
-        />
+        >
+          {warningHasShortage && (
+            <p className="text-bambu-gray text-xs">
+              {t('printModal.insufficientFilamentChoices', {
+                wait: t('printModal.queueWaitForSpool'),
+                anyway: t('printModal.printAnyway'),
+              })}
+            </p>
+          )}
+        </ConfirmModal>
       )}
     </div>
   );

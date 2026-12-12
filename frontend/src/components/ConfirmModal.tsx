@@ -34,6 +34,11 @@ interface ConfirmModalProps {
   // buttons close it. For a dialog holding typed input (the maintenance
   // reset comment) that a stray click would otherwise throw away.
   dismissible?: boolean;
+  // Fork: a third way on, offered first and in the primary colour (the print
+  // dialog's "Queue, wait for a spool" before "Print Anyway"). The buttons
+  // then stack: three in a row do not fit a phone.
+  altText?: string;
+  onAlt?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -52,6 +57,8 @@ export function ConfirmModal({
   confirmDisabled = false,
   children,
   dismissible = true,
+  altText,
+  onAlt,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
@@ -85,6 +92,7 @@ export function ConfirmModal({
   };
 
   const styles = variantStyles[variant];
+  const hasAlt = !!altText && !!onAlt;
 
   return (
     <div
@@ -106,7 +114,7 @@ export function ConfirmModal({
               {children && <div className="mt-4">{children}</div>}
             </div>
           </div>
-          <div className="flex gap-3 mt-6">
+          <div className={hasAlt ? 'flex flex-col-reverse gap-2 mt-6' : 'flex gap-3 mt-6'}>
             <Button
               variant={cancelVariant ?? 'secondary'}
               onClick={onCancel}
@@ -129,6 +137,11 @@ export function ConfirmModal({
                 resolvedConfirmText
               )}
             </Button>
+            {hasAlt && (
+              <Button onClick={onAlt} className="flex-1" disabled={isLoading}>
+                {altText}
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
