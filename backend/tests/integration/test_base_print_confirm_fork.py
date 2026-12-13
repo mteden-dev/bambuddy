@@ -323,3 +323,40 @@ async def test_the_dispatch_refuses_a_job_that_waits_and_the_forecast_never_star
         forecast = await build_queue_forecast(db_session)
     assert item_ids <= {p.item_id for p in forecast.placements}
     assert not any(entry.item_id in item_ids or entry.first_item_id in item_ids for entry in forecast.on_clear)
+
+
+async def test_cancel_puts_a_marked_piece_from_the_shelf_back_on_the_shelf(
+    async_client: AsyncClient, db_session, shop, fake_base
+):
+    product = (await async_client.get(f"/api/v1/products/{shop.product_id}")).json()
+    base = next(p["id"] for p in product["parts"] if p["name"] == "Base")
+    # A base corrected into stock on the product: it lies on the shelf.
+    online, status = _live({shop.printer})
+    with online, status:
+        response = await async_client.post(
+            f"/api/v1/products/{shop.product_id}/stock", json={"part_id": base, "delta": 1, "note": "found"}
+        )
+    assert response.status_code == 200, response.text
+    fake_base.orders = [_order(7701, [("SKU-BOX-100-B", 1)])]
+    await _sync(async_client, {shop.printer})
+    draft = {"products": [{"product_id": shop.product_id, "units": 1, "have": [{"part_id": base, "pieces": 1}]}]}
+    response = await async_client.post("/api/v1/base-sync/orders/7701/draft", json=draft)
+    assert response.status_code == 200, response.text
+
+    # The held Print's mark takes the shelf's base; nothing new goes into stock for it.
+    order = await _hold(async_client, 7701, shop.printer)
+    assert order["awaiting_confirm"] is True
+    db_session.expire_all()
+    assert sum(a.delta for a in (await db_session.execute(select(ProductStockAdjustment))).scalars()) == 1
+
+    # Cancelled: the base lies on the shelf again, still in stock, for the next order.
+    response = await _send(async_client, 7701, None, {shop.printer}, "cancel-print")
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "new"
+    db_session.expire_all()
+    assert sum(a.delta for a in (await db_session.execute(select(ProductStockAdjustment))).scalars()) == 1
+    online, status = _live({shop.printer})
+    with online, status:
+        detail = (await async_client.get(f"/api/v1/products/{shop.product_id}")).json()
+    stock = [(s["part_id"], s["pieces"], s["shelf"]) for s in detail["stock"] if s["pieces"]]
+    assert stock == [(base, 1, 1)]

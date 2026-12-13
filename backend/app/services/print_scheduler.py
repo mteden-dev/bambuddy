@@ -11425,6 +11425,7 @@ class PrintScheduler:
                     return False
                 if item.id in self._skip_preheat:
                     logger.info("Queue item %s: preheat ended by Start now (bed=%.1f)", item.id, bed_now)
+                    heat.note(reached="start_now", bed_reached=bed_now, chamber_reached=chamber_now)
                     break
 
             if soak_seconds > 0 and item.id not in self._skip_preheat:
@@ -11463,7 +11464,9 @@ class PrintScheduler:
                     )
 
             logger.info("Queue item %s: preheat complete — proceeding to upload", item.id)
-            heat.finish("done", "max_wait" if heat.facts.get("reached") == "max_wait" else "target_reached")
+            # Fork: how the wait ended; upstream's Start now (#3839) cuts it short.
+            ended = heat.facts.get("reached")
+            heat.finish("done", ended if ended in ("max_wait", "start_now") else "target_reached")
             return True
         finally:
             self._preheating.discard(item.id)

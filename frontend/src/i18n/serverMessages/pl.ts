@@ -347,6 +347,7 @@ export default {
       bed_command_failed: 'drukarka odrzuciła polecenie stołu',
       cancelled: 'zadanie anulowano w międzyczasie',
       target_reached: 'osiągnięto temperatury',
+      start_now: 'naciśnięto „Uruchom teraz” przed osiągnięciem temperatur',
       max_wait: 'minął najdłuższy dozwolony czas',
       max_time_reached: 'utrzymywano najdłużej, jak wolno',
       no_bed_target: 'brak temperatury stołu do utrzymania',

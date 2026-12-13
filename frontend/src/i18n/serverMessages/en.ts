@@ -351,6 +351,7 @@ export default {
       bed_command_failed: 'the printer refused the bed command',
       cancelled: 'the job was cancelled meanwhile',
       target_reached: 'temperatures reached',
+      start_now: 'Start now pressed before the temperatures were reached',
       max_wait: 'waited the longest allowed',
       max_time_reached: 'held for the longest allowed',
       no_bed_target: 'no bed temperature to hold',
