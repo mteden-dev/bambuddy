@@ -2606,6 +2606,7 @@ class PrintScheduler:
         except Exception as e:
             logger.debug("Queue item %s: filament hold not rebuilt: %s", item.id, e)
         self._rebuild_tried.add(key)
+
     def retry_uploads_now(self, printer_id: int, ip_address: str | None) -> bool:
         """Fork: the card's "Retry now": end a printer's upload backoff before its timer does.
 
@@ -3371,9 +3372,9 @@ class PrintScheduler:
 
                     # Fork, gate 2 of services/printer_model_guard: a job pinned to
                     # a printer its file was not sliced for waits, it never goes
-                    # out. Stricter than upstream's gate below (#3843), which lets
-                    # the X1/P1 family across; this one wants the same model. The
-                    # printer stays free for the jobs that do fit it.
+                    # out. The same family rule as upstream's gate below (#3843), but a
+                    # printer with no model never fits (models_match). The printer
+                    # stays free for the jobs that do fit it.
                     pinned_name, pinned_model = pinned_printers.get(item.printer_id, ("", ""))
                     sliced_for = (item.archive.sliced_for_model if item.archive is not None else None) or (
                         _sliced_for_model(None, item.library_file)
@@ -7806,8 +7807,11 @@ class PrintScheduler:
         self._filament_req_memo[memo_key] = filaments or None
         return [dict(r) for r in filaments] if filaments else None
 
-    async def _source_file_path(self, db: AsyncSession, item: PrintQueueItem) -> Path | None:
-        """Where the queue item's source file should be on disk, or None when its archive or library row is gone."""
+    async def _source_file_path(self, db: AsyncSession, item: PrintQueueItem | _FileSource) -> Path | None:
+        """Where the queue item's source file should be on disk, or None when its archive or library row is gone.
+
+        Fork: or a variant's (_FileSource), as `_get_filament_requirements` reads it.
+        """
         if item.archive_id:
             result = await db.execute(select(PrintArchive).where(PrintArchive.id == item.archive_id))
             archive = result.scalar_one_or_none()

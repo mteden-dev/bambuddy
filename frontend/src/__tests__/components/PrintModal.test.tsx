@@ -3557,16 +3557,15 @@ describe('PrintModal — a printer that cannot run the file (#3843)', () => {
     );
   });
 
-  it('marks the printers of another model and does not let them be picked', async () => {
-    const user = userEvent.setup();
+  it('does not offer the printers of another model', async () => {
+    // Fork (services/printer_model_guard): upstream lists them disabled; the
+    // fork does not list them at all, and says no printer fits.
     render(<PrintModal mode="create" archiveId={1} archiveName="Whale" onClose={vi.fn()} />);
 
-    // No A1 among the printers, so all are listed.
-    const p1s = (await screen.findByText('P1S', { selector: 'p.font-medium' })).closest('button')!;
-    expect(p1s).toBeDisabled();
-    expect(screen.getAllByText(/incompatible with A1 G-code/)).toHaveLength(3);
-    await user.click(p1s);
-    expect(screen.queryByText('1 printer selected')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('printers-of-other-models')).toHaveTextContent(
+      'No printer this file fits: it was sliced for A1',
+    );
+    expect(screen.queryByText('P1S', { selector: 'p.font-medium' })).not.toBeInTheDocument();
   });
 
   it('leaves them out of "Select all"', async () => {
@@ -3581,9 +3580,8 @@ describe('PrintModal — a printer that cannot run the file (#3843)', () => {
     );
     const user = userEvent.setup();
     render(<PrintModal mode="create" archiveId={1} archiveName="Whale" onClose={vi.fn()} />);
-    await user.click(await screen.findByText('show all'));
-
-    await user.click(screen.getByText('Select all'));
+    // Fork: no "show all"; only the A1 printers are listed.
+    await user.click(await screen.findByText('Select all'));
 
     expect(await screen.findByText('2 printers selected')).toBeInTheDocument();
   });
@@ -3600,14 +3598,25 @@ describe('PrintModal — a printer that cannot run the file (#3843)', () => {
   });
 
   it('lets a queued job on such a printer be moved off it', async () => {
+    // Fork: the P1S is not listed, so the job moves by picking an A1.
+    server.use(
+      http.get('/api/v1/printers/', () =>
+        HttpResponse.json([
+          ...mockPrinters,
+          { id: 4, name: 'A1 One', model: 'A1', ip_address: '192.168.1.103', enabled: true, is_active: true },
+        ]),
+      ),
+    );
     const user = userEvent.setup();
     render(
       <PrintModal mode="edit-queue-item" queueItem={createMockQueueItem({ printer_id: 2 })} archiveId={1} archiveName="Whale" onClose={vi.fn()} />,
     );
 
-    expect(await screen.findByText(BLOCKED)).toBeInTheDocument();
-    await user.click(screen.getByText('P1S', { selector: 'p.font-medium' }));
-    await waitFor(() => expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument());
+    // The P1S is dropped from the selection rather than refused (fork).
+    expect(await screen.findByText('Select at least one printer')).toBeInTheDocument();
+    expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument();
+    await user.click(screen.getByText('A1 One', { selector: 'p.font-medium' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
   });
 
   it('only warns about a printer of the X1/P1 family', async () => {

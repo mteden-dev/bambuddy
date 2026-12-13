@@ -79,7 +79,10 @@ describe('QueuePage — a job heating its printer (#3839)', () => {
   let startedNow: string[];
 
   beforeEach(() => {
-    vi.mocked(localStorage.getItem).mockImplementation((key: string) => (key === 'queue.viewMode' ? 'list' : null));
+    vi.mocked(localStorage.getItem).mockImplementation((key: string) =>
+      // Fork: the list tab, not the timeline (the fork's default tab).
+      key === 'queue.viewMode' ? 'list' : key === 'queue.tab' ? 'queue' : null,
+    );
     startedNow = [];
     server.use(
       http.post('/api/v1/queue/:id/start-now', ({ params }) => {

@@ -81,7 +81,7 @@ import { PipelineRunsView } from './PipelineRunsPage';
 import { type TimeFormat, formatETA, formatDuration, formatRelativeTime, parseUTCDate } from '../utils/date';
 import { getBedTypeInfo } from '../utils/bedType';
 import { getColorName } from '../utils/colors';
-import { productLineOf, useFilamentNameByIdx } from '../components/PrintModal/useFilamentLabels';
+import { useFilamentNameByIdx } from '../components/PrintModal/useFilamentLabels';
 import { plannedQueueFilaments, plansAgree, plateLabelOf, variantPlans } from '../utils/queuePlannedFilaments';
 import type { PrintQueueItem, PrintQueueBulkUpdate, Permission, CalibrationMode, PrinterStatus, QueuePlan, SlotSpoolIdentity } from '../api/client';
 import { formatSlotLabel, getEmptySlotKind, isAmsHtUnit } from '../utils/amsHelpers';

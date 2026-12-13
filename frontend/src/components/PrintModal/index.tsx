@@ -810,6 +810,10 @@ export function PrintModal({
   // jobs name the files each printer can't run; one file, none.
   const printersIncompatible = useMemo(() => {
     if (assignmentMode !== 'printer') return [];
+    // Fork: a version group on chosen printers sends each printer the version
+    // for its model, not this file; printersWithoutVersion stops a printer
+    // that has none, and the backend's model guard checks each job again.
+    if (isGroupPrinters) return [];
     return selectedPrinters.flatMap((id) => {
       const printer = printers?.find((p) => p.id === id);
       if (!printer?.model) return [];
@@ -819,7 +823,7 @@ export function PrintModal({
       if (isSeparateJobs ? files.length === 0 : isGcodeCompatible(slicedForModel, printer.model)) return [];
       return [{ name: printer.name, model: printer.model, files }];
     });
-  }, [assignmentMode, selectedPrinters, printers, isSeparateJobs, candidates, slicedForModel]);
+  }, [assignmentMode, isGroupPrinters, selectedPrinters, printers, isSeparateJobs, candidates, slicedForModel]);
 
   // Each mode starts from the assignment it is built on, as when the dialog
   // opens in it: the alternatives job is model-based with no printer chosen
