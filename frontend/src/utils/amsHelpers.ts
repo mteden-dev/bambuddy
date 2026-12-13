@@ -766,7 +766,7 @@ export function effectivePreferLowest(
 
 /**
  * An external spool the inventory has no spool on (fork, backend
- * `TrayChoice._unproven_external`). A P1S keeps reporting the filament last
+ * `TrayChoice.unproven_external`). A P1S keeps reporting the filament last
  * set for its external holder with nothing hanging there, and no amount means
  * no filament check, so the printer's own order takes it after every AMS tray.
  */
@@ -822,6 +822,30 @@ export function orderForPick<
     const kb = fitKey(b);
     return ka[0] - kb[0] || ka[1] - kb[1];
   });
+}
+
+/**
+ * `nearest` (a nearest-colour pick such as `findNearestSimilar`) over
+ * `candidates`, with an external spool the printer's own order takes last
+ * (`unprovenExternal`) ranked after every other tray however near its colour
+ * (fork, backend `_match_filaments_to_slots`). Since #3917 the similar and the
+ * fallback picks take the nearest colour, so `orderForPick` alone only breaks
+ * ties there. `true` (the global setting) and slot order keep upstream's pick.
+ */
+export function nearestUnprovenExternalLast<T extends { globalTrayId: number; isExternal?: boolean }>(
+  candidates: T[],
+  order: PickOrder | undefined,
+  inventoryByTrayId: Map<number, number> | undefined,
+  nearest: (trays: T[]) => T | undefined,
+): T | undefined {
+  if (order && order !== true) {
+    const others = candidates.filter((f) => !unprovenExternal(f, inventoryByTrayId));
+    if (others.length < candidates.length) {
+      const pick = nearest(others);
+      if (pick) return pick;
+    }
+  }
+  return nearest(candidates);
 }
 
 /**

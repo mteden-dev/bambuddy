@@ -16,6 +16,7 @@ import {
   findNearestColor,
   findNearestSimilar,
   effectivePreferLowest,
+  nearestUnprovenExternalLast,
   orderForPick,
   type PickOrder,
 } from '../utils/amsHelpers';
@@ -156,12 +157,18 @@ export function autoPickTrays(
     const candidates = candidatesFor(req);
     const match =
       candidates.find((f) => normalizeColorForCompare(f.color) === normalizeColorForCompare(req.color)) ??
-      findNearestSimilar(candidates, req.color, (f) => f.color);
+      // Fork: an external spool with no spool on record only after every other tray.
+      nearestUnprovenExternalLast(candidates, preferLowest, inventoryByTrayId, (t) =>
+        findNearestSimilar(t, req.color, (f) => f.color),
+      );
     if (match) take(index, { loaded: match, colourMatch: true });
   });
   filamentReqs.forEach((req, index) => {
     if (isManual(req) || picks.has(index)) return;
-    take(index, { loaded: findNearestColor(candidatesFor(req), req.color, (f) => f.color), colourMatch: false });
+    const loaded = nearestUnprovenExternalLast(candidatesFor(req), preferLowest, inventoryByTrayId, (t) =>
+      findNearestColor(t, req.color, (f) => f.color),
+    );
+    take(index, { loaded, colourMatch: false });
   });
   return picks;
 }

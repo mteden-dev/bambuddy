@@ -8151,6 +8151,17 @@ class PrintScheduler:
         used_tray_ids: set[int] = set()
         comparisons = []
 
+        # Fork (services/tray_choice): where a bucket takes the nearest colour
+        # (similar, and the #3917 fallbacks), an external spool the printer's own
+        # order takes last loses to every AMS tray of the bucket, however near its
+        # colour; the order alone only breaks ties there.
+        def nearer(f: dict, distance: float, best: dict | None, best_distance: float) -> bool:
+            if best is None:
+                return True
+            if tray_order is None:
+                return distance < best_distance
+            return (tray_order.unproven_external(f), distance) < (tray_order.unproven_external(best), best_distance)
+
         # Forced slots first: a slot that would take any tray of its type must
         # not take the one tray a forced slot can use (#3280). The mapping is
         # built by slot_id below, so the order only decides who goes first.
@@ -8310,13 +8321,13 @@ class PrintScheduler:
                                 exact_match = f
                         elif self._colors_are_similar(f_color, req_color):
                             distance = self._color_distance(f_color, req_color)
-                            if distance is not None and distance < similar_distance:
+                            if distance is not None and nearer(f, distance, similar_match, similar_distance):
                                 similar_match = f
                                 similar_distance = distance
                         else:
                             distance = self._color_distance(f_color, req_color)
                             distance = float("inf") if distance is None else distance
-                            if idx_other_color is None or distance < idx_other_distance:
+                            if nearer(f, distance, idx_other_color, idx_other_distance):
                                 idx_other_color = f
                                 idx_other_distance = distance
 
@@ -8339,13 +8350,13 @@ class PrintScheduler:
                         # equally close spools — so that order survives as the
                         # tie-break (#2804).
                         distance = self._color_distance(f_color, req_color)
-                        if distance is not None and distance < similar_distance:
+                        if distance is not None and nearer(f, distance, similar_match, similar_distance):
                             similar_match = f
                             similar_distance = distance
                     else:
                         distance = self._color_distance(f_color, req_color)
                         distance = float("inf") if distance is None else distance
-                        if type_only_match is None or distance < type_only_distance:
+                        if nearer(f, distance, type_only_match, type_only_distance):
                             type_only_match = f
                             type_only_distance = distance
 

@@ -391,7 +391,11 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     raportuje na uchwycie zewnętrznym ostatnio ustawiony filament, nawet gdy nic tam nie wisi, a bez
     ilości kontrola jej nie waży (13.12.2026 003 wysłała pudełko 9x19 na taki „czarny” external
     zamiast na 14 g w A3 i padła z „External filament is missing”). Gdy pasuje tylko ona, dalej jest
-    brana; z przypisaną szpulą ważona jak każdy tray. Ilości są te same, które waży
+    brana; z przypisaną szpulą ważona jak każdy tray. W kubełkach, które biorą najbliższy kolor
+    (podobny kolor, a od 1.4.0 (#3917) także zapasowe „ten sam profil w innym kolorze” i „ten sam
+    typ”), sama kolejność rozstrzyga tylko remisy, więc taki external przegrywa tam z każdym trayem
+    AMS z kubełka, nawet jeśli ma bliższy kolor (`TrayChoice.unproven_external`,
+    `nearestUnprovenExternalLast`). Dokładny kolor dalej wygrywa z podobnym. Ilości są te same, które waży
     kontrola (`build_slot_materials`). Zmienia się tylko kolejność w obrębie jednego kubełka
     dopasowania: tray wskazany przez `tray_info_idx` i dokładny kolor dalej wygrywają. Działa
     w schedulerze, w planerze produktów (`PrinterSpools.choice`) i w automatycznym mapowaniu okna

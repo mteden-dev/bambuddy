@@ -153,6 +153,59 @@ describe('an external spool without a spool on record', () => {
   });
 });
 
+describe('an external spool without a spool on record in a nearest-colour pick', () => {
+  // Since #3917 the similar and fallback picks take the nearest colour, so the
+  // order alone only broke ties there and a phantom external of a nearer colour
+  // beat the AMS tray. It ranks after every AMS tray there too (backend
+  // `_match_filaments_to_slots`).
+  const BLACK = { filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 50 }] };
+  const BLACK_VARIANT = {
+    filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 50, tray_info_idx: 'Pae1b18a' }],
+  };
+  const status = (amsColor: string, externalColor: string, tii = 'GFG99') =>
+    ({
+      ams: [{ id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: `${amsColor}FF`, tray_info_idx: tii }] }],
+      vt_tray: [{ id: 254, tray_type: 'PETG', tray_color: `${externalColor}FF`, tray_info_idx: tii, remain: 0 }],
+    }) as unknown as PrinterStatus;
+  const ams = new Map([[0, 500]]);
+  const loaded = (amsColor: string, externalColor: string) => [
+    { ...tray(0), type: 'PETG', color: amsColor, label: 'A1', isExternal: false },
+    { globalTrayId: 254, amsId: -1, trayId: 0, remain: 0, type: 'PETG', color: externalColor, label: 'Ext', isExternal: true },
+  ];
+
+  it('takes a similar AMS tray before a nearer similar external', () => {
+    expect(computeAmsMapping(BLACK, status('202020', '101010'), FIT, ams)).toEqual([0]);
+    const picks = autoPickTrays(BLACK.filaments, loaded('#202020', '#101010'), {}, FIT, ams);
+    expect(picks.get(0)?.loaded?.globalTrayId).toBe(0);
+  });
+
+  it('falls back to an AMS tray of the type before a nearer external', () => {
+    expect(computeAmsMapping(BLACK, status('FFFFFF', '505050'), FIT, ams)).toEqual([0]);
+    const picks = autoPickTrays(BLACK.filaments, loaded('#FFFFFF', '#505050'), {}, FIT, ams);
+    expect(picks.get(0)?.loaded?.globalTrayId).toBe(0);
+  });
+
+  it('takes the AMS tray of the right variant in another colour first', () => {
+    expect(computeAmsMapping(BLACK_VARIANT, status('FFFFFF', '505050', 'Pae1b18a'), FIT, ams)).toEqual([0]);
+  });
+
+  it('still lets an exact colour beat a similar one', () => {
+    expect(computeAmsMapping(BLACK, status('202020', '000000'), FIT, ams)).toEqual([254]);
+  });
+
+  it('ranks an external spool on record by its colour', () => {
+    const inventory = new Map([
+      [0, 500],
+      [254, 600],
+    ]);
+    expect(computeAmsMapping(BLACK, status('202020', '101010'), FIT, inventory)).toEqual([254]);
+  });
+
+  it("keeps upstream's nearest colour with the global setting on", () => {
+    expect(computeAmsMapping(BLACK, status('202020', '101010'), true, ams)).toEqual([254]);
+  });
+});
+
 describe('the dialog maps 002 as the scheduler does', () => {
   const inventory = new Map([
     [0, 495],

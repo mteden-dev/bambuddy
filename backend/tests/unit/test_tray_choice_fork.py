@@ -181,6 +181,56 @@ class TestExternalWithoutASpool:
         assert scheduler._match_filaments_to_slots(required, loaded, tray_order=choice) == [2, 3]
 
 
+class TestExternalWithoutASpoolInANearestColourBucket:
+    """Since #3917 the similar and fallback buckets take the nearest colour.
+
+    The order alone only breaks ties there, so on 1.4.0 a phantom external of a
+    nearer colour beat an AMS tray the order put first. It now ranks after every
+    AMS tray of its bucket, as it did on 1.3.2 when the fallback took the first.
+    """
+
+    FIT = TrayChoice(SMALLEST_FIT, left={0: 500.0}, margin_pct=5)
+
+    def _map(self, scheduler, req: dict, loaded: list[dict], **kwargs) -> list[int] | None:
+        return scheduler._match_filaments_to_slots([req], loaded, **{"tray_order": self.FIT, **kwargs})
+
+    def test_a_similar_ams_tray_beats_a_nearer_similar_external(self, scheduler):
+        loaded = [_tray(0, color="#202020"), _external(color="#101010")]
+        assert self._map(scheduler, _req(color="#000000", forced=False, tii=""), loaded) == [0]
+
+    def test_the_fallback_takes_an_ams_tray_of_the_type_before_a_nearer_external(self, scheduler):
+        loaded = [_tray(0, color="#FFFFFF"), _external(color="#505050")]
+        assert self._map(scheduler, _req(color="#000000", forced=False, tii=""), loaded) == [0]
+
+    def test_the_right_variant_in_another_colour_takes_the_ams_tray_first(self, scheduler):
+        loaded = [_tray(0, color="#FFFFFF", tii="Pae1b18a"), _external(color="#505050")]
+        assert self._map(scheduler, _req(color="#000000", forced=False, tii="Pae1b18a"), loaded) == [0]
+
+    def test_an_exact_colour_still_beats_a_similar_one(self, scheduler):
+        loaded = [_tray(0, color="#202020"), _external(color="#000000")]
+        assert self._map(scheduler, _req(color="#000000", forced=False, tii=""), loaded) == [254]
+
+    def test_an_external_spool_on_record_is_ranked_by_colour(self, scheduler):
+        loaded = [_tray(0, color="#202020"), _external(color="#101010")]
+        choice = TrayChoice(SMALLEST_FIT, left={0: 500.0, 254: 600.0}, margin_pct=5)
+        req = _req(color="#000000", forced=False, tii="")
+        assert self._map(scheduler, req, loaded, tray_order=choice) == [254]
+
+    def test_the_global_setting_keeps_upstreams_nearest_colour(self, scheduler):
+        loaded = [_tray(0, color="#202020"), _external(color="#101010")]
+        req = _req(color="#000000", forced=False, tii="")
+        assert self._map(scheduler, req, loaded, prefer_lowest=True, tray_order=None) == [254]
+
+    def test_the_second_pass_does_not_hand_a_later_slot_the_external(self, scheduler):
+        # Slot 1 has no good match and falls back; slot 2 takes its exact white.
+        loaded = [_tray(0, color="#FFFFFF"), _tray(1, color="#E0E000"), _external(color="#505050")]
+        required = [
+            {**_req(color="#000000", forced=False, tii=""), "slot_id": 1},
+            {**_req(color="#FFFFFF", forced=False, tii=""), "slot_id": 2},
+        ]
+        assert scheduler._match_filaments_to_slots(required, loaded, tray_order=self.FIT) == [1, 0]
+
+
 @pytest.fixture
 def scheduler():
     return PrintScheduler()

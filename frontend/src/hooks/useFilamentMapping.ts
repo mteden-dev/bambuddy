@@ -11,6 +11,7 @@ import {
   formatSlotLabel,
   getGlobalTrayId,
   isAmsHtUnit,
+  nearestUnprovenExternalLast,
   orderForPick,
   type PickOrder,
   rackExternalLabel,
@@ -379,6 +380,17 @@ export function buildFilamentComparison(
     return available;
   };
 
+  // Fork: a nearest-colour pick takes an external spool with no spool on
+  // record only after every other tray (nearestUnprovenExternalLast).
+  const nearestSimilar = (trays: LoadedFilament[], req: FilamentRequirement) =>
+    nearestUnprovenExternalLast(trays, preferLowest, inventoryByTrayId, (t) =>
+      findNearestSimilar(t, req.color, (f) => f.color),
+    );
+  const nearestColor = (trays: LoadedFilament[], req: FilamentRequirement) =>
+    nearestUnprovenExternalLast(trays, preferLowest, inventoryByTrayId, (t) =>
+      findNearestColor(t, req.color, (f) => f.color),
+    );
+
   // Priority: tray_info_idx match of the right colour > exact color > similar color
   // (pass 1) > tray_info_idx match of another colour > type-only (pass 2), the
   // fallbacks taking the nearest colour (#3733, #3917).
@@ -397,14 +409,14 @@ export function buildFilamentComparison(
         const compatible = idxMatches.filter((f) => filamentTypesCompatible(f.type, req.type));
         const match =
           compatible.find((f) => normalizeColorForCompare(f.color) === normalizeColorForCompare(req.color)) ??
-          findNearestSimilar(compatible, req.color, (f) => f.color);
+          nearestSimilar(compatible, req);
         if (match) return match;
       }
     }
     const compatible = available.filter((f) => filamentTypesCompatible(f.type, req.type));
     return (
       compatible.find((f) => normalizeColorForCompare(f.color) === normalizeColorForCompare(req.color)) ??
-      findNearestSimilar(compatible, req.color, (f) => f.color)
+      nearestSimilar(compatible, req)
     );
   };
 
@@ -418,13 +430,12 @@ export function buildFilamentComparison(
       const idxMatches = available.filter((f) => f.trayInfoIdx === reqTrayInfoIdx);
       const sameVariant =
         idxMatches.length === 1 ? idxMatches : idxMatches.filter((f) => filamentTypesCompatible(f.type, req.type));
-      const nearestVariant = findNearestColor(sameVariant, req.color, (f) => f.color);
+      const nearestVariant = nearestColor(sameVariant, req);
       if (nearestVariant) return nearestVariant;
     }
-    return findNearestColor(
+    return nearestColor(
       available.filter((f) => filamentTypesCompatible(f.type, req.type)),
-      req.color,
-      (f) => f.color,
+      req,
     );
   };
 
