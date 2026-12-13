@@ -380,14 +380,14 @@ class TestAShortSpoolHoldIsLookedAtAgain:
 
     @pytest.mark.asyncio
     async def test_the_filament_not_loaded_at_all_is_said_as_missing(self, ctx):
-        """The light spool was taken out: "Needs …", not "too little on the spool"."""
+        """The light spool was taken out: "003 needs …" (#3590), not "too little on the spool"."""
         item_id = await _add_item(ctx, manual_start=True, filament_short=True)
 
         await _run(ctx, PrintScheduler(), missing=[GREEN], idle=True)
 
         item = await _item(ctx, item_id)
         assert item.manual_start is True
-        assert item.waiting_reason == f"Needs {GREEN}"
+        assert item.waiting_reason == f"003 needs {GREEN}"
         # Still flagged: #3137 may move an "any model" job to a printer that has it.
         assert item.filament_short is True
 

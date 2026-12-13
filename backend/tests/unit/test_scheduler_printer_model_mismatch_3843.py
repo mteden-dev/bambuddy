@@ -10,6 +10,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import update
 
 from backend.app.models.archive import PrintArchive
 from backend.app.models.library import LibraryFile
@@ -31,7 +32,7 @@ async def _add_printer_item(ctx, *, sliced_for_model=None, library_meta=None):
             )
             db.add(source)
             await db.flush()
-            item = PrintQueueItem(library_file_id=source.id, printer_id=1, status="pending", position=1)
+            item = PrintQueueItem(library_file_id=source.id, status="pending", position=1)
         else:
             source = PrintArchive(
                 filename="job.3mf",
@@ -42,8 +43,12 @@ async def _add_printer_item(ctx, *, sliced_for_model=None, library_meta=None):
             )
             db.add(source)
             await db.flush()
-            item = PrintQueueItem(archive_id=source.id, printer_id=1, status="pending", position=1)
+            item = PrintQueueItem(archive_id=source.id, status="pending", position=1)
         db.add(item)
+        await db.commit()
+        # Fork: the flush guard (services/printer_model_guard) refuses such a row,
+        # so it is put on the printer as a row from before the guard would be.
+        await db.execute(update(PrintQueueItem).where(PrintQueueItem.id == item.id).values(printer_id=1))
         await db.commit()
         return item.id
 
@@ -63,8 +68,10 @@ async def test_a_job_for_a_printer_of_another_model_is_held(queue_db, sliced_for
     assert item.status == "pending"
     assert item.printer_id == 1
     sliced = sliced_for_model or library_meta["sliced_for_model"]
+    # Fork: the fork's gate holds it first, with its own wording (services/printer_model_guard).
     assert item.waiting_reason == (
-        f"File was sliced for {sliced}, which is not compatible with H2D — move it to a printer of a compatible model"
+        f"The file was sliced for {sliced} and cannot be printed on H2D-1 (H2D) — "
+        f"move the job to a {sliced} printer or cancel it"
     )
     waiting.assert_awaited_once()
 

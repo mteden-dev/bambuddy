@@ -1941,6 +1941,19 @@ async def add_to_queue(
             actor, [f.created_by_id for f in consumed if f is not None and not f.is_external]
         )
 
+    # Fork: a job pinned to one printer goes through services/printer_model_guard
+    # first, so the refusal names the printer (the fork translates that wording)
+    # and a printer with no model is refused too.
+    if data.printer_id is not None:
+        refusal = await queue_job_refusal_async(
+            db,
+            printer_id=data.printer_id,
+            archive_id=archive.id if archive else None,
+            library_file_id=library_file.id if library_file else None,
+        )
+        if refusal:
+            raise HTTPException(400, refusal)
+
     # Cross-model safety gate (#2578): a G-code 3MF sliced for one model must
     # not be queued for dispatch to an incompatible model, whether the job
     # waits for any printer of a model or names one printer (#3843): the
@@ -1954,17 +1967,6 @@ async def add_to_queue(
             sliced_for = library_file.file_metadata.get("sliced_for_model")
         if mismatch := gcode_mismatch_message(sliced_for, gate_model):
             raise HTTPException(400, mismatch)
-
-    # Fork: the same for a job pinned to one printer (services/printer_model_guard).
-    if data.printer_id is not None:
-        refusal = await queue_job_refusal_async(
-            db,
-            printer_id=data.printer_id,
-            archive_id=archive.id if archive else None,
-            library_file_id=library_file.id if library_file else None,
-        )
-        if refusal:
-            raise HTTPException(400, refusal)
 
     # Extract filament types for model-based assignment (used by scheduler for validation)
     required_filament_types = None
@@ -3400,10 +3402,8 @@ async def update_queue_item(
         new_printer = result.scalar_one_or_none()
         if not new_printer:
             raise HTTPException(400, "Printer not found")
-        # Cross-model safety gate (#2578, #3843), as for a target model below.
-        if mismatch := gcode_mismatch_message(await _queue_item_sliced_for(db, item), new_printer.model):
-            raise HTTPException(400, mismatch)
         # Fork: never onto a printer of another model than the file's (services/printer_model_guard).
+        # First, so the refusal names the printer (the fork translates that wording).
         refusal = await queue_job_refusal_async(
             db,
             printer_id=update_data["printer_id"],
@@ -3412,6 +3412,9 @@ async def update_queue_item(
         )
         if refusal:
             raise HTTPException(400, refusal)
+        # Cross-model safety gate (#2578, #3843), as for a target model below.
+        if mismatch := gcode_mismatch_message(await _queue_item_sliced_for(db, item), new_printer.model):
+            raise HTTPException(400, mismatch)
 
     # Validate target_model has active printers
     if "target_model" in update_data and update_data["target_model"]:

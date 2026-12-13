@@ -69,6 +69,7 @@ def _item(requirements: list[dict], **overrides):
     item.filament_overrides = json.dumps([r for r in requirements if r["force_color_match"]]) or None
     item.manual_start = False
     item.waiting_reason = None
+    item.created_by_id = None  # no creator: upstream's filament scope (#3522) allows every tray
     for key, value in overrides.items():
         setattr(item, key, value)
     return item

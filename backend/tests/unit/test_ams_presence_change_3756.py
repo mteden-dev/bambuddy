@@ -87,9 +87,11 @@ class TestRecordedH2C:
             at[0] = seconds
             client._handle_ams_data(push)
         # The bit came back at 138.8 s; the change hash only moved when the
-        # printer filled in the slot's last filament at 162.9 s.
+        # printer filled in the slot's last filament at 162.9 s. Fork: the
+        # presence bit is part of the hash (the slot spool hook sees a refill
+        # by it), so the change fires with the bit as well.
         assert presence == [138.8]
-        assert [t for t in fired if t > 130] == [162.9]
+        assert [t for t in fired if t > 130] == [138.8, 162.9]
 
     def test_the_tag_is_read_after_the_bit_flips(self, client):
         flipped: list[float] = []
@@ -119,8 +121,9 @@ class TestFromAmsPushes:
         client._handle_ams_data(_push("f"))  # a spool goes into slot 2
 
         assert client.seen == [(0, 2, True)]
-        # Nothing the change hash reads has moved yet.
-        client.on_ams_change.assert_not_called()
+        # Fork: the presence bit is part of the change hash, so the change
+        # fires with it (upstream's hash has not moved yet here).
+        client.on_ams_change.assert_called_once()
 
     def test_a_spool_coming_out_is_reported(self, client):
         client._handle_ams_data(_push("f"))

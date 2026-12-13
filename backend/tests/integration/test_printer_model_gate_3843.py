@@ -11,7 +11,7 @@ import zipfile
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from backend.app.models.library import LibraryFile
 from backend.app.models.print_queue import PrintQueueItem
@@ -55,7 +55,10 @@ class TestQueueCreate:
         )
 
         assert response.status_code == 400
-        assert response.json()["detail"] == "File was sliced for A1 and cannot be dispatched to P1S printers"
+        # Fork: the fork's refusal comes first and names the printer.
+        assert response.json()["detail"] == (
+            f"The file was sliced for A1 and cannot be printed on {printer.name} (P1S)"
+        )
 
     async def test_an_archive_for_another_model_is_refused(
         self, async_client: AsyncClient, printer_factory, archive_factory
@@ -70,7 +73,9 @@ class TestQueueCreate:
 
     @pytest.mark.parametrize(
         ("printer_model", "sliced_for"),
-        [("P1S", "X1C"), ("P1S", "P1S"), ("P1S", None), ("Bambu Lab P1S", "P1S"), (None, "A1")],
+        # Fork: not (None, "A1"): a printer with no model takes no file there
+        # (services/printer_model_guard); test_a_printer_with_no_model_is_refused.
+        [("P1S", "X1C"), ("P1S", "P1S"), ("P1S", None), ("Bambu Lab P1S", "P1S")],
     )
     async def test_what_the_printer_runs_is_queued(
         self, async_client: AsyncClient, printer_factory, db_session, printer_model, sliced_for
@@ -85,6 +90,18 @@ class TestQueueCreate:
         )
 
         assert response.status_code == 200, response.text
+
+    async def test_a_printer_with_no_model_is_refused(self, async_client: AsyncClient, printer_factory, db_session):
+        """Fork: nothing vouches for a printer with no model (services/printer_model_guard)."""
+        printer = await printer_factory(model=None)
+        lib_file = await _library_file(db_session, "A1")
+
+        response = await async_client.post(
+            "/api/v1/queue/", json={"printer_id": printer.id, "library_file_id": lib_file.id}
+        )
+
+        assert response.status_code == 400
+        assert "sliced for A1" in response.json()["detail"]
 
 
 class TestQueueEdit:
@@ -113,10 +130,16 @@ class TestQueueEdit:
         for_a1 = await _library_file(db_session, "A1")
         for_x1c = await _library_file(db_session, "X1C")
         items = [
-            PrintQueueItem(printer_id=a1.id, library_file_id=for_a1.id, status="pending", position=1),
-            PrintQueueItem(printer_id=a1.id, library_file_id=for_x1c.id, status="pending", position=2),
+            PrintQueueItem(library_file_id=for_a1.id, status="pending", position=1),
+            PrintQueueItem(library_file_id=for_x1c.id, status="pending", position=2),
         ]
         db_session.add_all(items)
+        await db_session.commit()
+        # Fork: the flush guard (services/printer_model_guard) refuses the X1C job
+        # on the A1, so both are put there as rows from before the guard would be.
+        await db_session.execute(
+            update(PrintQueueItem).where(PrintQueueItem.id.in_([i.id for i in items])).values(printer_id=a1.id)
+        )
         await db_session.commit()
 
         response = await async_client.patch(

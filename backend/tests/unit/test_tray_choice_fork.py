@@ -161,7 +161,8 @@ class TestScheduler:
             return [0]
 
         status = SimpleNamespace(ams_filament_backup=True, raw_data={})
-        item = SimpleNamespace(filament_overrides=None)
+        # No creator: upstream's filament scope (#3522) lets every tray through.
+        item = SimpleNamespace(filament_overrides=None, created_by_id=None)
         with (
             patch("backend.app.services.print_scheduler.printer_manager.get_status", return_value=status),
             patch.object(scheduler, "_get_filament_requirements", new=AsyncMock(return_value=[_req()])),
