@@ -231,6 +231,62 @@ class TestExternalWithoutASpoolInANearestColourBucket:
         assert scheduler._match_filaments_to_slots(required, loaded, tray_order=self.FIT) == [1, 0]
 
 
+class TestExternalWithoutASpoolBeyondTheOrder:
+    """Where the matcher re-sorts or takes a unique profile, the order alone did not hold.
+
+    Proofs from the review of the rebase onto 1.4.0: a forced slot (every
+    product plate) and a profile only the phantom names still took it.
+    """
+
+    FIT = TrayChoice(SMALLEST_FIT, left={2: 500.0}, margin_pct=5)
+
+    def _map(self, scheduler, req, loaded, choice=None):
+        return scheduler._match_filaments_to_slots([req], loaded, tray_order=choice or self.FIT)
+
+    def test_a_forced_slot_takes_an_ams_tray_no_eye_tells_apart_before_the_very_same_hex(self, scheduler):
+        loaded = [_tray(2, color="#171717", tii="Pae1b18a"), _external(color="#161616")]
+        assert self._map(scheduler, _req(95.0, color="#161616", tii="Pae1b18a"), loaded) == [2]
+
+    def test_a_forced_slot_takes_an_ams_tray_naming_no_profile_before_the_phantom_naming_it(self, scheduler):
+        loaded = [_tray(2, color="#000000", tii=""), _external(color="#000000")]
+        assert self._map(scheduler, _req(95.0, color="#000000", tii="Pae1b18a"), loaded) == [2]
+
+    def test_a_forced_slot_still_takes_the_external_when_nothing_else_fits(self, scheduler):
+        loaded = [_tray(2, color="#FFFFFF"), _external(color="#000000")]
+        assert self._map(scheduler, _req(95.0, color="#000000", tii="Pae1b18a"), loaded) == [254]
+
+    @pytest.mark.parametrize("mode", [SMALLEST_FIT, EMPTIEST])
+    def test_a_profile_only_the_phantom_names_does_not_beat_the_colour_in_the_ams(self, scheduler, mode):
+        loaded = [_tray(2, color="#000000", tii="GFG99"), _external(color="#000000")]
+        choice = TrayChoice(mode, left={2: 500.0}, margin_pct=5)
+        req = _req(95.0, color="#000000", forced=False, tii="Pae1b18a")
+        assert self._map(scheduler, req, loaded, choice) == [2]
+
+    def test_a_slot_without_a_colour_takes_the_ams_tray_of_its_type(self, scheduler):
+        loaded = [_tray(2, color="#000000", tii="GFG99"), _external(color="#000000")]
+        req = {**_req(95.0, forced=False, tii="Pae1b18a"), "color": ""}
+        assert self._map(scheduler, req, loaded) == [2]
+
+    def test_the_profile_on_an_external_spool_on_record_still_wins(self, scheduler):
+        loaded = [_tray(2, color="#000000", tii="GFG99"), _external(color="#000000")]
+        choice = TrayChoice(SMALLEST_FIT, left={2: 500.0, 254: 600.0}, margin_pct=5)
+        req = _req(95.0, color="#000000", forced=False, tii="Pae1b18a")
+        assert self._map(scheduler, req, loaded, choice) == [254]
+
+    def test_the_global_setting_keeps_upstreams_unique_profile(self, scheduler):
+        loaded = [_tray(2, color="#000000", tii="GFG99"), _external(color="#000000")]
+        req = _req(95.0, color="#000000", forced=False, tii="Pae1b18a")
+        assert scheduler._match_filaments_to_slots([req], loaded, prefer_lowest=True) == [254]
+
+
+def test_the_trace_names_the_right_profile_in_another_colour(scheduler):
+    loaded = [_tray(0, color="#FFFFFF", tii="Pae1b18a"), _tray(1, color="#E0E000", tii="Pae1b18a")]
+    explain: list[dict] = []
+    req = _req(95.0, color="#000000", forced=False, tii="Pae1b18a")
+    scheduler._match_filaments_to_slots([req], loaded, explain=explain)
+    assert explain[0]["via"] == "idx_other_color"
+
+
 @pytest.fixture
 def scheduler():
     return PrintScheduler()

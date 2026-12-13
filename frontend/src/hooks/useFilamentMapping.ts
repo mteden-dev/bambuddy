@@ -11,6 +11,7 @@ import {
   formatSlotLabel,
   getGlobalTrayId,
   isAmsHtUnit,
+  isUnprovenExternal,
   nearestUnprovenExternalLast,
   orderForPick,
   type PickOrder,
@@ -401,8 +402,23 @@ export function buildFilamentComparison(
       // Fork: profiles marked as the same count as one (utils/filamentAliases).
       const idxMatches = available.filter((f) => aliasPreset(f.trayInfoIdx) === aliasPreset(reqTrayInfoIdx));
       if (idxMatches.length === 1) {
-        // Unique tray_info_idx - only definitive when the colour matches too
-        if (coloursMatch(idxMatches[0].color, req.color)) return idxMatches[0];
+        // Unique tray_info_idx - only definitive when the colour matches too.
+        // Fork: not a phantom external over an AMS tray of the colour; the
+        // colour picks below rank it after the AMS (backend `_ams_tray_of_the_colour`).
+        const only = idxMatches[0];
+        const amsHasTheColour = () =>
+          available.some(
+            (f) =>
+              !isUnprovenExternal(f, preferLowest, inventoryByTrayId) &&
+              filamentTypesCompatible(f.type, req.type) &&
+              coloursMatch(f.color, req.color),
+          );
+        if (
+          coloursMatch(only.color, req.color) &&
+          !(isUnprovenExternal(only, preferLowest, inventoryByTrayId) && amsHasTheColour())
+        ) {
+          return only;
+        }
       } else if (idxMatches.length > 1) {
         // Multiple trays with same tray_info_idx - use color matching among them.
         // They keep the order `available` was put in above.
@@ -427,7 +443,9 @@ export function buildFilamentComparison(
     // type, worse than the right colour in another variant (#3733). A unique
     // variant match counts whatever its type reads; several are narrowed to the type.
     if (reqTrayInfoIdx) {
-      const idxMatches = available.filter((f) => f.trayInfoIdx === reqTrayInfoIdx);
+      // Fork: profiles marked as the same count as one, as in the first pass
+      // and the scheduler (utils/filamentAliases).
+      const idxMatches = available.filter((f) => aliasPreset(f.trayInfoIdx) === aliasPreset(reqTrayInfoIdx));
       const sameVariant =
         idxMatches.length === 1 ? idxMatches : idxMatches.filter((f) => filamentTypesCompatible(f.type, req.type));
       const nearestVariant = nearestColor(sameVariant, req);

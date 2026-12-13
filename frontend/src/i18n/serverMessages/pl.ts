@@ -109,6 +109,8 @@ export default {
     endAfterStart: 'Koniec musi być po początku',
     markTooLong: 'Oznaczenie trwa najwyżej 31 dni',
     slicedForOtherPrinter: 'Plik pocięto dla {{sliced}}, nie można go drukować na {{printer}} ({{model}})',
+    // Bramka modelu z upstreamu (printer_models.gcode_mismatch_message, #2578/#3843).
+    slicedForOtherModelDispatch: 'Plik pocięto dla {{sliced}}, nie można go wysłać na drukarki {{target}}',
     notSentSlicedForOtherPrinter: 'Nie wysłano: plik pocięto dla {{sliced}}, nie można go drukować na {{printer}} ({{model}})',
     notSentNoModelInFile: 'Nie wysłano: plik nie mówi, dla jakiej drukarki go pocięto',
     notSentFileUnreadable: 'Nie wysłano: nie udało się odczytać pliku, żeby sprawdzić, dla jakiej drukarki go pocięto',
@@ -169,6 +171,19 @@ export default {
     unassigned: 'bez przypisania',
     // Fork: start rozłożony w czasie dla całej kolejki (services/start_stagger).
     staggered: 'Start rozłożony w czasie: ruszy za {{minutes}} min ({{group}} na {{interval}} min)',
+    // Powody z upstream 1.4.0 (konserwacja #3922, zmieniacz płyt, #3587, #3590, #3659, #3814, #3843).
+    maintenance: 'Konserwacja: {{printer}}',
+    plateChangerEmpty: 'Zmieniacz płyt pusty: {{printers}}',
+    readingAmsSpools: '(odczytuje szpule AMS)',
+    keptFreeForFilament: '(trzymana wolna dla zadania czekającego na filament)',
+    noneLeftInInventory: 'brak w magazynie',
+    needsMoreFilament: '(potrzebuje więcej filamentu)',
+    gramsLeftNeeds: '(zostało {{left}} g, potrzeba {{need}} g)',
+    sideLeft: 'lewa',
+    sideRight: 'prawa',
+    slicedForOtherModelMove: 'Plik pocięto dla {{sliced}}, co nie pasuje do {{target}} — przenieś go na drukarkę zgodnego modelu',
+    noNozzles: 'Żadna drukarka {{model}} nie ma dysz, z których drukuje plik ({{nozzles}}): {{printers}}',
+    noNozzlesIn: 'Żadna drukarka {{model}} w lokalizacji {{location}} nie ma dysz, z których drukuje plik ({{nozzles}}): {{printers}}',
   },
 
   // Fork: Ustawienia → Kolejka, scheduler pilnuje rozłożonego startu (services/start_stagger).
@@ -234,6 +249,7 @@ export default {
       moved: 'przeniesione ręcznie',
       split: 'rozbite ręcznie',
       assigned: 'przypisane do zamówienia',
+      retry_asked: 'ponowienie na życzenie',
     },
     verdicts: {
       chosen: 'wybrana',
@@ -254,6 +270,7 @@ export default {
       dispatch_hold: 'jeszcze uruchamia poprzednie zadanie',
       upload_in_flight: 'trwa wysyłanie do niej pliku',
       upload_refused: 'odrzuciła ostatnią wysyłkę',
+      user_retry: 'zlecone w aplikacji',
       power_on_failed: 'nie udało się jej włączyć',
       offline_no_plug: 'offline, bez gniazdka Auto On',
       not_idle: 'nie jest wolna',
@@ -302,6 +319,7 @@ export default {
       exact_color: 'ten sam kolor',
       similar_color: 'podobny kolor',
       type_only: 'ten sam rodzaj, inny kolor',
+      idx_other_color: 'ten sam profil filamentu, inny kolor',
       no_match: 'nic nie pasuje',
       stored_fits: 'zapisany wybór nadal pasuje',
       print_anyway: 'naciśnięto Drukuj mimo to',

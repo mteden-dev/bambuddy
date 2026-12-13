@@ -360,7 +360,7 @@ export function PrinterSelector({
       >
         <AlertCircle className="w-4 h-4" />
         {activePrinters.length > 0 && slicedForModel
-          ? `No printer this file fits: it was sliced for ${slicedForModel}`
+          ? t('printModal.printerSelector.noPrinterFitsFile', { model: slicedForModel })
           : showInactive ? t('printModal.noPrintersAvailable') : t('printModal.printerSelector.noActivePrintersAvailable')}
       </div>
     );
@@ -737,8 +737,8 @@ export function PrinterSelector({
         >
           <AlertTriangle className="w-3 h-3 text-yellow-600 dark:text-yellow-400" />
           {displayPrinters.length === 0
-            ? `No printer this file fits: it was sliced for ${slicedForModel}`
-            : `${hiddenPrinterCount} printer${hiddenPrinterCount > 1 ? 's' : ''} of another model not shown: the file was sliced for ${slicedForModel}`}
+            ? t('printModal.printerSelector.noPrinterFitsFile', { model: slicedForModel })
+            : t('printModal.printerSelector.otherModelsHidden', { count: hiddenPrinterCount, model: slicedForModel })}
         </p>
       )}
 

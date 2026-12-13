@@ -1246,7 +1246,8 @@ export function PrintModal({
   const perFileAmsMappings = useMemo(() => {
     const byFile = new Map<number, number[]>();
     if (!showPerFileFilamentMapping || !effectivePrinterId) return byFile;
-    const loaded = buildLoadedFilaments(printerStatus);
+    // A tray the user's groups block is never auto-picked (#3522), as on the per-plate path.
+    const loaded = buildLoadedFilaments(printerStatus, undefined, filamentPolicies);
     const ftsActive = printerStatus?.fila_switch?.installed === true;
     const inventoryByTrayId = inventoryByTrayIdPerPrinter.get(effectivePrinterId);
     for (const file of separateJobFiles) {
@@ -1271,6 +1272,7 @@ export function PrintModal({
     perFileReqs,
     manualMappingsByFile,
     singlePrinterPreferLowest,
+    filamentPolicies,
   ]);
 
   // Auto-select first plate when plates load (single or multi-plate). A plate

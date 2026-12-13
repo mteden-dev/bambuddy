@@ -122,7 +122,10 @@ async def record_gate_change_in(db: AsyncSession, printer_id: int, awaiting: boo
         row = PlateClear(printer_id=printer_id, finished_at=_naive(finished))
         db.add(row)
     row.cleared_at = at
-    row.gated = setting_is_true(await get_setting(db, "require_plate_clear"))
+    # The printer's own setting overrides the app's (#2860), as the scheduler gates it.
+    from backend.app.services import plate_clear
+
+    row.gated = plate_clear.applies(printer_id, setting_is_true(await get_setting(db, "require_plate_clear")))
 
 
 # ── What happened ────────────────────────────────────────────────────────────

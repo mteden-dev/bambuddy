@@ -96,7 +96,16 @@ async def _plate_gate_on(ctx):
 
 
 async def _run(
-    ctx, scheduler, *, missing, idle=False, awaiting_plate_clear=False, waiting=None, launched=None, weighed=None
+    ctx,
+    scheduler,
+    *,
+    missing,
+    idle=False,
+    awaiting_plate_clear=False,
+    waiting=None,
+    launched=None,
+    weighed=None,
+    extra=(),
 ):
     """One pass, with ``missing`` as what the printer lacks for each job (by id) or for all.
 
@@ -140,6 +149,7 @@ async def _run(
         patch.object(scheduler, "_block_on_unmatched_filament", AsyncMock(return_value=False)),
         patch.object(scheduler, "_get_smart_plugs", AsyncMock(return_value=[])),
         patch.object(scheduler, "_launch_uploads", launched),
+        *extra,
     ]
     with ExitStack() as stack:
         for p in patches:
@@ -261,6 +271,105 @@ class TestAHoldIsLookedAtAgain:
 
         waiting.assert_not_called()
         assert (await _item(ctx, item_id)).manual_start is False
+
+
+class TestAHoldNamingAnyPrinter:
+    """Upstream 1.4.0 names the printer in the hold (#3590): "003 needs PETG #408002".
+
+    The fork's own readers of the hold knew only the bare "Needs ...", so a job
+    held on a pinned printer read as staged by choice, and one moved off the
+    printer its hold names waited for Start with nothing saying why.
+    """
+
+    @pytest.mark.parametrize("reason", [f"003 needs {GREEN}", f"Needs {GREEN}", f"BigBoy 2 needs {GREEN}"])
+    def test_every_form_is_a_filament_hold(self, reason):
+        from backend.app.services import products
+        from backend.app.services.print_scheduler import held_by_scheduler, staged_for_filament
+        from backend.app.services.queue_forecast import is_filament_hold_reason
+
+        item = PrintQueueItem(manual_start=True, waiting_reason=reason, printer_id=1)
+        assert staged_for_filament(item) is True
+        assert held_by_scheduler(item) is True
+        assert products.waits_for_start_by_choice(item) is False
+        assert is_filament_hold_reason(reason) is True
+
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            "This file needs a filament your groups do not allow on 003",
+            "Waiting for filament: 003 (needs more filament)",
+            "No filament loaded on this printer matches the file. It needs PETG; the printer has PLA and no AMS.",
+        ],
+    )
+    def test_other_reasons_with_needs_are_not(self, reason):
+        from backend.app.services.print_scheduler import staged_for_filament
+
+        assert staged_for_filament(PrintQueueItem(manual_start=True, waiting_reason=reason, printer_id=1)) is False
+
+    @pytest.mark.asyncio
+    async def test_moved_from_another_printer_with_the_spool_here_it_goes_back_in_line(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"001 needs {GREEN}")
+        await _run(ctx, PrintScheduler(), missing=[], idle=False)
+        item = await _item(ctx, item_id)
+        assert item.manual_start is False
+
+    @pytest.mark.asyncio
+    async def test_moved_from_another_printer_without_the_spool_it_names_this_one(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"001 needs {GREEN}")
+        await _run(ctx, PrintScheduler(), missing=[GREEN])
+        item = await _item(ctx, item_id)
+        assert item.manual_start is True
+        assert item.waiting_reason == f"003 needs {GREEN}"
+
+
+class TestAHoldOnAPrinterInMaintenance:
+    @pytest.mark.asyncio
+    async def test_the_spool_loaded_does_not_ask_for_start_while_in_maintenance(self, ctx):
+        """Maintenance mutes the printer (#3922): no "press Start", the job waits it out."""
+        async with ctx.session_maker() as db:
+            printer = await db.get(Printer, 1)
+            printer.is_active = False
+            await db.commit()
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"003 needs {GREEN}")
+        waiting = AsyncMock()
+        await _run(ctx, PrintScheduler(), missing=[], idle=True, waiting=waiting)
+        item = await _item(ctx, item_id)
+        assert item.manual_start is False
+        assert item.waiting_reason == "Maintenance: 003"
+        assert not any(c.kwargs.get("waiting_reason") == _FILAMENT_LOADED_REASON for c in waiting.call_args_list)
+
+
+class TestTheTodoRecordFollowsTheHold:
+    """The To-do record (#3615) of a staged job is built again when the hold is reworded."""
+
+    @pytest.mark.asyncio
+    async def test_one_of_two_spools_loaded_rebuilds_the_record(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"003 needs {GREEN}, PLA #FFFFFF")
+        scheduler = PrintScheduler()
+        carry = MagicMock(return_value=True)
+        rebuild = AsyncMock()
+        extra = (
+            patch.object(scheduler, "_carry_filament_hold", carry),
+            patch.object(scheduler, "_rebuild_filament_hold", rebuild),
+        )
+        await _run(ctx, scheduler, missing=[GREEN], extra=extra)
+        assert (await _item(ctx, item_id)).waiting_reason == f"003 needs {GREEN}"
+        rebuild.assert_awaited_once()
+        carry.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_unchanged_hold_carries_the_record(self, ctx):
+        await _add_item(ctx, manual_start=True, waiting_reason=f"003 needs {GREEN}")
+        scheduler = PrintScheduler()
+        carry = MagicMock(return_value=True)
+        rebuild = AsyncMock()
+        extra = (
+            patch.object(scheduler, "_carry_filament_hold", carry),
+            patch.object(scheduler, "_rebuild_filament_hold", rebuild),
+        )
+        await _run(ctx, scheduler, missing=[GREEN], extra=extra)
+        carry.assert_called_once()
+        rebuild.assert_not_awaited()
 
 
 class TestAMissingSpoolIsSaidInTime:

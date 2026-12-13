@@ -2725,6 +2725,12 @@ async def get_inventory_remain(
     loaded = scheduler._build_loaded_filaments(state)
     overrides = await scheduler._build_inventory_remain_overrides(db, printer_id, loaded)
     slot_materials = await build_slot_materials(db, printer_id)
+    if isinstance(order, dict):
+        # Fork: the amounts the scheduler's tray order goes by (``TrayChoice.left``),
+        # externals included, so the dialog ranks as it does.
+        order["left_g"] = {
+            str(s.global_tray_id): s.remaining_grams for s in slot_materials if s.remaining_grams is not None
+        }
     return {
         "inventory_remain_g": {str(k): v for k, v in overrides.items()},
         "slot_materials": [s.to_dict() for s in slot_materials],

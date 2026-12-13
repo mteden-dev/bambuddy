@@ -7161,6 +7161,10 @@ export default {
     archiveDataUnavailable: 'Arşiv verileri kullanılamıyor. Kaynak dosya silinmiş olabilir. Filament eşleme devre dışı.',
     operationFailed: 'İşlem tamamlanamadı',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Bu dosyaya uyan yazıcı yok: dosya {{model}} için dilimlendi",
+      otherModelsHidden_one: "Başka modelden {{count}} yazıcı gösterilmiyor: dosya {{model}} için dilimlendi",
+      otherModelsHidden_other: "Başka modellerden {{count}} yazıcı gösterilmiyor: dosya {{model}} için dilimlendi",
       customSlotMapping: 'Özel yuva eşleme',
       selectSlotOption: '-- Yuva seçin --',
       statePreparing: 'Hazırlanıyor',

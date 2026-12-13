@@ -83,6 +83,35 @@ class TestPreheat:
         assert (decision.outcome, decision.code) == ("done", "target_reached")
         assert decision.facts["bed_target"] == 60
 
+    @pytest.mark.asyncio
+    async def test_start_now_during_the_soak_says_so(self, recording):
+        """Start now (#3839) cut the soak short: not "target reached" with the whole soak."""
+        scheduler = PrintScheduler()
+        item = SimpleNamespace(id=42, preheat_override="on", preheat_chamber_target_override=None)
+
+        async def soak_cut_short(item_id, seconds):
+            if seconds >= 600:  # the soak, not a poll of the wait
+                scheduler._skip_preheat.add(item_id)
+            return True
+
+        with (
+            patch.object(scheduler, "_get_bool_setting", AsyncMock(return_value=False)),
+            patch.object(scheduler, "_get_int_setting", preheat._ints(preheat_soak_seconds=600)),
+            patch.object(scheduler, "_get_setting", AsyncMock(return_value=None)),
+            patch.object(scheduler, "_preheat_sleep", AsyncMock(side_effect=soak_cut_short)),
+            patch("backend.app.services.print_scheduler.printer_manager") as pm,
+            patch("backend.app.services.print_scheduler.asyncio.sleep", AsyncMock()),
+        ):
+            pm.get_client.return_value = preheat._make_client()
+            pm.get_status.return_value = preheat._make_state(60.0, 0.0, trays=["PLA"])
+            assert await scheduler._preheat_and_soak(
+                AsyncMock(), item, preheat._make_printer("H2D"), preheat.archive.__wrapped__()
+            )
+
+        (decision,) = _of(recording, decision_trace.KIND_PREHEAT)
+        assert (decision.outcome, decision.code) == ("done", "start_now")
+        assert decision.facts["soaked_s"] < 600
+
 
 class TestKeepWarm:
     @pytest.mark.asyncio

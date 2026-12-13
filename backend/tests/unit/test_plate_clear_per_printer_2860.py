@@ -221,3 +221,38 @@ class TestWled:
         overrides.set_override(P1S, True)
         assert self._status(P1S, False) == "queue_waiting"
         assert self._status(A1, False) == "finished"
+
+
+class TestTheForksReadersFollowThePrinter:
+    """Fork code that read only the app setting: the trace, the forecast and the plate log."""
+
+    def test_the_trace_says_plate_not_cleared_where_the_printer_gates(self, overrides):
+        from backend.app.services import decision_trace
+
+        overrides.set_override(P1S, True)
+        status = SimpleNamespace(state="FINISH", remaining_time=0, subtask_name=None)
+        with patch("backend.app.services.printer_manager.printer_manager") as pm:
+            pm.get_status.return_value = status
+            pm.is_awaiting_plate_clear.return_value = True
+            assert decision_trace.printer_state(P1S, False)[0] == "plate_not_cleared"
+            assert decision_trace.printer_state(A1, False)[0] != "plate_not_cleared"
+
+    def test_the_forecast_waits_for_the_plate_only_on_a_printer_that_gates(self):
+        from datetime import datetime, timedelta, timezone
+
+        from backend.app.services.queue_forecast import ForecastJob, ForecastPrinter, place_jobs
+
+        now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+
+        def ready_after(end):
+            return end + timedelta(hours=5)
+
+        jobs = [
+            ForecastJob(id=i, printer_id=pid, sliced_for="P1S", duration_s=3600)
+            for i, pid in ((10, A1), (11, A1), (20, P1S), (21, P1S))
+        ]
+        printers = [ForecastPrinter(id=A1, model="P1S", plate_gated=False), ForecastPrinter(id=P1S, model="P1S")]
+        placements, _ = place_jobs(jobs, printers, now, ready_after)
+        start = {p.item_id: (p.start - now).total_seconds() / 3600 for p in placements}
+        assert start[11] == 1  # straight after the first: nothing waits for its plate
+        assert start[21] == 6  # one hour of print, five waiting for the plate

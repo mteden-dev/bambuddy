@@ -5,11 +5,12 @@
  * holds the slot's grams plus the margin.
  */
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
 import { computeAmsMapping } from '../../hooks/useFilamentMapping';
 import { autoPickTrays } from '../../hooks/useMultiPrinterFilamentMapping';
 import { effectivePreferLowest, orderForPick } from '../../utils/amsHelpers';
 import type { PrinterStatus, TrayChoice } from '../../api/client';
+import { setFilamentAliases } from '../../utils/filamentAliases';
 
 const EMPTIEST: TrayChoice = { mode: 'emptiest', margin_pct: 5 };
 const FIT: TrayChoice = { mode: 'smallest_fit', margin_pct: 5 };
@@ -203,6 +204,76 @@ describe('an external spool without a spool on record in a nearest-colour pick',
 
   it("keeps upstream's nearest colour with the global setting on", () => {
     expect(computeAmsMapping(BLACK, status('202020', '101010'), true, ams)).toEqual([254]);
+  });
+});
+
+describe("the scheduler's grams travel with the tray order", () => {
+  // The dialog's inventory map (`inventory_remain_g`) leaves externals out, while
+  // the scheduler's order weighs them (TrayChoice.left, from build_slot_materials).
+  // `left_g` brings those amounts along with the order.
+  const BLACK = { filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 95 }] };
+  const status = {
+    ams: [{ id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: '000000FF', tray_info_idx: 'GFG99' }] }],
+    vt_tray: [{ id: 254, tray_type: 'PETG', tray_color: '000000FF', tray_info_idx: 'GFG99', remain: 0 }],
+  } as unknown as PrinterStatus;
+
+  it('weighs an external spool on record as the scheduler does', () => {
+    const order: TrayChoice = { ...FIT, left_g: { '0': 800, '254': 120 } };
+    // The dialog's own map has no external: without left_g it would come last.
+    expect(computeAmsMapping(BLACK, status, order, new Map([[0, 800]]))).toEqual([254]);
+  });
+
+  it('still takes a phantom external last', () => {
+    const order: TrayChoice = { ...FIT, left_g: { '0': 14 } };
+    expect(computeAmsMapping(BLACK, status, order, new Map([[0, 14]]))).toEqual([0]);
+  });
+
+  it('keeps the grams on the smallest-fit variant of an emptiest order', () => {
+    const order = effectivePreferLowest(false, false, { ...EMPTIEST, left_g: { '0': 800, '254': 120 } });
+    expect(order).not.toBe(true);
+    expect(typeof order === 'object' && order.left_g).toEqual({ '0': 800, '254': 120 });
+  });
+});
+
+describe('a profile only the phantom external names', () => {
+  // Backend `_ams_tray_of_the_colour`: a unique tray_info_idx on an external with
+  // no spool on record does not beat an AMS tray of the colour.
+  const status = {
+    ams: [{ id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: '000000FF', tray_info_idx: 'GFG99' }] }],
+    vt_tray: [{ id: 254, tray_type: 'PETG', tray_color: '000000FF', tray_info_idx: 'Pae1b18a', remain: 0 }],
+  } as unknown as PrinterStatus;
+  const reqs = { filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 95, tray_info_idx: 'Pae1b18a' }] };
+
+  it('takes the AMS tray of the colour', () => {
+    expect(computeAmsMapping(reqs, status, FIT, new Map([[0, 500]]))).toEqual([0]);
+  });
+
+  it('keeps the unique profile with the global setting on', () => {
+    expect(computeAmsMapping(reqs, status, true, new Map([[0, 500]]))).toEqual([254]);
+  });
+});
+
+describe('the right profile in another colour, with a profile group', () => {
+  // The second pass (#3917) compared tray_info_idx raw, the first pass and the
+  // scheduler by its group (utils/filamentAliases), so they picked different trays.
+  afterEach(() => setFilamentAliases(null));
+
+  it('takes the tray of the grouped profile, as the scheduler does', () => {
+    setFilamentAliases({ colors: [], presets: [['GFG99', 'Pae1b18a']] });
+    const status = {
+      ams: [
+        {
+          id: 0,
+          tray: [
+            { id: 0, tray_type: 'PETG', tray_color: '803030FF', tray_info_idx: 'GFG02' },
+            { id: 1, tray_type: 'PETG', tray_color: 'E2DF60FF', tray_info_idx: 'Pae1b18a' },
+          ],
+        },
+      ],
+      vt_tray: [],
+    } as unknown as PrinterStatus;
+    const reqs = { filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 50, tray_info_idx: 'GFG99' }] };
+    expect(computeAmsMapping(reqs, status, FIT, new Map([[0, 500], [1, 500]]))).toEqual([1]);
   });
 });
 

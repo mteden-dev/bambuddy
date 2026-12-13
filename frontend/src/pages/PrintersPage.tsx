@@ -3537,7 +3537,7 @@ function PrinterCard({
       // shows next (the first one its filaments fit).
       const forecast = queryClient.getQueryData<QueueForecast>(SHARED_FORECAST_KEY);
       const fitting = queued
-        ? filterCompatibleQueueItems(queued, loadedFilamentTypes, loadedFilaments, loadedVariants)
+        ? filterCompatibleQueueItems(queued, loadedFilamentTypes, loadedFilaments, loadedVariants, printer.model)
           .filter((item) => item.status === 'pending')
         : undefined;
       const takes = takesIfClearedNow(forecast, printer.id);

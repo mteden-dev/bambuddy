@@ -7192,6 +7192,10 @@ export default {
     archiveDataUnavailable: 'Datos del archivo no disponibles. Es posible que el archivo de origen se haya eliminado. La asignación de filamentos está desactivada.',
     operationFailed: 'No se pudo completar la operación',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Ninguna impresora es apta para este archivo: se laminó para {{model}}",
+      otherModelsHidden_one: "{{count}} impresora de otro modelo no se muestra: el archivo se laminó para {{model}}",
+      otherModelsHidden_other: "{{count}} impresoras de otro modelo no se muestran: el archivo se laminó para {{model}}",
       customSlotMapping: 'Asignación de ranuras personalizada',
       selectSlotOption: '-- Seleccionar ranura --',
       statePreparing: 'Preparando',

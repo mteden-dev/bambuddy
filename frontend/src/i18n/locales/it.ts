@@ -7171,6 +7171,10 @@ export default {
     archiveDataUnavailable: 'Dati dell\'archivio non disponibili. Il file sorgente potrebbe essere stato eliminato. La mappatura dei filamenti è disattivata.',
     operationFailed: 'Impossibile completare l\'operazione',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Nessuna stampante è adatta a questo file: è stato sliceato per {{model}}",
+      otherModelsHidden_one: "{{count}} stampante di un altro modello non mostrata: il file è stato sliceato per {{model}}",
+      otherModelsHidden_other: "{{count}} stampanti di un altro modello non mostrate: il file è stato sliceato per {{model}}",
       customSlotMapping: 'Mappatura slot personalizzata',
       selectSlotOption: '-- Seleziona slot --',
       statePreparing: 'Preparazione',

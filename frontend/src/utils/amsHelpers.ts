@@ -730,7 +730,7 @@ function asSmallestFit(choice: TrayChoice): TrayChoice {
   if (choice.mode === 'smallest_fit') return choice;
   let fit = smallestFitVariants.get(choice);
   if (!fit) {
-    fit = { mode: 'smallest_fit', margin_pct: choice.margin_pct };
+    fit = { mode: 'smallest_fit', margin_pct: choice.margin_pct, left_g: choice.left_g };
     smallestFitVariants.set(choice, fit);
   }
   return fit;
@@ -764,6 +764,24 @@ export function effectivePreferLowest(
   return asSmallestFit(trayChoice);
 }
 
+// The grams a TrayChoice carries, as a map, kept per choice (one per query result).
+const gramsOfChoice = new WeakMap<TrayChoice, Map<number, number>>();
+
+/**
+ * The amounts the printer's own order goes by: the scheduler's (`left_g`, the
+ * same `TrayChoice.left` its order weighs, externals included) when the
+ * backend sends them, else the dialog's inventory map (an older backend).
+ */
+function orderGrams(order: TrayChoice, inventoryByTrayId: Map<number, number> | undefined): Map<number, number> | undefined {
+  if (!order.left_g) return inventoryByTrayId;
+  let grams = gramsOfChoice.get(order);
+  if (!grams) {
+    grams = new Map(Object.entries(order.left_g).map(([gtid, g]) => [Number(gtid), g]));
+    gramsOfChoice.set(order, grams);
+  }
+  return grams;
+}
+
 /**
  * An external spool the inventory has no spool on (fork, backend
  * `TrayChoice.unproven_external`). A P1S keeps reporting the filament last
@@ -772,9 +790,22 @@ export function effectivePreferLowest(
  */
 function unprovenExternal(
   f: { globalTrayId: number; isExternal?: boolean },
+  grams: Map<number, number> | undefined,
+): boolean {
+  return !!f.isExternal && !grams?.has(f.globalTrayId);
+}
+
+/**
+ * Whether `f` is an external spool the printer's own order (`order`, a
+ * TrayChoice) takes after every AMS tray. Never under upstream's `true` or slot order.
+ */
+export function isUnprovenExternal(
+  f: { globalTrayId: number; isExternal?: boolean },
+  order: PickOrder | undefined,
   inventoryByTrayId: Map<number, number> | undefined,
 ): boolean {
-  return !!f.isExternal && !inventoryByTrayId?.has(f.globalTrayId);
+  if (!order || order === true) return false;
+  return unprovenExternal(f, orderGrams(order, inventoryByTrayId));
 }
 
 /**
@@ -800,20 +831,20 @@ export function orderForPick<
       compareSortKeys(preferLowestSortKey(a, inventoryByTrayId), preferLowestSortKey(b, inventoryByTrayId)),
     );
   }
-  const last = (f: T): number => (unprovenExternal(f, inventoryByTrayId) ? 1 : 0);
+  const grams = orderGrams(order, inventoryByTrayId);
+  const last = (f: T): number => (unprovenExternal(f, grams) ? 1 : 0);
   if (order.mode === 'emptiest') {
     return [...candidates].sort(
       (a, b) =>
-        last(a) - last(b) ||
-        compareSortKeys(preferLowestSortKey(a, inventoryByTrayId), preferLowestSortKey(b, inventoryByTrayId)),
+        last(a) - last(b) || compareSortKeys(preferLowestSortKey(a, grams), preferLowestSortKey(b, grams)),
     );
   }
-  const grams = req.used_grams;
-  if (typeof grams !== 'number' || !(grams > 0)) return [...candidates].sort((a, b) => last(a) - last(b));
-  const need = grams * (1 + (order.margin_pct || 0) / 100);
+  const used = req.used_grams;
+  if (typeof used !== 'number' || !(used > 0)) return [...candidates].sort((a, b) => last(a) - last(b));
+  const need = used * (1 + (order.margin_pct || 0) / 100);
   const fitKey = (f: T): [number, number] => {
     if (last(f)) return [3, 0];
-    const left = inventoryByTrayId?.get(f.globalTrayId);
+    const left = grams?.get(f.globalTrayId);
     if (left === undefined) return [1, 0];
     return left >= need ? [0, left] : [2, -left];
   };
@@ -839,7 +870,7 @@ export function nearestUnprovenExternalLast<T extends { globalTrayId: number; is
   nearest: (trays: T[]) => T | undefined,
 ): T | undefined {
   if (order && order !== true) {
-    const others = candidates.filter((f) => !unprovenExternal(f, inventoryByTrayId));
+    const others = candidates.filter((f) => !isUnprovenExternal(f, order, inventoryByTrayId));
     if (others.length < candidates.length) {
       const pick = nearest(others);
       if (pick) return pick;

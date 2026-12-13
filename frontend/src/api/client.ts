@@ -5187,6 +5187,8 @@ export interface InventoryRemainResponse {
 export interface TrayChoice {
   mode: 'emptiest' | 'smallest_fit';
   margin_pct: number;
+  /** Grams on each tray as the scheduler's order weighs them (global tray id -> g); externals included. */
+  left_g?: Record<string, number>;
 }
 
 /** Fork (slot spools): a slot emptied and refilled under its slot spool, asking "same roll?". */

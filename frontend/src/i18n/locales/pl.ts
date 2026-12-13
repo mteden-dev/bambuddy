@@ -7336,6 +7336,12 @@ export default {
     archiveDataUnavailable: 'Dane archiwum niedostępne. Plik źródłowy mógł zostać usunięty. Mapowanie filamentów jest wyłączone.',
     operationFailed: 'Nie udało się ukończyć operacji',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Żadna drukarka nie pasuje do tego pliku: pocięto go dla {{model}}",
+      otherModelsHidden_one: "{{count}} drukarka innego modelu nie jest pokazana: plik pocięto dla {{model}}",
+      otherModelsHidden_other: "{{count}} drukarki innego modelu nie są pokazane: plik pocięto dla {{model}}",
+      otherModelsHidden_few: "{{count}} drukarki innego modelu nie są pokazane: plik pocięto dla {{model}}",
+      otherModelsHidden_many: "{{count}} drukarek innego modelu nie jest pokazanych: plik pocięto dla {{model}}",
       customSlotMapping: 'Własne mapowanie slotów',
       selectSlotOption: '-- Wybierz slot --',
       statePreparing: 'Przygotowywanie',

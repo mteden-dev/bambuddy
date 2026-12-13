@@ -105,6 +105,7 @@
     { "pattern": "^Unknown tag: (?<tags>.+)$", "key": "unknownTag" },
 
     { "pattern": "^The file was sliced for (?<sliced>.+) and cannot be printed on (?<printer>.+) \\((?<model>[^()]*)\\)$", "key": "slicedForOtherPrinter" },
+    { "pattern": "^File was sliced for (?<sliced>.+) and cannot be dispatched to (?<target>.+) printers$", "key": "slicedForOtherModelDispatch" },
     { "pattern": "^Not sent: the file was sliced for (?<sliced>.+) and cannot be printed on (?<printer>.+) \\((?<model>[^()]*)\\)$", "key": "notSentSlicedForOtherPrinter" },
     { "text": "Not sent: the file does not say which printer it was sliced for", "key": "notSentNoModelInFile" },
     { "text": "Not sent: the file could not be read to check which printer it was sliced for", "key": "notSentFileUnreadable" },

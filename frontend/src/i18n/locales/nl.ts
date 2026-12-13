@@ -7230,6 +7230,10 @@ export default {
     archiveDataUnavailable: 'Archiefgegevens niet beschikbaar. Het bronbestand is mogelijk verwijderd. Filamenttoewijzing is uitgeschakeld.',
     operationFailed: 'Bewerking voltooien mislukt',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Geen printer past bij dit bestand: het is gesliced voor {{model}}",
+      otherModelsHidden_one: "{{count}} printer van een ander model niet getoond: het bestand is gesliced voor {{model}}",
+      otherModelsHidden_other: "{{count}} printers van een ander model niet getoond: het bestand is gesliced voor {{model}}",
       customSlotMapping: 'Aangepaste slottoewijzing',
       selectSlotOption: '-- Slot selecteren --',
       statePreparing: 'Voorbereiden',

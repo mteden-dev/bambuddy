@@ -290,6 +290,12 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     uruchomić od razu, zostaje wstrzymane z powodem `Filament loaded — press Start` („Filament
     załadowany — naciśnij Start”, fioletowe, nie czerwone) i rusza po Starcie, bo ktoś może być
     jeszcze przy AMS. Brak danych (brak statusu, trayów, nieczytelny plik) niczego nie zmienia.
+    Od 1.4.0 (#3590) powód blokady nazywa drukarkę („003 needs PETG #408002”); fork czyta oba
+    zapisy (`_is_any_unmatched_hold_reason`, ten sam kształt co `needsOn` na stronie kolejki),
+    także gdy zadanie przeniesiono na inną drukarkę: sprawdza je wtedy na nowej i przepisuje
+    powód na jej nazwę. Drukarka w trybie konserwacji (#3922) nie mówi „naciśnij Start”, zadanie
+    wraca do kolejki i czeka na koniec konserwacji. Gdy powód się zmienia, rekord „Do zrobienia”
+    (#3615) jest budowany od nowa, a nie przenoszony z poprzedniego przebiegu.
     Przejście na „Filament załadowany” idzie raz powiadomieniem „zadanie czeka” (z nazwą drukarki),
     a karta drukarki i szczegóły zadania pokazują je na zielono, z ikoną „gotowe” i bez „Nie ruszy
     samo”. Załadowana za lekka szpula od razu mówi gramy („Short of filament: …”, zadanie dostaje
@@ -395,7 +401,12 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (podobny kolor, a od 1.4.0 (#3917) także zapasowe „ten sam profil w innym kolorze” i „ten sam
     typ”), sama kolejność rozstrzyga tylko remisy, więc taki external przegrywa tam z każdym trayem
     AMS z kubełka, nawet jeśli ma bliższy kolor (`TrayChoice.unproven_external`,
-    `nearestUnprovenExternalLast`). Dokładny kolor dalej wygrywa z podobnym. Ilości są te same, które waży
+    `nearestUnprovenExternalLast`). Dokładny kolor dalej wygrywa z podobnym. Tak samo w slocie z
+    wymuszonym kolorem (płyty produktów): sortowanie „ten sam hex najpierw” i „tray z profilem
+    z pliku najpierw” stawia taki external za trayami AMS; a profil (`tray_info_idx`), który ma
+    tylko on, nie wygrywa z trayem AMS w kolorze slotu (`_ams_tray_of_the_colour`). Okno druku
+    dostaje gramy, którymi kolejność schedulera waży traye (`tray_choice.left_g`, z externalami),
+    więc i tam external ze szpulą w ewidencji jest ważony jak każdy tray. Ilości są te same, które waży
     kontrola (`build_slot_materials`). Zmienia się tylko kolejność w obrębie jednego kubełka
     dopasowania: tray wskazany przez `tray_info_idx` i dokładny kolor dalej wygrywają. Działa
     w schedulerze, w planerze produktów (`PrinterSpools.choice`) i w automatycznym mapowaniu okna
@@ -817,7 +828,9 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     brak sesji, TLS), radą (restart / karta / kod / samo minie), od kiedy, ile prób, kiedy
     następna, ile zadań czeka, linkiem „Dlaczego?” do pierwszego z nich i przyciskiem **„Ponów
     teraz”** (uprawnienie `printers:control`; kończy przerwę jak ponowne połączenie drukarki,
-    następny przebieg kolejki próbuje od razu, seria i jej powiadomienie zostają). Czerwona, gdy
+    następny przebieg kolejki próbuje od razu, seria i jej powiadomienie zostają; samo ponowne
+    połączenie, np. po restarcie, od 1.4.0 (#3790) zaczyna serię od nowa: liczbę prób, „od kiedy”
+    i przypomnienie, a wysłane już powiadomienie zostaje). Czerwona, gdy
     trzeba coś zrobić od razu (karta, kod, sesje) albo seria trwa 30 min; wtedy idzie też jedno
     przypomnienie „Zadanie czeka” z „zrestartuj drukarkę”. Pasek na górze ma „N zablokowana
     kolejka” (klik filtruje drukarki; filtr „Zablokowana kolejka” sam wraca na wszystkie, gdy nic

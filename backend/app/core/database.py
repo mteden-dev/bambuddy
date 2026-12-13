@@ -6411,6 +6411,10 @@ async def _run_migrations(conn):
     )
     # Fork (queue): who reserved a job for a printer, the product planner or someone.
     await _safe_execute(conn, "ALTER TABLE custom_queue_reservations ADD COLUMN source VARCHAR(8)")
+    # Fork (products): columns added the day the tables were, so a database
+    # made by the first build of the products still gets them.
+    await _safe_execute(conn, "ALTER TABLE custom_products ADD COLUMN thumbnail_path VARCHAR(500)")
+    await _safe_execute(conn, "ALTER TABLE custom_product_parts ADD COLUMN finish_minutes INTEGER NOT NULL DEFAULT 0")
     # Fork (products): someone checked a finished job's pieces, and the bad ones.
     await _safe_execute(
         conn,

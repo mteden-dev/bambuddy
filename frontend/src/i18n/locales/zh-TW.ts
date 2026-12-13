@@ -7171,6 +7171,10 @@ export default {
     archiveDataUnavailable: '無法使用歸檔資料。原始檔可能已被刪除。耗材對應已停用。',
     operationFailed: '無法完成操作',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "沒有適合此檔案的印表機：它是為 {{model}} 切片的",
+      otherModelsHidden_one: "未顯示 {{count}} 台其他型號的印表機：檔案是為 {{model}} 切片的",
+      otherModelsHidden_other: "未顯示 {{count}} 台其他型號的印表機：檔案是為 {{model}} 切片的",
       customSlotMapping: '自訂槽位對應',
       selectSlotOption: '-- 選擇槽位 --',
       statePreparing: '準備中',

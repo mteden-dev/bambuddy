@@ -7329,6 +7329,12 @@ export default {
     archiveDataUnavailable: 'Дані архіву недоступні. Можливо, вихідний файл було видалено. Зіставлення філаменту вимкнено.',
     operationFailed: 'Не вдалося виконати операцію',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Жоден принтер не підходить для цього файлу: його нарізано для {{model}}",
+      otherModelsHidden_one: "{{count}} принтер іншої моделі не показано: файл нарізано для {{model}}",
+      otherModelsHidden_other: "{{count}} принтера іншої моделі не показано: файл нарізано для {{model}}",
+      otherModelsHidden_few: "{{count}} принтери іншої моделі не показано: файл нарізано для {{model}}",
+      otherModelsHidden_many: "{{count}} принтерів іншої моделі не показано: файл нарізано для {{model}}",
       customSlotMapping: 'Власне зіставлення слотів',
       selectSlotOption: '-- Виберіть слот --',
       statePreparing: 'Підготовка',

@@ -7261,6 +7261,10 @@ errors: {
     archiveDataUnavailable: 'Arkivdata är inte tillgänglig. Källfilen kan ha tagits bort. Filamentmappning är inaktiverad.',
     operationFailed: 'Det gick inte att slutföra åtgärden',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Ingen skrivare passar den här filen: den slicades för {{model}}",
+      otherModelsHidden_one: "{{count}} skrivare av en annan modell visas inte: filen slicades för {{model}}",
+      otherModelsHidden_other: "{{count}} skrivare av andra modeller visas inte: filen slicades för {{model}}",
       customSlotMapping: 'Anpassad facksmappning',
       selectSlotOption: '-- Välj fack --',
       statePreparing: 'Förbereder',

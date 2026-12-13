@@ -1233,7 +1233,10 @@ def printer_state(printer_id: int, require_plate_clear: bool) -> tuple[str, dict
         if status is None:
             return "no_status", {}
         detail: dict[str, Any] = {"state": status.state}
-        if require_plate_clear and printer_manager.is_awaiting_plate_clear(printer_id):
+        # The printer's own setting overrides the app's (#2860), as in the idle check.
+        from backend.app.services import plate_clear
+
+        if plate_clear.applies(printer_id, require_plate_clear) and printer_manager.is_awaiting_plate_clear(printer_id):
             return "plate_not_cleared", detail
         if status.state in _PRINTING_STATES:
             if status.remaining_time and status.remaining_time > 0:

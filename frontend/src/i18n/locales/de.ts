@@ -7185,6 +7185,10 @@ export default {
     archiveDataUnavailable: 'Archivdaten nicht verfügbar. Die Quelldatei wurde möglicherweise gelöscht. Die Filamentzuordnung ist deaktiviert.',
     operationFailed: 'Vorgang konnte nicht abgeschlossen werden',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Kein Drucker passt zu dieser Datei: Sie wurde für {{model}} gesliced",
+      otherModelsHidden_one: "{{count}} Drucker eines anderen Modells nicht angezeigt: Die Datei wurde für {{model}} gesliced",
+      otherModelsHidden_other: "{{count}} Drucker anderer Modelle nicht angezeigt: Die Datei wurde für {{model}} gesliced",
       customSlotMapping: 'Eigene Slot-Zuordnung',
       selectSlotOption: '-- Slot auswählen --',
       statePreparing: 'Wird vorbereitet',

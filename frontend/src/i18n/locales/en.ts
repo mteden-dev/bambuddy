@@ -7233,6 +7233,10 @@ export default {
     archiveDataUnavailable: 'Archive data unavailable. The source file may have been deleted. Filament mapping is disabled.',
     operationFailed: 'Failed to complete operation',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "No printer this file fits: it was sliced for {{model}}",
+      otherModelsHidden_one: "{{count}} printer of another model not shown: the file was sliced for {{model}}",
+      otherModelsHidden_other: "{{count}} printers of another model not shown: the file was sliced for {{model}}",
       customSlotMapping: 'Custom slot mapping',
       selectSlotOption: '-- Select slot --',
       statePreparing: 'Preparing',

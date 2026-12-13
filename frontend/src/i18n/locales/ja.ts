@@ -7185,6 +7185,10 @@ export default {
     archiveDataUnavailable: 'アーカイブデータを利用できません。ソースファイルが削除された可能性があります。フィラメントマッピングは無効です。',
     operationFailed: '操作を完了できませんでした',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "このファイルに合うプリンターはありません: {{model}} 用にスライスされています",
+      otherModelsHidden_one: "他のモデルのプリンター {{count}} 台は表示されません: ファイルは {{model}} 用にスライスされています",
+      otherModelsHidden_other: "他のモデルのプリンター {{count}} 台は表示されません: ファイルは {{model}} 用にスライスされています",
       customSlotMapping: 'カスタムスロットマッピング',
       selectSlotOption: '-- スロットを選択 --',
       statePreparing: '準備中',

@@ -91,6 +91,9 @@ class ForecastPrinter:
     available: bool = True
     # When it is done with what it runs now; None (or the past) when idle.
     free_at: datetime | None = None
+    # Fork: whether its finished plate holds its next job, the app setting or
+    # the printer's own (#2860, services/plate_clear.applies).
+    plate_gated: bool = True
 
 
 @dataclass(frozen=True)
@@ -269,6 +272,7 @@ def place_jobs(
     """
     rank = {p.id: i for i, p in enumerate(printers)}
     model_of = {p.id: p.model for p in printers}
+    plate_gated = {p.id: p.plate_gated for p in printers}
     free_at = {p.id: max(_aware(p.free_at) or now, now) for p in printers}
     # Breaks ties after free_at: a printer that stepped aside for a soft hold's
     # own printer goes after it at the same moment.
@@ -347,7 +351,7 @@ def place_jobs(
                 reserved=ready.printer_id is None and ready.reserved_printer_id == printer_id,
             )
         )
-        free_at[printer_id] = ready_after(end) if ready_after is not None else end
+        free_at[printer_id] = ready_after(end) if ready_after is not None and plate_gated[printer_id] else end
         behind[printer_id] = 0
         waiting.remove(ready)
     return placements, unplaced
@@ -585,11 +589,12 @@ def is_filament_hold_reason(reason: str | None) -> bool:
     manual start too. Any other hold (nozzle, access, deleted files, a file
     sliced for another model, a sensor interlock, printer tags) is not one.
     """
-    from backend.app.services.print_scheduler import _is_unmatched_hold_reason
+    from backend.app.services.print_scheduler import _is_any_unmatched_hold_reason
 
     if not reason:
         return False
-    return _is_unmatched_hold_reason(reason) or any(marker in reason for marker in _FILAMENT_WAIT_MARKERS)
+    # Fork: the hold naming its printer (#3590, "003 needs ...") as well.
+    return _is_any_unmatched_hold_reason(reason) or any(marker in reason for marker in _FILAMENT_WAIT_MARKERS)
 
 
 def _is_busy_only(reason: str) -> bool:
@@ -666,10 +671,16 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
     wakeable = await scheduler._wakeable_printer_ids(db)
     sjf_enabled = await scheduler._get_bool_setting(db, "queue_shortest_first")
     hours = await read_staffed_hours(db)
-    waits_for_plate = await scheduler._get_bool_setting(db, "require_plate_clear", default=False)
+    # Fork: the printers whose finished plate holds their next job, by the app
+    # setting or their own (#2860), as the scheduler's idle check has it.
+    from backend.app.services import plate_clear
+
+    require_plate_clear = await scheduler._get_bool_setting(db, "require_plate_clear", default=False)
+    gated = {p.id for p in printers if plate_clear.applies(p.id, require_plate_clear)}
+    waits_for_plate = bool(gated)
     if waits_for_plate and hours.learn:
         learned, learned_samples = await load_learned(db, hours.zone(), now)
-        awaiting_ids = [p.id for p in printers if printer_manager.is_awaiting_plate_clear(p.id)]
+        awaiting_ids = [p.id for p in printers if p.id in gated and printer_manager.is_awaiting_plate_clear(p.id)]
         turnaround = PlateTurnaround.build(
             hours,
             waits_for_plate,
@@ -720,8 +731,8 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
                 free_at = now + timedelta(seconds=remaining)
             else:
                 free_at = now + timedelta(seconds=DEFAULT_DURATION_S)
-        awaiting_plate = printer_manager.is_awaiting_plate_clear(printer.id)
-        if running is not None or busy:
+        awaiting_plate = printer.id in gated and printer_manager.is_awaiting_plate_clear(printer.id)
+        if (running is not None or busy) and printer.id in gated:
             # Its plate has to be cleared after the print.
             plate_from = free_at
             free_at, reason = turnaround.explain(plate_from)
@@ -742,6 +753,7 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
                 is_active=bool(printer.is_active),
                 available=available,
                 free_at=free_at,
+                plate_gated=printer.id in gated,
             )
         )
         printer_states.append(
@@ -916,7 +928,10 @@ async def build_queue_forecast(db: AsyncSession, now: datetime | None = None) ->
     off_timeline = [*inputs.off_timeline, *(OffTimeline(item_id, "no_printer") for item_id in unplaced)]
     plate_waits = list(inputs.plate_waits)
     if ready_after is not None:
+        gated = {printer.id for printer in inputs.printers if printer.plate_gated}
         for p in placements:
+            if p.printer_id not in gated:
+                continue
             ready, reason = inputs.turnaround.explain(p.end)
             if ready > p.end:
                 plate_waits.append(PlateWait(p.printer_id, p.end, ready, reason))

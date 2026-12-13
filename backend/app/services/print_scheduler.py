@@ -918,7 +918,9 @@ def held_by_scheduler(item: PrintQueueItem) -> bool:
     ``manual_start`` over without the hold's marker would stage it as though
     the user had, for good (#3137).
     """
-    return bool(item.filament_short) or _is_unmatched_hold_reason(item.waiting_reason)
+    # Fork: either form of the hold; upstream read only the bare "Needs ...",
+    # so a copy of a job held as "003 needs ..." (#3590) stayed staged for good.
+    return bool(item.filament_short) or _is_any_unmatched_hold_reason(item.waiting_reason)
 
 
 # "Loaded filament first" (#3587): the reason a job skipped for filament shows,
@@ -959,6 +961,21 @@ def _is_unmatched_hold_reason(reason: str | None, printer_name: str = "") -> boo
         return True
     name = printer_name.strip()
     return bool(name) and reason.startswith(f"{name}{_UNMATCHED_HOLD_VERB}")
+
+
+# Fork: the unmatched hold naming any printer (#3590 writes "003 needs ..."),
+# for callers that have the item but not its printer's name, and for a job
+# moved off the printer its reason names. Not the filament scope hold ("This
+# file needs a filament ...", #3522) nor a sentence: the queue page reads the
+# same shape (frontend/src/utils/serverMessages.ts, ``needsOn``).
+_NAMED_UNMATCHED_HOLD_RE = re.compile(r"^(?!This file )[^.|;()]{1,40}? needs .+$")
+
+
+def _is_any_unmatched_hold_reason(reason: str | None) -> bool:
+    """Fork: True for the unmatched hold's reason, bare or naming whichever printer."""
+    if not reason:
+        return False
+    return reason.startswith(_UNMATCHED_HOLD_PREFIX) or bool(_NAMED_UNMATCHED_HOLD_RE.match(reason))
 
 
 def _filament_overrides_of(item: PrintQueueItem) -> list:
@@ -1085,7 +1102,7 @@ def staged_for_filament(item: PrintQueueItem) -> bool:
     reason = item.waiting_reason or ""
     return (
         bool(item.filament_short)
-        or _is_unmatched_hold_reason(reason)
+        or _is_any_unmatched_hold_reason(reason)
         or reason == _FILAMENT_LOADED_REASON
         or reason.startswith(_SHORT_AHEAD_PREFIX)
     )
@@ -2493,6 +2510,11 @@ class PrintScheduler:
         if self._upload_backoff.pop(printer_id, None) is not None:
             logger.info("Printer %s reconnected; retrying uploads to it without waiting for the backoff", printer_id)
         self._upload_refusals.pop(printer_id, None)
+        # Fork: the run's start and its reminder go with the count, so the
+        # first refusal after a restart (553 while storage mounts) is a new
+        # run, not "refusing since" hours before the restart.
+        self._upload_refusal_since.pop(printer_id, None)
+        self._upload_refusal_reminded.discard(printer_id)
         if ip_address:
             BambuFTPClient.clear_handshake_cooloff(ip_address)
 
@@ -2610,11 +2632,11 @@ class PrintScheduler:
     def retry_uploads_now(self, printer_id: int, ip_address: str | None) -> bool:
         """Fork: the card's "Retry now": end a printer's upload backoff before its timer does.
 
-        What a reconnect does (`printer_reconnected`), on the user's word: the
-        next pass, within the check interval, tries the upload again. The run
-        stays (count, since, notified text), so a printer that still refuses
-        gets the next window and no second notification. True when a backoff
-        was running.
+        Ends the window as a reconnect does (`printer_reconnected`), on the
+        user's word: the next pass, within the check interval, tries the upload
+        again. Unlike a reconnect it keeps the run (count, since, reminder,
+        notified text), so a printer that still refuses gets the next, longer
+        window and no second notification. True when a backoff was running.
         """
         ended = self._upload_backoff.pop(printer_id, None) is not None
         if ip_address:
@@ -3313,6 +3335,7 @@ class PrintScheduler:
                         can_start_now=lambda pid=item.printer_id: (
                             pid is not None
                             and pid not in busy_printers
+                            and pid not in pinned_in_maintenance  # fork: #3922 mutes it
                             and pid not in interlocked
                             and pid not in drying_held
                             and printer_manager.is_connected(pid)
@@ -3329,13 +3352,18 @@ class PrintScheduler:
                     # it names the filament to load (#2799). Pressing start
                     # clears manual_start, and the branches below overwrite it.
                     # A loaded filament waiting for Start (fork) is no filament hold.
+                    # Fork: when the look above changed the reason (one of two
+                    # spools loaded, short turned missing, a move to another
+                    # printer), the To-do record is built again from the new
+                    # reason instead of carrying the last pass's filaments.
+                    reworded = keep != item.waiting_reason
+                    await hold_item(item, keep, notify=False)
                     if (
                         keep != _FILAMENT_LOADED_REASON
                         and (keep or item.filament_short)
-                        and not self._carry_filament_hold(item)
+                        and (reworded or not self._carry_filament_hold(item))
                     ):
                         await self._rebuild_filament_hold(db, item, held_on)
-                    await hold_item(item, keep, notify=False)
                     skip_reasons["manual_start"] = skip_reasons.get("manual_start", 0) + 1
                     continue
 
@@ -8107,6 +8135,23 @@ class PrintScheduler:
         remain = f.get("remain", -1)
         return (1, float(remain) if remain is not None and remain >= 0 else 101.0, slot_order)
 
+    def _ams_tray_of_the_colour(self, available: list[dict], req: dict, unproven: Callable[[dict], bool]) -> bool:
+        """Fork: whether a tray other than an unproven external holds the slot's type in its colour, exact or similar."""
+        want_type = canonical_filament_type((req.get("type") or "").upper())
+        req_color = req.get("color", "")
+        want_key = self._normalize_color_for_compare(req_color)
+        return any(
+            not unproven(f)
+            and canonical_filament_type((f.get("type") or "").upper()) == want_type
+            and (
+                # A slot that names no colour takes any (as the unique match itself does).
+                not want_key
+                or self._normalize_color_for_compare(f.get("color", "")) == want_key
+                or self._colors_are_similar(f.get("color", ""), req_color)
+            )
+            for f in available
+        )
+
     def _match_filaments_to_slots(
         self,
         required: list[dict],
@@ -8155,12 +8200,13 @@ class PrintScheduler:
         # (similar, and the #3917 fallbacks), an external spool the printer's own
         # order takes last loses to every AMS tray of the bucket, however near its
         # colour; the order alone only breaks ties there.
+        def unproven(f: dict) -> bool:
+            return tray_order is not None and tray_order.unproven_external(f)
+
         def nearer(f: dict, distance: float, best: dict | None, best_distance: float) -> bool:
             if best is None:
                 return True
-            if tray_order is None:
-                return distance < best_distance
-            return (tray_order.unproven_external(f), distance) < (tray_order.unproven_external(best), best_distance)
+            return (unproven(f), distance) < (unproven(best), best_distance)
 
         # Forced slots first: a slot that would take any tray of its type must
         # not take the one tray a forced slot can use (#3280). The mapping is
@@ -8278,12 +8324,18 @@ class PrintScheduler:
                     )
                 ]
                 # The very same hex before one no eye tells apart; stable, so the
-                # caller's order decides among equals.
+                # caller's order decides among equals. Fork (services/tray_choice):
+                # an external spool the printer's own order takes last comes after
+                # every AMS tray here too, whatever its hex or profile: the forced
+                # slot of a product plate took a phantom external of the very hex.
                 want_key = self._normalize_color_for_compare(req_color)
-                candidates.sort(key=lambda f: self._normalize_color_for_compare(f.get("color", "")) != want_key)
+                candidates.sort(
+                    key=lambda f: (unproven(f), self._normalize_color_for_compare(f.get("color", "")) != want_key)
+                )
+                on_record = [f for f in candidates if not unproven(f)] or candidates
                 exact_match = next(
-                    (f for f in candidates if req_tray_info_idx and f.get("tray_info_idx") == req_tray_info_idx),
-                    candidates[0] if candidates else None,
+                    (f for f in on_record if req_tray_info_idx and f.get("tray_info_idx") == req_tray_info_idx),
+                    on_record[0] if on_record else None,
                 )
 
             # Check if tray_info_idx is unique among available trays
@@ -8298,7 +8350,11 @@ class PrintScheduler:
                         or self._normalize_color_for_compare(cand_color) == self._normalize_color_for_compare(req_color)
                         or self._colors_are_similar(cand_color, req_color)
                     ):
-                        idx_match = cand
+                        # Fork (services/tray_choice): a phantom external naming the
+                        # file's profile does not beat an AMS tray of the colour; the
+                        # colour buckets below decide, and rank it after the AMS.
+                        if not (unproven(cand) and self._ams_tray_of_the_colour(available, req, unproven)):
+                            idx_match = cand
                     else:
                         idx_other_color = cand
                     logger.debug(
@@ -8416,6 +8472,8 @@ class PrintScheduler:
                     if exact_match is not None
                     else "similar_color"
                     if similar_match is not None
+                    else "idx_other_color"  # fork: the right profile in another colour (#3733)
+                    if idx_other_color is not None
                     else "type_only"
                 )
                 explain.append(
@@ -11463,6 +11521,7 @@ class PrintScheduler:
                         soak_seconds - remaining,
                     )
                     heat.note(soaked_s=remaining)
+                    soak_started = time.monotonic()  # fork: decision trace
                     if not await self._preheat_sleep(item.id, remaining):
                         logger.info(
                             "Queue item %s: preheat aborted — item cancelled or deleted during soak",
@@ -11470,6 +11529,9 @@ class PrintScheduler:
                         )
                         heat.finish("stopped", "cancelled")
                         return False
+                    if item.id in self._skip_preheat:
+                        # Fork: Start now (#3839) cut the soak short.
+                        heat.note(reached="start_now", soaked_s=round(time.monotonic() - soak_started))
                 else:
                     logger.info(
                         "Queue item %s: preheat soak skipped — chamber has been above %d°C for ≥%ds",
@@ -12588,15 +12650,17 @@ class PrintScheduler:
         """
         short_hold = bool(item.filament_short)
         # Only what this method writes is kept: the reason a job had before the
-        # deficit gate staged it ("Busy: 004 | …") is not why it waits now.
+        # deficit gate staged it ("Busy: 004 | …") is not why it waits now. A
+        # hold naming another printer is this job's too: it was moved off the
+        # printer it was held on, and is looked at again on the one it is on.
         reason = (
             item.waiting_reason
-            if _is_unmatched_hold_reason(item.waiting_reason, printer_name)
+            if _is_any_unmatched_hold_reason(item.waiting_reason)
             or item.waiting_reason == _FILAMENT_LOADED_REASON
             or (item.waiting_reason or "").startswith(_SHORT_AHEAD_PREFIX)
             else None
         )
-        if not (short_hold or _is_unmatched_hold_reason(reason, printer_name) or reason == _FILAMENT_LOADED_REASON):
+        if not (short_hold or _is_any_unmatched_hold_reason(reason) or reason == _FILAMENT_LOADED_REASON):
             return None
         if not item.printer_id or item.skip_filament_check:
             return reason

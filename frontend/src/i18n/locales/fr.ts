@@ -7172,6 +7172,10 @@ export default {
     archiveDataUnavailable: 'Données de l\'archive indisponibles. Le fichier source a peut-être été supprimé. L\'association des filaments est désactivée.',
     operationFailed: 'Impossible de terminer l\'opération',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Aucune imprimante ne convient à ce fichier : il a été tranché pour {{model}}",
+      otherModelsHidden_one: "{{count}} imprimante d'un autre modèle masquée : le fichier a été tranché pour {{model}}",
+      otherModelsHidden_other: "{{count}} imprimantes d'un autre modèle masquées : le fichier a été tranché pour {{model}}",
       customSlotMapping: 'Association de slots personnalisée',
       selectSlotOption: '-- Sélectionner un slot --',
       statePreparing: 'Préparation',

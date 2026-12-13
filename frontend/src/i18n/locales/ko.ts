@@ -6955,6 +6955,10 @@ export default {
     archiveDataUnavailable: '아카이브 데이터를 사용할 수 없습니다. 원본 파일이 삭제되었을 수 있습니다. 필라멘트 매핑이 비활성화되었습니다.',
     operationFailed: '작업을 완료하지 못했습니다',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "이 파일에 맞는 프린터가 없습니다: {{model}}용으로 슬라이스되었습니다",
+      otherModelsHidden_one: "다른 모델의 프린터 {{count}}대는 표시되지 않습니다: 파일이 {{model}}용으로 슬라이스되었습니다",
+      otherModelsHidden_other: "다른 모델의 프린터 {{count}}대는 표시되지 않습니다: 파일이 {{model}}용으로 슬라이스되었습니다",
       customSlotMapping: '사용자 지정 슬롯 매핑',
       selectSlotOption: '-- 슬롯 선택 --',
       statePreparing: '준비 중',

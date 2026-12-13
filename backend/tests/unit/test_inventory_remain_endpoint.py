@@ -77,6 +77,34 @@ class TestGetInventoryRemain:
         assert result["inventory_remain_g"] == {"0": 950.0, "3": 50.0}
 
     @pytest.mark.asyncio
+    async def test_the_tray_order_carries_the_grams_it_goes_by_externals_included(self, db):
+        """Fork: the dialog ranks trays with the amounts the scheduler's order weighs (TrayChoice.left)."""
+        state = SimpleNamespace(raw_data={})
+
+        def slot(gtid, grams):
+            return SimpleNamespace(global_tray_id=gtid, remaining_grams=grams, to_dict=lambda: {"global_tray_id": gtid})
+
+        with (
+            patch("backend.app.services.printer_manager.printer_manager.get_status", return_value=state),
+            patch(
+                "backend.app.services.print_scheduler.PrintScheduler._build_loaded_filaments",
+                return_value=[{"ams_id": 0, "tray_id": 0, "global_tray_id": 0, "is_external": False}],
+            ),
+            patch(
+                "backend.app.services.print_scheduler.PrintScheduler._build_inventory_remain_overrides",
+                new=AsyncMock(return_value={0: 500.0}),
+            ),
+            patch(
+                "backend.app.services.filament_deficit.build_slot_materials",
+                new=AsyncMock(return_value=[slot(0, 500.0), slot(254, 600.0), slot(1, None)]),
+            ),
+        ):
+            result = await _call_endpoint(db)
+
+        assert result["inventory_remain_g"] == {"0": 500.0}
+        assert result["tray_choice"]["left_g"] == {"0": 500.0, "254": 600.0}
+
+    @pytest.mark.asyncio
     async def test_returns_empty_dict_when_no_bound_slots(self, db):
         # Loaded filaments exist but none are bound to an inventory spool.
         # Backend returns {}; route serialises it unchanged.

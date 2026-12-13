@@ -7048,6 +7048,12 @@ export default {
     archiveDataUnavailable: 'Данные архива недоступны. Возможно, исходный файл был удалён. Сопоставление филамента отключено.',
     operationFailed: 'Не удалось выполнить операцию',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Ни один принтер не подходит для этого файла: он нарезан для {{model}}",
+      otherModelsHidden_one: "{{count}} принтер другой модели не показан: файл нарезан для {{model}}",
+      otherModelsHidden_other: "{{count}} принтера другой модели не показаны: файл нарезан для {{model}}",
+      otherModelsHidden_few: "{{count}} принтера другой модели не показаны: файл нарезан для {{model}}",
+      otherModelsHidden_many: "{{count}} принтеров другой модели не показаны: файл нарезан для {{model}}",
       customSlotMapping: 'Своё сопоставление слотов',
       selectSlotOption: '-- Выберите слот --',
       statePreparing: 'Подготовка',

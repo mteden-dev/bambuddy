@@ -112,6 +112,8 @@ export default {
     endAfterStart: 'end must come after start',
     markTooLong: 'a mark is at most 31 days long',
     slicedForOtherPrinter: 'The file was sliced for {{sliced}} and cannot be printed on {{printer}} ({{model}})',
+    // Upstream's model gate (printer_models.gcode_mismatch_message, #2578/#3843).
+    slicedForOtherModelDispatch: 'File was sliced for {{sliced}} and cannot be dispatched to {{target}} printers',
     notSentSlicedForOtherPrinter: 'Not sent: the file was sliced for {{sliced}} and cannot be printed on {{printer}} ({{model}})',
     notSentNoModelInFile: 'Not sent: the file does not say which printer it was sliced for',
     notSentFileUnreadable: 'Not sent: the file could not be read to check which printer it was sliced for',
@@ -173,6 +175,19 @@ export default {
     unassigned: 'unassigned',
     // Fork: the whole queue's staggered start (services/start_stagger).
     staggered: 'Staggered start: starts in {{minutes}} min ({{group}} per {{interval}} min)',
+    // Upstream 1.4.0's reasons (maintenance #3922, plate changer, #3587, #3590, #3659, #3814, #3843).
+    maintenance: 'Maintenance: {{printer}}',
+    plateChangerEmpty: 'Plate changer empty: {{printers}}',
+    readingAmsSpools: '(reading AMS spools)',
+    keptFreeForFilament: '(kept free for a job waiting for filament)',
+    noneLeftInInventory: 'none left in inventory',
+    needsMoreFilament: '(needs more filament)',
+    gramsLeftNeeds: '({{left}} g left, needs {{need}} g)',
+    sideLeft: 'left',
+    sideRight: 'right',
+    slicedForOtherModelMove: 'File was sliced for {{sliced}}, which is not compatible with {{target}} — move it to a printer of a compatible model',
+    noNozzles: 'No {{model}} has the nozzles the file prints with ({{nozzles}}): {{printers}}',
+    noNozzlesIn: 'No {{model}} in {{location}} has the nozzles the file prints with ({{nozzles}}): {{printers}}',
   },
 
   // Fork: Settings → Queue, the scheduler keeps to the staggered start (services/start_stagger).
@@ -238,6 +253,7 @@ export default {
       moved: 'moved by hand',
       split: 'split by hand',
       assigned: 'assigned to an order',
+      retry_asked: 'retry asked for',
     },
     verdicts: {
       chosen: 'chosen',
@@ -258,6 +274,7 @@ export default {
       dispatch_hold: 'still starting the last job',
       upload_in_flight: 'a file is being sent to it',
       upload_refused: 'refused the last upload',
+      user_retry: 'asked for in the app',
       power_on_failed: 'could not be switched on',
       offline_no_plug: 'offline, no Auto On plug',
       not_idle: 'not idle',
@@ -306,6 +323,7 @@ export default {
       exact_color: 'same colour',
       similar_color: 'similar colour',
       type_only: 'same type, another colour',
+      idx_other_color: 'same filament profile, another colour',
       no_match: 'nothing fits',
       stored_fits: 'the saved choice still fits',
       print_anyway: 'Print Anyway was pressed',

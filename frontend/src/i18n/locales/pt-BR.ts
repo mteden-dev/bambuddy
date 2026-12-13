@@ -7171,6 +7171,10 @@ export default {
     archiveDataUnavailable: 'Dados do arquivo indisponíveis. O arquivo de origem pode ter sido excluído. O mapeamento de filamentos está desativado.',
     operationFailed: 'Falha ao concluir a operação',
     printerSelector: {
+      // Fork: printers of another model are not offered (services/printer_model_guard).
+      noPrinterFitsFile: "Nenhuma impressora serve para este arquivo: ele foi fatiado para {{model}}",
+      otherModelsHidden_one: "{{count}} impressora de outro modelo não exibida: o arquivo foi fatiado para {{model}}",
+      otherModelsHidden_other: "{{count}} impressoras de outro modelo não exibidas: o arquivo foi fatiado para {{model}}",
       customSlotMapping: 'Mapeamento de slots personalizado',
       selectSlotOption: '-- Selecione o slot --',
       statePreparing: 'Preparando',

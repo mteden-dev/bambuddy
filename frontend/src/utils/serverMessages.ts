@@ -66,13 +66,38 @@ const W = 'serverMessages.waiting';
 type Fix = (value: string, t: Translate) => string;
 const nozzleSides: Fix = (v, t) =>
   v.replace(/\(left nozzle\)/g, t(`${W}.leftNozzle`)).replace(/\(right nozzle\)/g, t(`${W}.rightNozzle`));
-const drying: Fix = (v, t) => v.replace(/\(drying\)/g, t(`${W}.drying`));
-const needs: Fix = (v, t) => nozzleSides(v.replace(/\(needs /g, `(${t(`${W}.needsWord`)} `), t);
+// Upstream 1.4.0's notes after a busy printer (``_rfid_read_hold_reason``, #3587).
+const drying: Fix = (v, t) =>
+  v
+    .replace(/\(drying\)/g, t(`${W}.drying`))
+    .replace(/\(reading AMS spools\)/g, t(`${W}.readingAmsSpools`))
+    .replace(/\(kept free for a job waiting for filament\)/g, t(`${W}.keptFreeForFilament`));
+// A forced filament the inventory has none of (#3590, ``_NO_STOCK_SUFFIX``).
+const noStock: Fix = (v, t) => v.replace(/ \u2013 none left in inventory/g, ` \u2013 ${t(`${W}.noneLeftInInventory`)}`);
+const needs: Fix = (v, t) =>
+  nozzleSides(
+    noStock(
+      v
+        .replace(/\(needs more filament\)/g, t(`${W}.needsMoreFilament`))
+        .replace(/\((\d+) g left, needs (\d+) g\)/g, (_m, left: string, need: string) =>
+          t(`${W}.gramsLeftNeeds`, { left, need }),
+        )
+        .replace(/\(needs /g, `(${t(`${W}.needsWord`)} `),
+      t,
+    ),
+    t,
+  );
+const filamentsFix: Fix = (v, t) => nozzleSides(noStock(v, t), t);
 // Fork: "(112 g needed, 83 g left)" after each filament a spool is too light for.
 const shortAmounts: Fix = (v, t) =>
   nozzleSides(v.replace(/\((\d+) g needed, (\d+) g left\)/g, (_m, need: string, left: string) => t(`${W}.shortAmounts`, { need, left })), t);
 const nozzles: Fix = (v, t) =>
-  v.replace(/no nozzle mounted/g, t(`${W}.noNozzleMounted`)).replace(/, rack /g, `, ${t(`${W}.rack`)} `);
+  v
+    .replace(/no nozzle mounted/g, t(`${W}.noNozzleMounted`))
+    .replace(/, rack /g, `, ${t(`${W}.rack`)} `)
+    // A side and its size, "left 0.4mm" (``describe_extruder_nozzles``, #3814).
+    .replace(/\bleft (?=[\d.]+mm)/g, `${t(`${W}.sideLeft`)} `)
+    .replace(/\bright (?=[\d.]+mm)/g, `${t(`${W}.sideRight`)} `);
 
 interface Shape {
   re: RegExp;
@@ -89,11 +114,11 @@ const SHAPES: Shape[] = [
   { re: /^Busy: (?<printers>.+)$/, key: 'busy', fix: { printers: drying } },
   { re: /^Waiting for plate confirmation: (?<printer>.+)$/, key: 'plateConfirmation' },
   { re: /^Waiting for filament: (?<printers>.+)$/, key: 'filament', fix: { printers: needs } },
-  { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: nozzleSides } },
-  { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: nozzleSides } },
+  { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: filamentsFix } },
+  { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: filamentsFix } },
   // The same hold naming the printer to load it on (#3590): "003 needs PETG #408002". Not
   // upstream's filament scope hold ("This file needs a filament ...", #3522), nor a sentence.
-  { re: /^(?!This file )(?<printer>[^.|;()]{1,40}?) needs (?<filaments>.+)$/, key: 'needsOn', fix: { filaments: nozzleSides } },
+  { re: /^(?!This file )(?<printer>[^.|;()]{1,40}?) needs (?<filaments>.+)$/, key: 'needsOn', fix: { filaments: filamentsFix } },
   // Fork: the next job's spool is loaded but too light for it (print_scheduler ``_SHORT_AHEAD_PREFIX``).
   { re: /^Short of filament: (?<filaments>.+)$/, key: 'short', fix: { filaments: shortAmounts } },
   // Fork: a filament hold whose spool is now loaded, on a printer that could start it (print_scheduler).
@@ -101,6 +126,9 @@ const SHAPES: Shape[] = [
   // Fork: a job of an order whose Print is not confirmed yet (services/print_confirm ``WAITING_REASON``).
   { re: /^Waiting for its order's print to be confirmed on the Orders page$/, key: 'awaitingConfirm' },
   { re: /^Waiting on (?<sensor>.+)$/, key: 'sensor' },
+  // Upstream 1.4.0: maintenance mode (#3922) and an empty plate changer.
+  { re: /^Maintenance: (?<printer>.+)$/, key: 'maintenance' },
+  { re: /^Plate changer empty: (?<printers>.+)$/, key: 'plateChangerEmpty' },
   // Fork: the whole queue's staggered start (services/start_stagger).
   { re: /^Staggered start: starts in (?<minutes>\d+) min \((?<group>\d+) per (?<interval>\d+) min\)$/, key: 'staggered' },
   { re: /^Its owner no longer has access to this printer — move it to another printer$/, key: 'ownerLostAccess' },
@@ -114,11 +142,27 @@ const SHAPES: Shape[] = [
     re: /^File was sliced for (?<sliced>.+), which is not compatible with (?<target>.+) — edit the item and fix its target model$/,
     key: 'slicedForOtherModel',
   },
+  // Upstream's second model gate for a pinned job (#3843), behind the fork's own.
+  {
+    re: /^File was sliced for (?<sliced>.+), which is not compatible with (?<target>.+) — move it to a printer of a compatible model$/,
+    key: 'slicedForOtherModelMove',
+  },
   { re: /^The last print failed on every free matching printer$/, key: 'lastPrintFailed' },
   { re: /^No active (?<model>.+?) printers in (?<location>.+) configured$/, key: 'noActivePrintersIn' },
   { re: /^No active (?<model>.+?) printers configured$/, key: 'noActivePrinters' },
   { re: /^No available (?<model>.+?) printers in (?<location>.+)$/, key: 'noAvailablePrintersIn' },
   { re: /^No available (?<model>.+?) printers$/, key: 'noAvailablePrinters' },
+  // The file prints from given sides (#3814): "No H2D has the nozzles the file prints with (left 0.4mm): ...".
+  {
+    re: /^No (?<model>.+?) in (?<location>.+) has the nozzles the file prints with \((?<nozzles>[^()]+)\): (?<printers>.+)$/,
+    key: 'noNozzlesIn',
+    fix: { nozzles, printers: nozzles },
+  },
+  {
+    re: /^No (?<model>.+?) has the nozzles the file prints with \((?<nozzles>[^()]+)\): (?<printers>.+)$/,
+    key: 'noNozzles',
+    fix: { nozzles, printers: nozzles },
+  },
   { re: /^No (?<model>.+?) in (?<location>.+) has a (?<nozzle>[\d.]+)mm nozzle: (?<printers>.+)$/, key: 'noNozzleIn', fix: { printers: nozzles } },
   { re: /^No (?<model>.+?) has a (?<nozzle>[\d.]+)mm nozzle: (?<printers>.+)$/, key: 'noNozzle', fix: { printers: nozzles } },
   {

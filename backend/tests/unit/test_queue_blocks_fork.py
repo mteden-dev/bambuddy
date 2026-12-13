@@ -127,6 +127,35 @@ class TestTheRun:
         assert farm.ids.refusing not in scheduler._upload_refusal_reminded
         assert await _blocks(farm, scheduler) == []
 
+    def test_a_reconnect_starts_the_run_again(self):
+        """Upstream restarts the refusal count on a reconnect (#3790); the run's start and reminder go too."""
+        scheduler = PrintScheduler()
+        scheduler._upload_refusals[6] = 4
+        scheduler._upload_refusal_since[6] = time.time() - 7200
+        scheduler._upload_refusal_reminded.add(6)
+        scheduler._upload_refusal_notified[6] = "006 refused"
+
+        scheduler.printer_reconnected(6, None)
+
+        assert 6 not in scheduler._upload_refusals
+        assert 6 not in scheduler._upload_refusal_since
+        assert 6 not in scheduler._upload_refusal_reminded
+        # As upstream: the text already sent stays, so no second "job waiting".
+        assert scheduler._upload_refusal_notified[6] == "006 refused"
+
+    def test_retry_now_keeps_the_run(self):
+        scheduler = PrintScheduler()
+        since = time.time() - 600
+        scheduler._upload_refusals[6] = 3
+        scheduler._upload_refusal_since[6] = since
+        scheduler._upload_refusal_reminded.add(6)
+
+        scheduler.retry_uploads_now(6, None)
+
+        assert scheduler._upload_refusals[6] == 3
+        assert scheduler._upload_refusal_since[6] == since
+        assert 6 in scheduler._upload_refusal_reminded
+
     def test_a_deleted_printer_leaves_no_run(self):
         scheduler = PrintScheduler()
         scheduler._upload_refusals[7] = 2
