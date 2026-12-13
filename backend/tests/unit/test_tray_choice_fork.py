@@ -206,8 +206,18 @@ class TestExternalWithoutASpoolInANearestColourBucket:
         loaded = [_tray(0, color="#FFFFFF", tii="Pae1b18a"), _external(color="#505050")]
         assert self._map(scheduler, _req(color="#000000", forced=False, tii="Pae1b18a"), loaded) == [0]
 
-    def test_an_exact_colour_still_beats_a_similar_one(self, scheduler):
+    def test_the_very_colour_on_the_phantom_does_not_beat_a_similar_one_in_the_ams(self, scheduler):
         loaded = [_tray(0, color="#202020"), _external(color="#000000")]
+        assert self._map(scheduler, _req(color="#000000", forced=False, tii=""), loaded) == [0]
+
+    def test_the_very_colour_on_an_external_spool_on_record_still_beats_a_similar_one(self, scheduler):
+        loaded = [_tray(0, color="#202020"), _external(color="#000000")]
+        choice = TrayChoice(SMALLEST_FIT, left={0: 500.0, 254: 600.0}, margin_pct=5)
+        req = _req(color="#000000", forced=False, tii="")
+        assert self._map(scheduler, req, loaded, tray_order=choice) == [254]
+
+    def test_the_phantom_of_the_very_colour_is_still_taken_when_the_ams_has_no_such_colour(self, scheduler):
+        loaded = [_tray(0, color="#FFFFFF"), _external(color="#000000")]
         assert self._map(scheduler, _req(color="#000000", forced=False, tii=""), loaded) == [254]
 
     def test_an_external_spool_on_record_is_ranked_by_colour(self, scheduler):
@@ -261,6 +271,19 @@ class TestExternalWithoutASpoolBeyondTheOrder:
         choice = TrayChoice(mode, left={2: 500.0}, margin_pct=5)
         req = _req(95.0, color="#000000", forced=False, tii="Pae1b18a")
         assert self._map(scheduler, req, loaded, choice) == [2]
+
+    @pytest.mark.parametrize(
+        "ams_tii,ext_tii",
+        [("GFG99", "Pae1b18a"), ("Pae1b18a", "Pae1b18a"), ("GFG99", "GFG98")],
+        ids=["only the phantom names the profile", "both name it", "neither names it"],
+    )
+    def test_an_unforced_slot_takes_an_ams_tray_no_eye_tells_apart_before_the_very_hex(
+        self, scheduler, ams_tii, ext_tii
+    ):
+        external = {**_external(color="#161616"), "tray_info_idx": ext_tii}
+        loaded = [_tray(2, color="#171717", tii=ams_tii), external]
+        req = _req(95.0, color="#161616", forced=False, tii="Pae1b18a")
+        assert self._map(scheduler, req, loaded) == [2]
 
     def test_a_slot_without_a_colour_takes_the_ams_tray_of_its_type(self, scheduler):
         loaded = [_tray(2, color="#000000", tii="GFG99"), _external(color="#000000")]

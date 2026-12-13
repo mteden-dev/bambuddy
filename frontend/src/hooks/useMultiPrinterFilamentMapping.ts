@@ -16,6 +16,7 @@ import {
   findNearestColor,
   findNearestSimilar,
   effectivePreferLowest,
+  exactColourPick,
   nearestUnprovenExternalLast,
   orderForPick,
   type PickOrder,
@@ -156,8 +157,8 @@ export function autoPickTrays(
     if (isManual(req)) return;
     const candidates = candidatesFor(req);
     const match =
-      candidates.find((f) => normalizeColorForCompare(f.color) === normalizeColorForCompare(req.color)) ??
       // Fork: an external spool with no spool on record only after every other tray.
+      exactColourPick(candidates, req.color, preferLowest, inventoryByTrayId) ??
       nearestUnprovenExternalLast(candidates, preferLowest, inventoryByTrayId, (t) =>
         findNearestSimilar(t, req.color, (f) => f.color),
       );

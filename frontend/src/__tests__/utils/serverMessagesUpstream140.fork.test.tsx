@@ -50,6 +50,11 @@ describe('1.4.0 waiting reasons in Polish', () => {
     expect(translateWaitingReason(reason, t)).not.toMatch(english);
   });
 
+  it('reads a sensor that "needs" something as a sensor, not a filament hold', async () => {
+    const t = await plT();
+    expect(translateWaitingReason('Waiting on Door sensor needs closing', t)).not.toMatch(/filamentu/);
+  });
+
   it('still translates the ones the fork knew (control)', async () => {
     const t = await plT();
     expect(translateWaitingReason('003 needs PETG #408002', t)).toBe('003 potrzebuje filamentu: PETG #408002');

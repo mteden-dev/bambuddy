@@ -190,8 +190,16 @@ describe('an external spool without a spool on record in a nearest-colour pick',
     expect(computeAmsMapping(BLACK_VARIANT, status('FFFFFF', '505050', 'Pae1b18a'), FIT, ams)).toEqual([0]);
   });
 
-  it('still lets an exact colour beat a similar one', () => {
-    expect(computeAmsMapping(BLACK, status('202020', '000000'), FIT, ams)).toEqual([254]);
+  it('takes a similar AMS colour before the very colour on the phantom', () => {
+    expect(computeAmsMapping(BLACK, status('202020', '000000'), FIT, ams)).toEqual([0]);
+  });
+
+  it('lets the very colour on an external spool on record beat a similar one', () => {
+    const inventory = new Map([
+      [0, 500],
+      [254, 600],
+    ]);
+    expect(computeAmsMapping(BLACK, status('202020', '000000'), FIT, inventory)).toEqual([254]);
   });
 
   it('ranks an external spool on record by its colour', () => {
@@ -232,6 +240,31 @@ describe("the scheduler's grams travel with the tray order", () => {
     const order = effectivePreferLowest(false, false, { ...EMPTIEST, left_g: { '0': 800, '254': 120 } });
     expect(order).not.toBe(true);
     expect(typeof order === 'object' && order.left_g).toEqual({ '0': 800, '254': 120 });
+  });
+});
+
+describe('the very colour on a phantom external', () => {
+  // Backend ``ams_has_colour``: an AMS tray of a colour no eye tells apart is
+  // taken before an external with no spool on record of the very hex.
+  const status = (ams: string, ext: string) =>
+    ({
+      ams: [{ id: 0, tray: [{ id: 0, tray_type: 'PETG', tray_color: `${ams}FF`, tray_info_idx: 'GFG99' }] }],
+      vt_tray: [{ id: 254, tray_type: 'PETG', tray_color: `${ext}FF`, tray_info_idx: 'GFG99', remain: 0 }],
+    }) as unknown as PrinterStatus;
+  const reqs = { filaments: [{ slot_id: 1, type: 'PETG', color: '#161616', used_grams: 95 }] };
+  const inventory = new Map([[0, 500]]);
+
+  it('does not beat a similar colour in the AMS', () => {
+    expect(computeAmsMapping(reqs, status('171717', '161616'), FIT, inventory)).toEqual([0]);
+    const loaded = [
+      { ...tray(0), type: 'PETG', color: '#171717', label: 'A1', isExternal: false },
+      { globalTrayId: 254, amsId: -1, trayId: 0, remain: 0, type: 'PETG', color: '#161616', label: 'Ext', isExternal: true },
+    ];
+    expect(autoPickTrays(reqs.filaments, loaded, {}, FIT, inventory).get(0)?.loaded?.globalTrayId).toBe(0);
+  });
+
+  it('is still taken when the AMS has no such colour', () => {
+    expect(computeAmsMapping(reqs, status('FFFFFF', '161616'), FIT, inventory)).toEqual([254]);
   });
 });
 

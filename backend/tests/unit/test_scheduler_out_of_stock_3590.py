@@ -480,7 +480,11 @@ class TestStagedHoldReason:
 
     @pytest.mark.asyncio
     async def test_a_reason_naming_another_printer_is_cleared(self, queue_db):
-        assert await self._reason_after_a_pass(queue_db, "X1C-2 needs PLA Earth Brown") is None
+        # Fork (print_scheduler._staged_filament_reason): a job moved off the
+        # printer its hold names keeps the hold, as "Needs ...", until it is
+        # looked at on the printer it is on; cleared, it waited for Start with
+        # nothing saying why.
+        assert await self._reason_after_a_pass(queue_db, "X1C-2 needs PLA Earth Brown") == "Needs PLA Earth Brown"
 
     @pytest.mark.asyncio
     async def test_the_form_without_a_printer_stays(self, queue_db):

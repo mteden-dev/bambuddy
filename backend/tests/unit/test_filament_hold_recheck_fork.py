@@ -306,6 +306,40 @@ class TestAHoldNamingAnyPrinter:
 
         assert staged_for_filament(PrintQueueItem(manual_start=True, waiting_reason=reason, printer_id=1)) is False
 
+    @pytest.mark.parametrize(
+        "reason",
+        ["P1S: 003 needs PLA #FFFFFF", "Busy: 003 needs x", "Waiting on Door sensor needs closing"],
+    )
+    def test_a_colon_or_a_sensor_is_no_hold(self, reason):
+        from backend.app.services.print_scheduler import _is_any_unmatched_hold_reason
+
+        assert _is_any_unmatched_hold_reason(reason) is False
+
+    @pytest.mark.parametrize("name", ["P1S (003)", "P1S 0.4 #3", "H2C; rack", "A" * 41])
+    @pytest.mark.asyncio
+    async def test_a_printer_name_the_shape_cannot_hold_is_still_its_own_hold(self, ctx, name):
+        async with ctx.session_maker() as db:
+            printer = await db.get(Printer, 1)
+            printer.name = name
+            await db.commit()
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"{name} needs {GREEN}")
+        await _run(ctx, PrintScheduler(), missing=[GREEN])
+        assert (await _item(ctx, item_id)).waiting_reason == f"{name} needs {GREEN}"
+        await _run(ctx, PrintScheduler(), missing=[], idle=False)
+        assert (await _item(ctx, item_id)).manual_start is False
+
+    @pytest.mark.asyncio
+    async def test_a_hold_whose_job_lost_its_printer_says_what_it_needs_not_where(self, ctx):
+        item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"003 needs {GREEN}")
+        async with ctx.session_maker() as db:
+            item = await db.get(PrintQueueItem, item_id)
+            item.printer_id = None
+            item.target_model = "P1S"
+            await db.commit()
+        item = await _item(ctx, item_id)
+        keep = await PrintScheduler()._staged_filament_reason(None, item, "", can_start_now=lambda: False)
+        assert keep == f"Needs {GREEN}"
+
     @pytest.mark.asyncio
     async def test_moved_from_another_printer_with_the_spool_here_it_goes_back_in_line(self, ctx):
         item_id = await _add_item(ctx, manual_start=True, waiting_reason=f"001 needs {GREEN}")
@@ -336,6 +370,19 @@ class TestAHoldOnAPrinterInMaintenance:
         item = await _item(ctx, item_id)
         assert item.manual_start is False
         assert item.waiting_reason == "Maintenance: 003"
+        assert not any(c.kwargs.get("waiting_reason") == _FILAMENT_LOADED_REASON for c in waiting.call_args_list)
+
+
+class TestAShortHoldOnAPrinterInMaintenance:
+    @pytest.mark.asyncio
+    async def test_an_amount_not_on_record_sends_no_notification_while_in_maintenance(self, ctx):
+        async with ctx.session_maker() as db:
+            printer = await db.get(Printer, 1)
+            printer.is_active = False
+            await db.commit()
+        await _add_item(ctx, manual_start=True, filament_short=True, waiting_reason=f"Short of filament: {GREEN}")
+        waiting = AsyncMock()
+        await _run(ctx, PrintScheduler(), missing=[], idle=True, waiting=waiting, weighed=([], True))
         assert not any(c.kwargs.get("waiting_reason") == _FILAMENT_LOADED_REASON for c in waiting.call_args_list)
 
 

@@ -291,9 +291,11 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     załadowany — naciśnij Start”, fioletowe, nie czerwone) i rusza po Starcie, bo ktoś może być
     jeszcze przy AMS. Brak danych (brak statusu, trayów, nieczytelny plik) niczego nie zmienia.
     Od 1.4.0 (#3590) powód blokady nazywa drukarkę („003 needs PETG #408002”); fork czyta oba
-    zapisy (`_is_any_unmatched_hold_reason`, ten sam kształt co `needsOn` na stronie kolejki),
-    także gdy zadanie przeniesiono na inną drukarkę: sprawdza je wtedy na nowej i przepisuje
-    powód na jej nazwę. Drukarka w trybie konserwacji (#3922) nie mówi „naciśnij Start”, zadanie
+    zapisy (`_is_any_unmatched_hold_reason`, ten sam kształt co `needsOn` na stronie kolejki;
+    nazwa drukarki, której ten kształt nie mieści, np. z nawiasem, jest rozpoznawana na niej
+    samej), także gdy zadanie przeniesiono na inną drukarkę: sprawdza je wtedy na nowej
+    i przepisuje powód na jej nazwę, a zadaniu bez drukarki („Dowolna P1S”) zostaje samo
+    „Needs …”. Drukarka w trybie konserwacji (#3922) nie mówi „naciśnij Start”, zadanie
     wraca do kolejki i czeka na koniec konserwacji. Gdy powód się zmienia, rekord „Do zrobienia”
     (#3615) jest budowany od nowa, a nie przenoszony z poprzedniego przebiegu.
     Przejście na „Filament załadowany” idzie raz powiadomieniem „zadanie czeka” (z nazwą drukarki),
@@ -401,7 +403,10 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (podobny kolor, a od 1.4.0 (#3917) także zapasowe „ten sam profil w innym kolorze” i „ten sam
     typ”), sama kolejność rozstrzyga tylko remisy, więc taki external przegrywa tam z każdym trayem
     AMS z kubełka, nawet jeśli ma bliższy kolor (`TrayChoice.unproven_external`,
-    `nearestUnprovenExternalLast`). Dokładny kolor dalej wygrywa z podobnym. Tak samo w slocie z
+    `nearestUnprovenExternalLast`). Gdy AMS ma kolor slotu (dokładny albo podobny), nawet
+    dokładny kolor na takim externalu nie wygrywa: liczy się wtedy jak kolor podobny, za AMS
+    (`ams_has_colour`, `exactColourPick`); external ze szpulą w ewidencji w dokładnym kolorze
+    dalej wygrywa z podobnym. Tak samo w slocie z
     wymuszonym kolorem (płyty produktów): sortowanie „ten sam hex najpierw” i „tray z profilem
     z pliku najpierw” stawia taki external za trayami AMS; a profil (`tray_info_idx`), który ma
     tylko on, nie wygrywa z trayem AMS w kolorze slotu (`_ams_tray_of_the_colour`). Okno druku

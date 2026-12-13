@@ -966,9 +966,12 @@ def _is_unmatched_hold_reason(reason: str | None, printer_name: str = "") -> boo
 # Fork: the unmatched hold naming any printer (#3590 writes "003 needs ..."),
 # for callers that have the item but not its printer's name, and for a job
 # moved off the printer its reason names. Not the filament scope hold ("This
-# file needs a filament ...", #3522) nor a sentence: the queue page reads the
-# same shape (frontend/src/utils/serverMessages.ts, ``needsOn``).
-_NAMED_UNMATCHED_HOLD_RE = re.compile(r"^(?!This file )[^.|;()]{1,40}? needs .+$")
+# file needs a filament ...", #3522), a sensor interlock ("Waiting on ..."),
+# another reason with a colon in front, nor a sentence: the queue page reads the
+# same shape (frontend/src/utils/serverMessages.ts, ``needsOn``). A printer
+# whose name the shape cannot hold is still recognised on that printer
+# (``_is_unmatched_hold_reason``).
+_NAMED_UNMATCHED_HOLD_RE = re.compile(r"^(?!This file |Waiting on )[^.|;():]{1,40}? needs .+$")
 
 
 def _is_any_unmatched_hold_reason(reason: str | None) -> bool:
@@ -3341,6 +3344,7 @@ class PrintScheduler:
                             and printer_manager.is_connected(pid)
                             and self._is_printer_idle(pid, require_plate_clear)
                         ),
+                        muted=item.printer_id in pinned_in_maintenance,
                     )
                 if item.manual_start:
                     # Waiting on the user, not on a printer. Cleared here because
@@ -8204,6 +8208,7 @@ class PrintScheduler:
             return tray_order is not None and tray_order.unproven_external(f)
 
         def nearer(f: dict, distance: float, best: dict | None, best_distance: float) -> bool:
+            # (unproven, distance): the AMS first, then the nearer colour.
             if best is None:
                 return True
             return (unproven(f), distance) < (unproven(best), best_distance)
@@ -8338,6 +8343,11 @@ class PrintScheduler:
                     on_record[0] if on_record else None,
                 )
 
+            # Fork (services/tray_choice): another tray holds the slot's colour, so an
+            # external the printer's order takes last is no exact or profile match:
+            # it only competes as the nearest similar colour, after the AMS.
+            ams_has_colour = tray_order is not None and self._ams_tray_of_the_colour(available, req, unproven)
+
             # Check if tray_info_idx is unique among available trays
             if req_tray_info_idx and not forced:
                 idx_matches = [f for f in available if f.get("tray_info_idx") == req_tray_info_idx]
@@ -8353,7 +8363,7 @@ class PrintScheduler:
                         # Fork (services/tray_choice): a phantom external naming the
                         # file's profile does not beat an AMS tray of the colour; the
                         # colour buckets below decide, and rank it after the AMS.
-                        if not (unproven(cand) and self._ams_tray_of_the_colour(available, req, unproven)):
+                        if not (unproven(cand) and ams_has_colour):
                             idx_match = cand
                     else:
                         idx_other_color = cand
@@ -8371,6 +8381,8 @@ class PrintScheduler:
                         idx_matches.sort(key=lambda f: self._prefer_lowest_sort_key(f, inventory_remain_overrides))
                     # Use color matching within this subset
                     for f in idx_matches:
+                        if ams_has_colour and unproven(f):
+                            continue  # fork: weighed below, after the AMS
                         f_color = f.get("color", "")
                         if self._normalize_color_for_compare(f_color) == self._normalize_color_for_compare(req_color):
                             if not exact_match:
@@ -8397,7 +8409,13 @@ class PrintScheduler:
                     # Type matches - check color
                     f_color = f.get("color", "")
                     if self._normalize_color_for_compare(f_color) == self._normalize_color_for_compare(req_color):
-                        if not exact_match:
+                        if ams_has_colour and unproven(f):
+                            # Fork: the very colour on a phantom external is no
+                            # better than a similar one in the AMS.
+                            if nearer(f, 0.0, similar_match, similar_distance):
+                                similar_match = f
+                                similar_distance = 0.0
+                        elif not exact_match:
                             exact_match = f
                     elif self._colors_are_similar(f_color, req_color):
                         # Nearest wins, not first-in-tray-order. `available` is
@@ -12601,6 +12619,7 @@ class PrintScheduler:
         item: PrintQueueItem,
         printer_name: str,
         can_start_now: Callable[[], bool],
+        muted: bool = False,
     ) -> str | None:
         """Fork: what a staged job says, and whether a filament hold still stands.
 
@@ -12655,13 +12674,30 @@ class PrintScheduler:
         # printer it was held on, and is looked at again on the one it is on.
         reason = (
             item.waiting_reason
-            if _is_any_unmatched_hold_reason(item.waiting_reason)
+            if _is_unmatched_hold_reason(item.waiting_reason, printer_name)
+            or _is_any_unmatched_hold_reason(item.waiting_reason)
             or item.waiting_reason == _FILAMENT_LOADED_REASON
             or (item.waiting_reason or "").startswith(_SHORT_AHEAD_PREFIX)
             else None
         )
-        if not (short_hold or _is_any_unmatched_hold_reason(reason) or reason == _FILAMENT_LOADED_REASON):
+        if not (
+            short_hold
+            or _is_unmatched_hold_reason(reason, printer_name)
+            or _is_any_unmatched_hold_reason(reason)
+            or reason == _FILAMENT_LOADED_REASON
+        ):
             return None
+        if (
+            reason
+            and not reason.startswith(_UNMATCHED_HOLD_PREFIX)
+            and not _is_unmatched_hold_reason(reason, printer_name)
+            and _UNMATCHED_HOLD_VERB in reason
+        ):
+            # Written on a printer the job has left (an edit moved it, or made it
+            # "Any <model>"): it says what the job needs, not where, until it is
+            # looked at on the printer it is on now (upstream cleared it and left
+            # the job waiting for Start with nothing saying why).
+            reason = _unmatched_hold_reason("", reason.split(_UNMATCHED_HOLD_VERB, 1)[1])
         if not item.printer_id or item.skip_filament_check:
             return reason
         try:
@@ -12704,7 +12740,7 @@ class PrintScheduler:
                         else "loaded, amount not on record: waiting for Start"
                     )
                 )
-            if reason != _FILAMENT_LOADED_REASON:
+            if reason != _FILAMENT_LOADED_REASON and not muted:  # fork: maintenance mutes the printer (#3922)
                 await self._notify_filament_loaded(db, item)
             return _FILAMENT_LOADED_REASON
         logger.info(

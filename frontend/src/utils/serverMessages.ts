@@ -117,8 +117,10 @@ const SHAPES: Shape[] = [
   { re: /^No matching material\/color\. Waiting on (?<filaments>.+)$/, key: 'noMatchingFilament', fix: { filaments: filamentsFix } },
   { re: /^Needs (?<filaments>.+)$/, key: 'needs', fix: { filaments: filamentsFix } },
   // The same hold naming the printer to load it on (#3590): "003 needs PETG #408002". Not
-  // upstream's filament scope hold ("This file needs a filament ...", #3522), nor a sentence.
-  { re: /^(?!This file )(?<printer>[^.|;()]{1,40}?) needs (?<filaments>.+)$/, key: 'needsOn', fix: { filaments: filamentsFix } },
+  // upstream's filament scope hold ("This file needs a filament ...", #3522), a sensor
+  // interlock ("Waiting on ..."), a reason with a colon in front, nor a sentence (backend
+  // print_scheduler ``_NAMED_UNMATCHED_HOLD_RE``).
+  { re: /^(?!This file |Waiting on )(?<printer>[^.|;():]{1,40}?) needs (?<filaments>.+)$/, key: 'needsOn', fix: { filaments: filamentsFix } },
   // Fork: the next job's spool is loaded but too light for it (print_scheduler ``_SHORT_AHEAD_PREFIX``).
   { re: /^Short of filament: (?<filaments>.+)$/, key: 'short', fix: { filaments: shortAmounts } },
   // Fork: a filament hold whose spool is now loaded, on a printer that could start it (print_scheduler).

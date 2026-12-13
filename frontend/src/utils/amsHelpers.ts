@@ -856,6 +856,29 @@ export function orderForPick<
 }
 
 /**
+ * The first of `candidates` (in their order) in exactly `color`, but an
+ * external the printer's own order takes last only when no other candidate
+ * holds the colour, exactly or similar: then it is no better than a similar
+ * colour in the AMS, which the similar pick finds (fork, backend
+ * `_match_filaments_to_slots`, ``ams_has_colour``).
+ */
+export function exactColourPick<T extends { globalTrayId: number; isExternal?: boolean; color?: string }>(
+  candidates: T[],
+  color: string | undefined,
+  order: PickOrder | undefined,
+  inventoryByTrayId: Map<number, number> | undefined,
+): T | undefined {
+  const want = normalizeColorForCompare(color);
+  const exact = candidates.filter((f) => normalizeColorForCompare(f.color) === want);
+  const onRecord = exact.find((f) => !isUnprovenExternal(f, order, inventoryByTrayId));
+  if (onRecord || exact.length === 0) return onRecord;
+  const amsHasTheColour = candidates.some(
+    (f) => !isUnprovenExternal(f, order, inventoryByTrayId) && (!want || colorsAreSimilar(f.color, color)),
+  );
+  return amsHasTheColour ? undefined : exact[0];
+}
+
+/**
  * `nearest` (a nearest-colour pick such as `findNearestSimilar`) over
  * `candidates`, with an external spool the printer's own order takes last
  * (`unprovenExternal`) ranked after every other tray however near its colour
