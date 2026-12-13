@@ -748,8 +748,9 @@ function asSmallestFit(choice: TrayChoice): TrayChoice {
  *
  * Fork: `trayChoice` is the printer's own order from `GET .../inventory-remain`,
  * used where the setting does not apply, as the scheduler does: the emptiest
- * spool first comes back as `true`, the smallest that fits as the choice
- * itself. Without it (an older backend) the result is upstream's.
+ * spool first or the smallest that fits, as the choice itself (`true` stays
+ * the global setting's sort). Without it (an older backend) the result is
+ * upstream's.
  */
 export function effectivePreferLowest(
   setting: boolean | undefined,
@@ -759,33 +760,59 @@ export function effectivePreferLowest(
   const backupOn = amsFilamentBackup !== false;
   if (setting && backupOn) return true;
   if (!trayChoice) return false;
-  if (trayChoice.mode === 'emptiest' && backupOn) return true;
+  if (trayChoice.mode === 'emptiest' && backupOn) return trayChoice;
   return asSmallestFit(trayChoice);
+}
+
+/**
+ * An external spool the inventory has no spool on (fork, backend
+ * `TrayChoice._unproven_external`). A P1S keeps reporting the filament last
+ * set for its external holder with nothing hanging there, and no amount means
+ * no filament check, so the printer's own order takes it after every AMS tray.
+ */
+function unprovenExternal(
+  f: { globalTrayId: number; isExternal?: boolean },
+  inventoryByTrayId: Map<number, number> | undefined,
+): boolean {
+  return !!f.isExternal && !inventoryByTrayId?.has(f.globalTrayId);
 }
 
 /**
  * `candidates` (in slot order) in the order a printer takes them for `req`
  * (fork, mirrors backend `TrayChoice.order`). The smallest-fit order puts the
  * smallest spool holding the slot's grams (plus the margin) first, then spools
- * of unknown amount, then those too small, the largest first. A stable sort:
- * spools that rank the same keep their slot order.
+ * of unknown amount, then those too small, the largest first. In the printer's
+ * own orders an external spool without a spool on record comes after all of
+ * them (`unprovenExternal`); `true`, the global setting, keeps upstream's sort.
+ * A stable sort: spools that rank the same keep their slot order.
  */
-export function orderForPick<T extends { globalTrayId: number; amsId?: number; trayId?: number; remain?: number }>(
+export function orderForPick<
+  T extends { globalTrayId: number; amsId?: number; trayId?: number; remain?: number; isExternal?: boolean },
+>(
   candidates: T[],
   req: { used_grams?: number },
   order: PickOrder | undefined,
   inventoryByTrayId: Map<number, number> | undefined,
 ): T[] {
   if (!order) return candidates;
-  if (order === true || order.mode === 'emptiest') {
+  if (order === true) {
     return [...candidates].sort((a, b) =>
       compareSortKeys(preferLowestSortKey(a, inventoryByTrayId), preferLowestSortKey(b, inventoryByTrayId)),
     );
   }
+  const last = (f: T): number => (unprovenExternal(f, inventoryByTrayId) ? 1 : 0);
+  if (order.mode === 'emptiest') {
+    return [...candidates].sort(
+      (a, b) =>
+        last(a) - last(b) ||
+        compareSortKeys(preferLowestSortKey(a, inventoryByTrayId), preferLowestSortKey(b, inventoryByTrayId)),
+    );
+  }
   const grams = req.used_grams;
-  if (typeof grams !== 'number' || !(grams > 0)) return candidates;
+  if (typeof grams !== 'number' || !(grams > 0)) return [...candidates].sort((a, b) => last(a) - last(b));
   const need = grams * (1 + (order.margin_pct || 0) / 100);
   const fitKey = (f: T): [number, number] => {
+    if (last(f)) return [3, 0];
     const left = inventoryByTrayId?.get(f.globalTrayId);
     if (left === undefined) return [1, 0];
     return left >= need ? [0, left] : [2, -left];

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from backend.app.services import product_filament, tray_choice
+from backend.app.services import filament_aliases, product_filament, tray_choice
 from backend.app.services.print_scheduler import PrintScheduler
 from backend.app.services.product_filament import PrinterSpools
 from backend.app.services.tray_choice import EMPTIEST, SMALLEST_FIT, TrayChoice
@@ -92,6 +92,93 @@ class TestOrder:
     def test_spools_that_rank_the_same_keep_their_slot_order(self):
         choice = TrayChoice(SMALLEST_FIT, left={0: 500.0, 1: 500.0})
         assert _ids(choice.order(_req(100), [_tray(0), _tray(1)])) == [0, 1]
+
+
+def _external(gtid: int = 254, color: str = GREEN, remain: int = 0) -> dict:
+    return {**_tray(gtid, color=color, tii="Pae1b18a", remain=remain), "ams_id": -1, "tray_id": 0, "is_external": True}
+
+
+class TestExternalWithoutASpool:
+    """A P1S reports the filament last set for its external holder with nothing there.
+
+    003 on 2026-12-13: a 9x19 box needing 95 g of black went to that phantom
+    black (no amount, so no check) instead of A3's 14 g, and failed with
+    "External filament is missing" instead of waiting for a spool.
+    """
+
+    def test_smallest_fit_takes_even_a_too_small_ams_spool_before_it(self):
+        choice = TrayChoice(SMALLEST_FIT, left={2: 14.0}, margin_pct=5)
+        assert _ids(choice.order(_req(94.8), [_tray(2), _external()])) == [2, 254]
+
+    def test_smallest_fit_takes_an_ams_spool_of_unknown_amount_before_it(self):
+        choice = TrayChoice(SMALLEST_FIT, left={}, margin_pct=5)
+        assert _ids(choice.order(_req(94.8), [_external(), _tray(2)])) == [2, 254]
+
+    def test_without_grams_in_the_file_it_still_comes_after_the_ams(self):
+        choice = TrayChoice(SMALLEST_FIT, left={})
+        assert _ids(choice.order(_req(grams=None), [_external(), _tray(2)])) == [2, 254]
+
+    def test_the_tray_printer_drains_the_ams_before_it_despite_its_zero_per_cent(self):
+        choice = TrayChoice(EMPTIEST, left={1: 38.0})
+        assert _ids(choice.order(_req(), [_external(remain=0), _tray(1), _tray(2)])) == [1, 2, 254]
+
+    def test_an_external_spool_on_record_is_weighed_like_any_tray(self):
+        choice = TrayChoice(SMALLEST_FIT, left={2: 14.0, 254: 600.0}, margin_pct=5)
+        assert _ids(choice.order(_req(94.8), [_tray(2), _external()])) == [254, 2]
+
+    def test_with_nothing_else_of_its_colour_it_is_still_taken(self, scheduler):
+        loaded = [_tray(0, color="#FFFFFF"), _external(color="#000000")]
+        mapping = scheduler._match_filaments_to_slots(
+            [_req(94.8, color="#000000", tii="Pae1b18a")],
+            loaded,
+            tray_order=TrayChoice(SMALLEST_FIT, left={0: 500.0}, margin_pct=5),
+        )
+        assert mapping == [254]
+
+    @pytest.fixture
+    def farm_aliases(self):
+        # Live's groups on 2026-12-13: the external holder's 161616 is black,
+        # and the custom PETG profile is GFG99.
+        filament_aliases.apply(
+            filament_aliases.clean({"colors": [["161616", "000000"]], "presets": [["GFG99", "Pae1b18a"]]})
+        )
+        yield
+        filament_aliases.apply(filament_aliases.Aliases())
+
+    def test_003_takes_a3_for_the_box_not_the_external_holder(self, scheduler, farm_aliases):
+        # 003's live status on 2026-12-13, as MQTT reported it: A3 and the
+        # external holder are the same black to the matcher, so only the order decides.
+        def ams_tray(tray_id: int, color: str, tii: str = "Pae1b18a") -> dict:
+            return {"id": str(tray_id), "tray_type": "PETG", "tray_color": f"{color}FF", "tray_info_idx": tii}
+
+        status = SimpleNamespace(
+            raw_data={
+                "ams": [
+                    {
+                        "id": "0",
+                        "tray": [
+                            ams_tray(0, "E2DF60"),
+                            {"id": "1"},
+                            ams_tray(2, "000000"),
+                            ams_tray(3, "FFFFFF", "GFG02"),
+                        ],
+                    }
+                ],
+                "vt_tray": [
+                    {"id": 254, "tray_type": "PETG", "tray_color": "161616FF", "tray_info_idx": "Pae1b18a", "remain": 0}
+                ],
+            },
+            nozzles=[],
+            ams_extruder_map={},
+        )
+        loaded = scheduler._build_loaded_filaments(status)
+        assert [f["global_tray_id"] for f in loaded if f["is_external"]] == [254]
+        required = [
+            {**_req(94.8, color="#000000", tii="GFG99"), "slot_id": 1},
+            {**_req(1.05, color="#FFFFFF", tii="GFG02"), "slot_id": 2},
+        ]
+        choice = TrayChoice(SMALLEST_FIT, left={0: 531.56, 2: 14.03, 3: 98.56}, margin_pct=5)
+        assert scheduler._match_filaments_to_slots(required, loaded, tray_order=choice) == [2, 3]
 
 
 @pytest.fixture
@@ -221,6 +308,13 @@ class TestPlanner:
         spools = PrinterSpools(loaded=LOADED_002, left=LEFT_002, choice=TrayChoice(EMPTIEST, left=LEFT_002))
         [use] = product_filament.match([_req()], spools, force=True)
         assert use.tray == 1
+
+    def test_a_plan_does_not_count_on_an_external_spool_without_a_spool(self):
+        left = {2: 14.0}
+        loaded = [_tray(2), _external()]
+        spools = PrinterSpools(loaded=loaded, left=left, choice=TrayChoice(SMALLEST_FIT, left=left, margin_pct=5))
+        [use] = product_filament.match([_req(94.8)], spools, force=True)
+        assert use.tray == 2
 
     def test_a_plan_on_another_printer_takes_the_smallest_spool_that_holds_the_plate(self):
         left = {0: 495.0, 1: 38.0, 2: 160.0}

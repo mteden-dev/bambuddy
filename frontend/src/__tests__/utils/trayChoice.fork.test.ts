@@ -36,8 +36,8 @@ const ids = (trays: { globalTrayId: number }[]) => trays.map((t) => t.globalTray
 
 describe('effectivePreferLowest with the printer tray order', () => {
   it('drains a Tray printer with backup on', () => {
-    expect(effectivePreferLowest(false, true, EMPTIEST)).toBe(true);
-    expect(effectivePreferLowest(false, null, EMPTIEST)).toBe(true);
+    expect(effectivePreferLowest(false, true, EMPTIEST)).toBe(EMPTIEST);
+    expect(effectivePreferLowest(false, null, EMPTIEST)).toBe(EMPTIEST);
   });
 
   it('takes a spool that fits on a Tray printer without backup', () => {
@@ -84,10 +84,72 @@ describe('orderForPick', () => {
 
   it('drains the emptiest first', () => {
     expect(ids(orderForPick([tray(0), tray(1), tray(2)], { used_grams: 107.5 }, true, inventory))).toEqual([1, 2, 0]);
+    expect(ids(orderForPick([tray(0), tray(1), tray(2)], { used_grams: 107.5 }, EMPTIEST, inventory))).toEqual([
+      1, 2, 0,
+    ]);
   });
 
   it('leaves slot order without an order', () => {
     expect(ids(orderForPick([tray(0), tray(1)], { used_grams: 10 }, false, inventory))).toEqual([0, 1]);
+  });
+});
+
+describe('an external spool without a spool on record', () => {
+  // A P1S reports the filament last set for its external holder with nothing
+  // there (003 on 2026-12-13: a phantom black, printed against instead of the
+  // 14 g left in A3, and the print failed with "External filament is missing").
+  const external = { globalTrayId: 254, amsId: -1, trayId: 0, remain: 0, isExternal: true };
+
+  it('comes after even a too small AMS spool', () => {
+    expect(ids(orderForPick([external, tray(2)], { used_grams: 94.8 }, FIT, new Map([[2, 14]])))).toEqual([2, 254]);
+  });
+
+  it('comes after an AMS spool of unknown amount, with or without grams', () => {
+    expect(ids(orderForPick([external, tray(2)], { used_grams: 94.8 }, FIT, new Map()))).toEqual([2, 254]);
+    expect(ids(orderForPick([external, tray(2)], {}, FIT, new Map()))).toEqual([2, 254]);
+  });
+
+  it('comes last on the Tray printer despite its zero per cent', () => {
+    const order = effectivePreferLowest(false, true, EMPTIEST);
+    expect(ids(orderForPick([external, tray(1), tray(2)], {}, order, new Map([[1, 38]])))).toEqual([1, 2, 254]);
+  });
+
+  it('keeps upstream with the global setting on', () => {
+    expect(ids(orderForPick([tray(2), external], {}, true, new Map()))).toEqual([254, 2]);
+  });
+
+  it('is weighed like any tray once a spool is on record', () => {
+    const inventory = new Map([
+      [2, 14],
+      [254, 600],
+    ]);
+    expect(ids(orderForPick([tray(2), external], { used_grams: 94.8 }, FIT, inventory))).toEqual([254, 2]);
+  });
+
+  it('the dialog maps 003 to A3', () => {
+    const status = {
+      ams: [
+        {
+          id: 0,
+          tray: [
+            { id: 0, tray_type: 'PETG', tray_color: 'E2DF60FF', tray_info_idx: 'Pae1b18a' },
+            { id: 1 },
+            { id: 2, tray_type: 'PETG', tray_color: '000000FF', tray_info_idx: 'Pae1b18a' },
+            { id: 3, tray_type: 'PETG', tray_color: 'FFFFFFFF', tray_info_idx: 'GFG02' },
+          ],
+        },
+      ],
+      vt_tray: [{ id: 254, tray_type: 'PETG', tray_color: '000000FF', tray_info_idx: 'Pae1b18a', remain: 0 }],
+    } as unknown as PrinterStatus;
+    const reqs = {
+      filaments: [{ slot_id: 1, type: 'PETG', color: '#000000', used_grams: 94.8, tray_info_idx: 'Pae1b18a' }],
+    };
+    const inventory = new Map([
+      [0, 531.56],
+      [2, 14.03],
+      [3, 98.56],
+    ]);
+    expect(computeAmsMapping(reqs, status, FIT, inventory)).toEqual([2]);
   });
 });
 

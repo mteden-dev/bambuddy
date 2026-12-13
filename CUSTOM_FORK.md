@@ -386,7 +386,12 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     bierze **najpustszą** szpulę, żeby końcówki się zużywały, a backup przechodzi na kolejną.
     Każda inna drukarka bierze **najmniejszą szpulę, na której zmieści się cały slot** (gramy
     z pliku plus zapas kontroli), potem szpule bez ilości w ewidencji, a na końcu za małe,
-    od największej; wtedy kontrola filamentu i tak wstrzyma zadanie. Ilości są te same, które waży
+    od największej; wtedy kontrola filamentu i tak wstrzyma zadanie. **Szpula zewnętrzna bez szpuli
+    w ewidencji** idzie w obu trybach na sam koniec, za każdym trayem AMS (także za za małym): P1S
+    raportuje na uchwycie zewnętrznym ostatnio ustawiony filament, nawet gdy nic tam nie wisi, a bez
+    ilości kontrola jej nie waży (13.12.2026 003 wysłała pudełko 9x19 na taki „czarny” external
+    zamiast na 14 g w A3 i padła z „External filament is missing”). Gdy pasuje tylko ona, dalej jest
+    brana; z przypisaną szpulą ważona jak każdy tray. Ilości są te same, które waży
     kontrola (`build_slot_materials`). Zmienia się tylko kolejność w obrębie jednego kubełka
     dopasowania: tray wskazany przez `tray_info_idx` i dokładny kolor dalej wygrywają. Działa
     w schedulerze, w planerze produktów (`PrinterSpools.choice`) i w automatycznym mapowaniu okna

@@ -14,6 +14,13 @@ The farm wants a different rule on each kind of printer:
   of unknown amount come next, in slot order, and spools that are too small
   last, the largest first: when nothing fits, the filament check holds the job.
 
+In both orders an external spool without a spool on record goes after every
+AMS tray. A P1S keeps reporting the last filament set for its external holder
+whether anything hangs there or not (no presence bit), and no amount means no
+check: on 2026-12-13 a 9x19 box on 003 went to that phantom black instead of
+the 14 g left in A3 and failed with "External filament is missing". An AMS
+tray of unknown amount is still a spool the AMS sees; this one may be nothing.
+
 The amounts are the inventory's (``filament_deficit.build_slot_materials``), the
 same the filament check weighs, so the tray picked here is the tray it checks.
 Only the order among trays of one match bucket changes: a tray the file names
@@ -83,16 +90,23 @@ class TrayChoice:
             return sorted(available, key=self._emptiest_key)
         need = self.need(req)
         if need is None:
-            return list(available)
+            return sorted(available, key=self._unproven_external)
         return sorted(available, key=lambda tray: self._fit_key(tray, need))
 
     def left_of(self, tray: dict) -> float | None:
         gtid = tray.get("global_tray_id")
         return self.left.get(gtid) if isinstance(gtid, int) else None
 
+    def _unproven_external(self, tray: dict) -> bool:
+        """An external spool the inventory has no spool on: maybe only the filament last set for it."""
+        return bool(tray.get("is_external")) and self.left_of(tray) is None
+
     def _emptiest_key(self, tray: dict) -> tuple[int, float]:
         # As upstream's prefer-lowest sort: known grams first, then the
-        # printer's own per-cent for an RFID spool, then the unknown.
+        # printer's own per-cent for an RFID spool, then the unknown; an
+        # external holder's per-cent is no reading (a P1S says 0), so it is last.
+        if self._unproven_external(tray):
+            return (3, 0.0)
         grams = self.left_of(tray)
         if grams is not None:
             return (0, grams)
@@ -102,6 +116,8 @@ class TrayChoice:
         return (2, 0.0)
 
     def _fit_key(self, tray: dict, need: float) -> tuple[int, float]:
+        if self._unproven_external(tray):
+            return (3, 0.0)
         grams = self.left_of(tray)
         if grams is None:
             return (1, 0.0)
