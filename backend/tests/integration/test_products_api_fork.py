@@ -1190,6 +1190,47 @@ async def test_hand_prints_that_stop_counting_take_stock_to_zero_at_most(async_c
     assert [o["status"] for o in detail["orders"]] == ["done"]
 
 
+async def test_a_bad_piece_reopens_its_order_even_beside_a_hand_print_that_does_not_count(
+    async_client: AsyncClient, db_session, box
+):
+    connected = {box.a, box.b}
+    # A lid printed by hand (it does not count), then an order printed in full beside it.
+    hand = await _add_by_hand(db_session, box.files[("lid", 1)], 1)
+    result = await _post(async_client, f"/api/v1/products/{box.id}/orders", {"quantity": 1}, connected)
+    planned = [j for j in result["product"]["jobs"] if j["queue_item_id"] != hand]
+    names = {p["id"]: p["name"] for p in result["product"]["parts"]}
+    [lid_job] = [j for j in planned if [names[p["part_id"]] for p in j["pieces"]] == ["Lid"]]
+    lid_printer = lid_job["printer_id"]
+    assert lid_printer is not None
+    # The hand lid finishes on the printer of the order's lid and base, then the order's plates.
+    await _finish(db_session, hand, lid_printer)
+    for job in planned:
+        item_id = job["queue_item_id"]
+        printer_id = job["printer_id"] or (await db_session.get(QueueReservation, item_id)).printer_id
+        await _finish(db_session, item_id, printer_id)
+    detail = await _detail(async_client, box.id, connected)
+    [order] = detail["orders"]
+    assert order["status"] == "done"
+    assert _stock(detail) == {}
+
+    # The order's lid is cracked: the hand lid does not stand in for it, the order opens again
+    # and a new lid goes on the base's printer.
+    [checked_lid] = [
+        j
+        for j in (await async_client.get("/api/v1/products/qc")).json()
+        if not j["by_hand"] and [p["part_name"] for p in j["pieces"]] == ["Lid"]
+    ]
+    checked = await _post(
+        async_client,
+        f"/api/v1/products/jobs/{checked_lid['id']}/check",
+        {"rejected": [{"part_id": box.parts["Lid"], "pieces": 1}]},
+        connected,
+    )
+    assert checked["reopened_orders"] == [order["id"]]
+    [lid] = await _queue(db_session)
+    assert lid.library_file_id == box.files[("lid", 1)] and lid.printer_id == lid_printer
+
+
 async def test_hand_prints_count_only_from_when_the_setting_is_on(async_client: AsyncClient, db_session, box):
     connected = {box.a, box.b}
     before = await _add_by_hand(db_session, box.files[("tray", 1)], 1, printer_id=box.a)

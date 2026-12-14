@@ -675,7 +675,9 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     sprawdzone z 7 dni do poprawienia, „Cofnij” po zapisie; gdy pasek boczny jest wysuwany
     (poniżej 1144 px), licznik jest też na przycisku menu). Niesprawdzone liczą się jako dobre;
     wadliwe wypadają ze stanu i planer dodrukowuje je od razu, a zamówienie zamknięte z taką
-    sztuką otwiera się znowu. Płyta wydrukowana ręcznie (bez zamówienia, które by ją dodrukowało)
+    sztuką otwiera się znowu, także gdy na tej drukarce leży ta sama część wydrukowana ręcznie,
+    która się nie liczy (nie zastępuje wadliwej; wcześniej zastępowała i zamówienie zostawało
+    „gotowe”). Płyta wydrukowana ręcznie (bez zamówienia, które by ją dodrukowało)
     ma przy wadliwych wybór „Wydrukować płytę ponownie?”: nie / na koniec kolejki / jak
     najszybciej (pierwsza w kolejce, tam gdzie szła wtedy); „Cofnij” albo poprawka na „wszystko
     OK” zdejmuje z kolejki taki dodruk, który jeszcze nie ruszył. Ocena trafia też jako werdykt do archiwum (upstreamowe pytanie o

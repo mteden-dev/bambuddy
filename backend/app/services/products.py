@@ -886,18 +886,31 @@ async def stock_pool(db: AsyncSession, product: Product) -> planner.Pool:
     Pieces of jobs that do not count (plates printed by hand, see
     ``ProductJob.counted``) are left out. Done orders may have taken some of
     them already, so what is left of a part on a printer is taken to be
-    theirs first: leaving them out takes stock down to zero at most, and a
-    shortfall from pieces found bad later stays as it was.
+    theirs first: leaving them out takes stock down to zero at most. A
+    counted piece found bad is not made up for by them: it is taken off
+    after, so the shortfall it leaves goes below zero (and reopens the done
+    order that took it, ``reopen_short_orders``) even with a hand print of
+    the part on that printer.
     """
     part_ids = {p.id for p in product.parts}
     pool: planner.Pool = {}
     uncounted: planner.Pool = {}
+    found_bad: planner.Pool = {}
     done = (await db.execute(select(ProductJob).where(jobs_of([product.id]), ProductJob.status == "done"))).scalars()
     for job in done:
-        good = good_pieces(job, part_ids)
-        planner.pool_add(pool, piece_printer(job), good)
         if job.counted is False:
+            good = good_pieces(job, part_ids)
+            planner.pool_add(pool, piece_printer(job), good)
             planner.pool_add(uncounted, piece_printer(job), good)
+            continue
+        printed = job_pieces(job, part_ids)
+        planner.pool_add(pool, piece_printer(job), printed)
+        bad = rejected_pieces(job)
+        planner.pool_add(
+            found_bad,
+            piece_printer(job),
+            tuple((part_id, min(n, bad[part_id])) for part_id, n in printed if bad.get(part_id, 0) > 0),
+        )
     if part_ids:
         rows = await db.execute(
             select(
@@ -926,6 +939,9 @@ async def stock_pool(db: AsyncSession, product: Product) -> planner.Pool:
             theirs = min(n, max(0, left))
             if theirs:
                 planner.pool_add(pool, printer_id, ((part_id, -theirs),))
+    for part_id, by_printer in found_bad.items():
+        for printer_id, n in by_printer.items():
+            planner.pool_add(pool, printer_id, ((part_id, -n),))
     return pool
 
 
