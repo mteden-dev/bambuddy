@@ -10879,6 +10879,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: '아직 프린터 없음',
       alsoFor: '다른 주문: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: '다른 주문의 부품을 가져옵니다',
+        hint: '없으면 이 주문이 발송 기한을 놓치거나, 우선 주문입니다. 그 주문들에는 대신 새 플레이트가 추가됩니다.',
+        from: '{{order}}에서: {{parts}}',
+        plates: '지금 {{order}}용으로 인쇄 중:',
+        none: '{{order}}용으로 대기 중인 것이 아직 없습니다.',
+      },
       byHand: '직접 추가됨 – 그대로 유지됩니다.',
       moved: '직접 옮김 – 이 프린터에 남습니다.',
       pinned: '짝을 이루는 부품은 한 프린터에서 인쇄됩니다. 선택하면 세트 전체가 옮겨집니다.',

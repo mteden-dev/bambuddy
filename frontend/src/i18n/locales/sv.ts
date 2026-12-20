@@ -11338,6 +11338,14 @@ errors: {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Ingen skrivare ännu',
       alsoFor: 'Även för: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Tar delar från andra beställningar',
+        hint: 'Utan dem missar beställningen sitt leveransdatum, eller så har den förtur. De beställningarna får nya plattor i stället.',
+        from: 'Från {{order}}: {{parts}}',
+        plates: 'Skrivs ut för {{order}} nu:',
+        none: 'Inget i kön för {{order}} ännu.',
+      },
       byHand: 'Tillagd för hand – förblir som den är.',
       moved: 'Flyttad för hand – stannar på den här skrivaren.',
       pinned: 'Matchade delar skrivs ut på en skrivare: valet flyttar hela setet.',

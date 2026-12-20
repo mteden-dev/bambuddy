@@ -11307,6 +11307,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Nog geen printer',
       alsoFor: 'Ook voor: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Neemt onderdelen van andere bestellingen',
+        hint: 'Zonder deze haalt deze bestelling de verzenddatum niet, of hij heeft voorrang. Die bestellingen krijgen in plaats daarvan nieuwe platen.',
+        from: 'Van {{order}}: {{parts}}',
+        plates: 'Nu in druk voor {{order}}:',
+        none: 'Voor {{order}} staat nog niets in de wachtrij.',
+      },
       byHand: 'Met de hand toegevoegd – blijft zoals hij is.',
       moved: 'Met de hand verplaatst – blijft op deze printer.',
       pinned: 'Bij elkaar horende onderdelen printen op één printer: de keuze verplaatst de hele set.',

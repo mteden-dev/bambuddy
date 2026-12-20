@@ -11310,6 +11310,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'No printer yet',
       alsoFor: 'Also for: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Takes parts other orders had',
+        hint: 'Without them this order would miss its ship-by date, or it is a priority order. Those orders get new plates instead.',
+        from: 'From {{order}}: {{parts}}',
+        plates: 'Printing for {{order}} now:',
+        none: 'Nothing is queued for {{order}} yet.',
+      },
       byHand: 'Queued by hand – it stays as it is.',
       moved: 'Moved by hand – it stays on this printer.',
       pinned: 'Matched parts print on one printer: the choice moves the whole set.',

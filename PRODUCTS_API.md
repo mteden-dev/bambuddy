@@ -169,6 +169,10 @@ curl -s "$BB/products/orders" -H "X-API-Key: $KEY"
 curl -s "$BB/products/orders?state=closed" -H "X-API-Key: $KEY"
 # płyty, które plan drukuje dla zamówienia ręcznego (jak /base-sync/orders/{id}/plates dla Base)
 curl -s "$BB/products/orders/15/plates" -H "X-API-Key: $KEY"
+# co to zamówienie zabrało innym otwartym zamówieniom (bez tego nie zdążyłoby na termin albo ma
+# priorytet) i płyty, które drukują się teraz dla nich (jak /base-sync/orders/{id}/taken dla Base):
+# [{"product_order_id", "label", "title", "parts": [{"part_id", "name", "pieces"}], "plates": [...]}]
+curl -s "$BB/products/orders/15/taken" -H "X-API-Key: $KEY"
 # priorytet (też "priority": true przy tworzeniu): płyty na początek kolejki druku, przelicza plan;
 # zamówienie z Base: PUT /base-sync/orders/{order_id}/priority (tu 409)
 curl -s -X PUT "$BB/products/orders/15/priority" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
@@ -473,7 +477,9 @@ potwierdzenia, termin wysyłki i pozycje (SKU, nazwa, ilość). Adresu, telefonu
   z prognozy kolejki) i liczby płyt drukujących się i czekających.
 - **Potwierdzenie druku**: `accept` z `"hold": true` (tak drukuje strona Zamówienia) przyjmuje
   zamówienie i planuje je jak zwykle (`GET .../plates` pokazuje płyty i przyjmuje preferowaną
-  drukarkę), ale zamówienia produktów, które otwiera, otwiera ponownie albo powiększa, czekają na
+  drukarkę, `GET .../taken` to, co zabrało innym zamówieniom, gdy bez tego nie zdąży na termin
+  albo ma priorytet; zwykle nic, bo nowe zamówienie nie bierze części, które inne już ma),
+  ale zamówienia produktów, które otwiera, otwiera ponownie albo powiększa, czekają na
   potwierdzenie: ich zadania w kolejce czekają na Start z powodem „Waiting for its order's print
   to be confirmed on the Orders page” i scheduler ich nie wysyła. Odpowiedź ma `awaiting_confirm:
   true` i `confirm_by`, a zamówienie jest na liście (i w liczbach `new`) takie, jak przed drukiem.

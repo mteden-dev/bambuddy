@@ -6463,6 +6463,10 @@ async def _run_migrations(conn):
                     f"WHERE by_hand = {'1' if is_sqlite() else 'TRUE'}"
                 )
             )
+    # Fork (products): the pieces an open order has, which a later order does not
+    # take (services/products.py, "what an order has"). Nullable, no backfill: the
+    # next new order or plan of the product writes it from the stock as it stands.
+    await _safe_execute(conn, "ALTER TABLE custom_product_orders ADD COLUMN kept JSON")
 
     await _backfill_archive_run_photos(conn)
     await _migrate_h3c_queue_tray_ids(conn)

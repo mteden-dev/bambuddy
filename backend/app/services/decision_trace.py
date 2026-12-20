@@ -50,7 +50,7 @@ import secrets
 import subprocess
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -985,13 +985,16 @@ def planner_plan(
     label: Callable[[int], str],
     skipped: Iterable[Any],
     inputs: Any,
+    order_facts: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> None:
     """What the product planner chose for a product (or a family), and what it weighed.
 
     The plates with their printers and times are the candidates (the printer is
     the candidate's id, so a printer's timeline finds them); the facts are what
     the choice compared: the packings' costs, the printers and when each is free,
-    the orders and when each can be picked up.
+    the orders and when each can be picked up. ``order_facts``: more about an
+    order (its id -> facts; None values left out), such as ``takes_kept`` (it
+    takes what later orders had, to make its due date) and ``took`` (from whom).
     """
     try:
         products = list(family)
@@ -1030,6 +1033,7 @@ def planner_plan(
                     "ready": _when(result.ready_at.get(o.id)),
                     "product": o.product_id or None,
                     "priority": True if getattr(o, "priority", False) else None,
+                    **{k: v for k, v in ((order_facts or {}).get(o.id) or {}).items() if v is not None},
                 }
                 for o in inputs.orders
             ],

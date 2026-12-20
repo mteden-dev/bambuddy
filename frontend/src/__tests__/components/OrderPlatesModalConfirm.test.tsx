@@ -153,4 +153,47 @@ describe('OrderPlatesModal in confirm mode', () => {
     await user.click(screen.getByRole('button', { name: 'Confirm print' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
+
+  it('says what the Print takes of other orders and what prints for them instead', async () => {
+    const shopPlate: BaseOrderPlate = {
+      ...PLATE,
+      job_id: 21,
+      queue_item_id: 201,
+      filename: 'bottom.gcode.3mf',
+      editable: false,
+      orders: ['#1001'],
+    };
+    server.use(
+      http.get('/api/v1/base-sync/orders/:id/taken', () =>
+        HttpResponse.json([
+          {
+            product_order_id: 77,
+            label: '#1001',
+            title: 'Base 9001 · Shop',
+            parts: [
+              { part_id: 41, name: 'Top', pieces: 1 },
+              { part_id: 42, name: 'Bottom', pieces: 1 },
+              { part_id: 43, name: 'Tray', pieces: 2 },
+            ],
+            plates: [shopPlate],
+          },
+        ]),
+      ),
+    );
+    setup();
+    const section = await screen.findByTestId('order-taken');
+    expect(section).toHaveTextContent('Takes parts other orders had');
+    expect(section).toHaveTextContent('From #1001: Top ×1, Bottom ×1, Tray ×2');
+    expect(section).toHaveTextContent('Printing for #1001 now:');
+    expect(section).toHaveTextContent('bottom');
+    // The order's own plates are still listed above it.
+    expect(screen.getByText('lid_x2')).toBeInTheDocument();
+  });
+
+  it('shows nothing about other orders when the Print takes nothing of theirs', async () => {
+    server.use(http.get('/api/v1/base-sync/orders/:id/taken', () => HttpResponse.json([])));
+    setup();
+    await screen.findByText('lid_x2');
+    expect(screen.queryByTestId('order-taken')).not.toBeInTheDocument();
+  });
 });

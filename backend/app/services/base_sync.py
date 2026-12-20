@@ -765,16 +765,18 @@ async def close_packed(db: AsyncSession, product_orders: list[ProductOrder]) -> 
             reserved = await product_service.stock_reservations(db, await product_service.open_orders(db, product.id))
             allocation = planner.allocate(specs, pool, [planner.OrderNeed(po.id, max(1, po.quantity))], reserved)
             took = {part_id: dict(by_printer) for part_id, by_printer in allocation.taken.get(po.id, {}).items()}
+            own = allocation.held.get(po.id, {})
             for spec in specs:
                 more = allocation.pieces[po.id][spec.id] - allocation.units[po.id] * spec.per_unit
-                holding = allocation.left.get(spec.id, {})
-                for printer_id in sorted(holding, key=lambda r: (-holding[r], r)):
-                    if more <= 0:
-                        break
-                    n = min(holding[printer_id], more)
-                    if n > 0:
-                        planner.pool_add(took, printer_id, ((spec.id, n),))
-                        more -= n
+                # Its own pieces (what it has: services/products.py, "what an order has") first, then the rest.
+                for holding in (own.get(spec.id, {}), allocation.left.get(spec.id, {})):
+                    for printer_id in sorted(holding, key=lambda r: (-holding[r], r)):
+                        if more <= 0:
+                            break
+                        n = min(holding[printer_id], more)
+                        if n > 0:
+                            planner.pool_add(took, printer_id, ((spec.id, n),))
+                            more -= n
         po.status = "done"
         po.completed_at = now
         po.consumed = {
@@ -1549,6 +1551,11 @@ async def hold(
         raise ValueError("The order's print waits for confirmation: confirm or cancel it first")
     before = {name: copy.deepcopy(getattr(order, name)) for name in _HOLD_FIELDS}
     product_orders = {str(po.id): _product_order_state(po) for po in await product_orders_of(db, order.order_id)}
+    # What the open orders have: one the Print takes from has it back when the Print is cancelled.
+    kept = {
+        str(po.id): copy.deepcopy(po.kept)
+        for po in (await db.execute(select(ProductOrder).where(ProductOrder.status == "open"))).scalars()
+    }
     changed = await accept(db, order, choices, lines, start=start, start_rest=start_rest)
     waiting = []
     for po in await product_orders_of(db, order.order_id):
@@ -1558,7 +1565,7 @@ async def hold(
             waiting.append(po.id)
             changed.add(po.product_id)
     if waiting:
-        order.unconfirmed = {"before": before, "product_orders": product_orders, "held": waiting}
+        order.unconfirmed = {"before": before, "product_orders": product_orders, "held": waiting, "kept": kept}
         order.confirm_by = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=CONFIRM_MINUTES)
     await db.flush()
     return changed
@@ -1623,6 +1630,18 @@ async def drop_hold(db: AsyncSession, order: BaseOrder) -> set[int]:
     product_orders = saved.get("product_orders") or {}
     changed: set[int] = set()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    from backend.app.services import products as product_service
+
+    # The orders its product orders took from (to make their due date, or as priority orders)
+    # have what they had before it again ("what an order has", services/products.py).
+    kept_before = saved.get("kept") or {}
+    for po in await product_orders_of(db, order.order_id):
+        for lender_id in product_service.took_of(po):
+            lender = await db.get(ProductOrder, lender_id)
+            if lender is not None and lender.status == "open" and str(lender_id) in kept_before:
+                lender.kept = copy.deepcopy(kept_before[str(lender_id)])
+                changed.add(lender.product_id)
+        po.kept = copy.deepcopy(kept_before.get(str(po.id)))
     for po in await product_orders_of(db, order.order_id):
         old = product_orders.get(str(po.id))
         po.awaiting_confirm = False
@@ -1643,8 +1662,6 @@ async def drop_hold(db: AsyncSession, order: BaseOrder) -> set[int]:
     order.on_hand = before.get("on_hand")
     was_on_hand = on_hand_parts(order)
     owner = await _part_products(db, set(now_on_hand) | set(was_on_hand))
-    from backend.app.services import products as product_service
-
     for part_id in set(now_on_hand) | set(was_on_hand):
         before_n, after_n = now_on_hand.get(part_id, 0), was_on_hand.get(part_id, 0)
         if before_n == after_n:

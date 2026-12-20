@@ -11255,6 +11255,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'まだプリンター未定',
       alsoFor: 'ほかの注文: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'ほかの注文の部品を使います',
+        hint: 'それがないとこの注文は発送期限に間に合わないか、優先注文です。代わりにそれらの注文には新しいプレートが入ります。',
+        from: '{{order}} から: {{parts}}',
+        plates: '{{order}} 向けに印刷中:',
+        none: '{{order}} 向けはまだキューにありません。',
+      },
       byHand: '手動で追加 – そのまま残ります。',
       moved: '手動で移動 – このプリンターに残ります。',
       pinned: '組になる部品は1台のプリンターで印刷します。選択するとセット全体が移ります。',

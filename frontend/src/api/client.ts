@@ -5803,6 +5803,18 @@ export interface BaseOrderPlate {
   orders: string[];
 }
 
+/**
+ * Fork (products): an open order whose pieces an order took (it would miss its ship-by date
+ * without them, or it is a priority order), and the plates printing for that order now instead.
+ */
+export interface OrderTakenFrom {
+  product_order_id: number;
+  label: string;
+  title: string;
+  parts: { part_id: number; name: string; pieces: number }[];
+  plates: BaseOrderPlate[];
+}
+
 /** Fork (products): a plate that would print moved pieces on a printer. */
 export interface PlateMovePlate {
   plate_id: number;
@@ -9370,10 +9382,13 @@ export const api = {
   getBaseOrderCounts: () => request<BaseOrderCounts>('/base-sync/orders/counts'),
   /** The plates the plan prints for an order: where, when, the filament, and the printers to prefer. */
   getBaseOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/base-sync/orders/${orderId}/plates`),
+  /** What an order took of what other orders had, and what prints for those orders now. */
+  getBaseOrderTaken: (orderId: number) => request<OrderTakenFrom[]>(`/base-sync/orders/${orderId}/taken`),
   // Fork (products): orders entered by hand, of every product (open, or the last done and cancelled).
   getManualOrders: (state: 'open' | 'closed' = 'open') =>
     request<ManualOrder[]>(`/products/orders?state=${state}`),
   getManualOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/products/orders/${orderId}/plates`),
+  getManualOrderTaken: (orderId: number) => request<OrderTakenFrom[]>(`/products/orders/${orderId}/taken`),
   /** Mark an open order entered by hand priority (its plates to the front of the print queue), or not; replans. */
   setManualOrderPriority: (orderId: number, priority: boolean) =>
     request<ProductPlanResult>(`/products/orders/${orderId}/priority`, {

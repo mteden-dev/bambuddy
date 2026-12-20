@@ -10,7 +10,10 @@ A product is parts; its plates are sliced files that print pieces of them
   is on the **shelf** (see "the shelf" below: what no order counted when a new
   one came in, corrected by hand, given back), which an order counts only once
   someone marks it as had for it; an order is done the moment its parts
-  are all there, and takes them out of stock. A plate printed by hand counts
+  are all there, and takes them out of stock. What an order has already (its
+  pieces in stock and its prints under way) stays its own: an order that comes
+  in later does not take it, unless it would be late without it (see "what an
+  order has" below). A plate printed by hand counts
   only when the settings say so (``ProductJob.counted``): otherwise it shows,
   but its pieces are neither stock nor coming, and the orders print in full.
 - **Jobs** the planner made are ordinary queue jobs with a row here. A job
@@ -55,7 +58,7 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -945,10 +948,16 @@ async def stock_pool(db: AsyncSession, product: Product) -> planner.Pool:
     return pool
 
 
-def needs_of(orders: list[ProductOrder]) -> list[planner.OrderNeed]:
+def needs_of(orders: list[ProductOrder], takers: frozenset[int] = frozenset()) -> list[planner.OrderNeed]:
+    """The planner's view of the orders; ``takers`` may take what later orders keep (``kept_takers``)."""
     return [
         planner.OrderNeed(
-            o.id, max(1, o.quantity), _aware(o.due_date), product_id=o.product_id, priority=bool(o.priority)
+            o.id,
+            max(1, o.quantity),
+            _aware(o.due_date),
+            product_id=o.product_id,
+            priority=bool(o.priority),
+            takes_kept=o.id in takers,
         )
         for o in orders
     ]
@@ -967,8 +976,8 @@ def needs_of(orders: list[ProductOrder]) -> list[planner.OrderNeed]:
 # its timing estimates share the pieces without the assignment.
 
 
-def job_reservations(jobs: Iterable[ProductJob], order_ids: set[int]) -> dict[int, planner.Pool]:
-    """Order id -> the counted pieces of ``jobs`` assigned to it (of ``order_ids``), by printer."""
+def pinned_jobs(jobs: Iterable[ProductJob], order_ids: set[int]) -> dict[int, planner.Pool]:
+    """Order id -> the counted pieces of ``jobs`` assigned to it by hand (of ``order_ids``), by printer."""
     result: dict[int, planner.Pool] = {}
     for job in jobs:
         order_id = job.for_order_id
@@ -978,8 +987,16 @@ def job_reservations(jobs: Iterable[ProductJob], order_ids: set[int]) -> dict[in
     return result
 
 
-async def stock_reservations(db: AsyncSession, orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
-    """Order id -> the good pieces in stock of finished jobs assigned to it, of the open ``orders``."""
+def job_reservations(jobs: Iterable[ProductJob], orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
+    """Order id -> the counted pieces of ``jobs`` kept for an open order of ``orders``, by printer:
+    assigned to it by hand, and the prints under way it has (``kept_coming``)."""
+    jobs, orders = list(jobs), list(orders)
+    ids = {o.id for o in orders if o.status == "open"}
+    return merge_reservations(pinned_jobs(jobs, ids), kept_coming(jobs, orders))
+
+
+async def pinned_stock(db: AsyncSession, orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
+    """Order id -> the good pieces in stock of finished jobs assigned to it by hand, of the open ``orders``."""
     ids = {o.id for o in orders if o.status == "open"}
     if not ids:
         return {}
@@ -996,12 +1013,376 @@ async def stock_reservations(db: AsyncSession, orders: Iterable[ProductOrder]) -
     return result
 
 
+async def stock_reservations(db: AsyncSession, orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
+    """Order id -> the good pieces in stock kept for an open order of ``orders``: of finished jobs
+    assigned to it by hand, and what it has (``kept_stock``)."""
+    orders = list(orders)
+    return merge_reservations(await pinned_stock(db, orders), await kept_stock(db, orders))
+
+
 def merge_reservations(*parts: dict[int, planner.Pool]) -> dict[int, planner.Pool]:
     result: dict[int, planner.Pool] = {}
     for part in parts:
         for order_id, pool in part.items():
             result[order_id] = pool_plus(result.get(order_id, {}), pool)
     return result
+
+
+# --- what an order has ------------------------------------------------------------
+#
+# Open orders share the stock and the prints in order (priority, due date, when
+# they came in), but an order that comes in later never takes what an earlier
+# one has already: the pieces counted for it in stock (printed for it, or marked
+# as had for it) and the prints under way for it. Without this a new order due
+# sooner took the nearly finished box of an older one (a shop order with no due
+# date): the old one waited for new plates, and the new one gained nothing it
+# needed, while the Print's dialog showed it only the print under way it took.
+#
+# ``ProductOrder.kept`` holds what each order has: written before a new order of
+# the product comes in (``shelve_free``) and at each plan (``replan``), from the
+# sharing as it stands (``holdings``) with what was kept before, so pieces change
+# hands only as the exceptions below say. Everywhere pieces are shared it counts
+# as pieces kept for the order (``stock_reservations`` for the stock,
+# ``job_reservations`` for prints under way, ``kept_by_job`` for labels): no order
+# before it takes them, and an order short of whole products holds on to them.
+# New plates still go to the orders in order, the soonest due first.
+#
+# Two exceptions, decided at each plan: a priority order takes what later orders
+# have (it comes first), and so does an order that would be late without it and
+# is ready sooner with it (``kept_takers``). What it takes is written into its
+# ``kept`` (``took`` names the orders it came from) and the plan prints it again
+# for them.
+
+
+def kept_of(order: ProductOrder) -> tuple[planner.Pool, dict[int, dict[int, int]]]:
+    """An order's kept pieces: (in stock, job id -> part id -> pieces of a print under way or done)."""
+    raw = order.kept or {}
+    stock: planner.Pool = {}
+    for part_key, by_printer in (raw.get("stock") or {}).items():
+        for printer_key, n in (by_printer or {}).items():
+            try:
+                part_id, printer_id, count = int(part_key), int(printer_key), int(n)
+            except (TypeError, ValueError):
+                continue
+            if count > 0:
+                planner.pool_add(stock, printer_id, ((part_id, count),))
+    jobs: dict[int, dict[int, int]] = {}
+    for job_key, by_part in (raw.get("jobs") or {}).items():
+        pieces: dict[int, int] = {}
+        for part_key, n in (by_part or {}).items():
+            try:
+                job_id, part_id, count = int(job_key), int(part_key), int(n)
+            except (TypeError, ValueError):
+                continue
+            if count > 0:
+                pieces[part_id] = count
+                jobs[job_id] = pieces
+    return stock, jobs
+
+
+def took_of(order: ProductOrder) -> dict[int, dict[int, int]]:
+    """Order id -> part id -> pieces this order took of what that order had (``kept``'s ``took``)."""
+    result: dict[int, dict[int, int]] = {}
+    for order_key, by_part in ((order.kept or {}).get("took") or {}).items():
+        for part_key, n in (by_part or {}).items():
+            try:
+                other, part_id, count = int(order_key), int(part_key), int(n)
+            except (TypeError, ValueError):
+                continue
+            if count > 0:
+                result.setdefault(other, {})[part_id] = count
+    return result
+
+
+def _kept_json(stock: planner.Pool, jobs: dict[int, dict[int, int]], took: dict[int, dict[int, int]]) -> dict | None:
+    result = {
+        "stock": {
+            str(part_id): {str(r): n for r, n in by_printer.items() if n > 0}
+            for part_id, by_printer in stock.items()
+            if any(n > 0 for n in by_printer.values())
+        },
+        "jobs": {
+            str(job_id): {str(part_id): n for part_id, n in pieces.items() if n > 0}
+            for job_id, pieces in jobs.items()
+            if any(n > 0 for n in pieces.values())
+        },
+        "took": {
+            str(other): {str(part_id): n for part_id, n in by_part.items() if n > 0}
+            for other, by_part in took.items()
+            if any(n > 0 for n in by_part.values())
+        },
+    }
+    result = {key: value for key, value in result.items() if value}
+    return result or None
+
+
+async def kept_stock(db: AsyncSession, orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
+    """Order id -> the pieces in stock an open order keeps: its stock, and its prints that finished since."""
+    parsed = {o.id: kept_of(o) for o in orders if o.status == "open" and o.kept}
+    job_ids = {job_id for _, jobs in parsed.values() for job_id in jobs}
+    done: dict[int, ProductJob] = {}
+    if job_ids:
+        rows = await db.execute(select(ProductJob).where(ProductJob.id.in_(job_ids), ProductJob.status == "done"))
+        done = {job.id: job for job in rows.scalars()}
+    result: dict[int, planner.Pool] = {}
+    for order_id, (stock, jobs) in parsed.items():
+        pool = {part_id: dict(by_printer) for part_id, by_printer in stock.items()}
+        for job_id, pieces in jobs.items():
+            job = done.get(job_id)
+            if job is None or job.counted is False:
+                continue
+            good = dict(good_pieces(job, set(pieces)))
+            planner.pool_add(
+                pool, piece_printer(job), tuple((pid, min(n, good.get(pid, 0))) for pid, n in pieces.items())
+            )
+        if pool:
+            result[order_id] = pool
+    return result
+
+
+def kept_coming(jobs: Iterable[ProductJob], orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
+    """Order id -> the pieces of ``jobs`` under way (printing, or waiting again) an open order keeps, by printer."""
+    by_id = {job.id: job for job in jobs if job.status in JOB_ACTIVE and job.counted is not False}
+    result: dict[int, planner.Pool] = {}
+    for order in orders:
+        if order.status != "open" or not order.kept:
+            continue
+        for job_id, pieces in kept_of(order)[1].items():
+            job = by_id.get(job_id)
+            if job is None:
+                continue
+            counted = dict(counted_pieces(job, set(pieces)))
+            planner.pool_add(
+                result.setdefault(order.id, {}),
+                piece_printer(job),
+                tuple((pid, min(n, counted.get(pid, 0))) for pid, n in pieces.items()),
+            )
+    return result
+
+
+def kept_by_job(jobs: Sequence[ProductJob], orders: Iterable[ProductOrder]) -> list[dict[int, dict[int, int]]]:
+    """For each of ``jobs``: order id -> part id -> its pieces an open order keeps (``serve_in_order``'s ``held``)."""
+    index = {job.id: i for i, job in enumerate(jobs)}
+    result: list[dict[int, dict[int, int]]] = [{} for _ in jobs]
+    for order in orders:
+        if order.status != "open" or not order.kept:
+            continue
+        for job_id, pieces in kept_of(order)[1].items():
+            i = index.get(job_id)
+            if i is not None:
+                result[i][order.id] = dict(pieces)
+    return result
+
+
+def kept_arrivals(pool: planner.Pool, kept: dict[int, planner.Pool], now: datetime) -> list[planner.Arrival]:
+    """The stock as arrivals at ``now`` (``planner.stock_arrivals``), what orders keep of it marked as theirs."""
+    rest = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
+    arrivals = []
+    for order_id, mine in kept.items():
+        for part_id, by_printer in mine.items():
+            for printer_id, n in by_printer.items():
+                k = min(n, max(0, rest.get(part_id, {}).get(printer_id, 0)))
+                if k > 0:
+                    rest[part_id][printer_id] -= k
+                    arrivals.append(planner.Arrival(now, printer_id, ((part_id, k),), finished=True, kept_for=order_id))
+    return arrivals + planner.stock_arrivals(rest, now)
+
+
+def job_arrivals(
+    at: datetime, printer_id: int, pieces: planner.Pieces, kept: dict[int, dict[int, int]]
+) -> list[planner.Arrival]:
+    """A job's pieces arriving at ``at``: the ones orders keep (``kept_by_job``) as theirs, the rest as usual."""
+    left = dict(pieces)
+    arrivals = []
+    for order_id, by_part in kept.items():
+        mine = []
+        for part_id, n in by_part.items():
+            k = min(n, left.get(part_id, 0))
+            if k > 0:
+                mine.append((part_id, k))
+                left[part_id] -= k
+        if mine:
+            arrivals.append(planner.Arrival(at, printer_id, tuple(mine), kept_for=order_id))
+    rest = tuple((part_id, n) for part_id, n in left.items() if n > 0)
+    if rest:
+        arrivals.append(planner.Arrival(at, printer_id, rest))
+    return arrivals
+
+
+async def marked_pools(db: AsyncSession, product: Product, orders: Iterable[ProductOrder]) -> dict[int, planner.Pool]:
+    """Order id -> the pieces marked as had ("I have it") for an open Base product order of ``product``:
+    what the marks took off the shelf, by printer, the rest as pieces of no known printer."""
+    from backend.app.models.base_sync import BaseOrder
+    from backend.app.services import base_sync
+
+    part_ids = {p.id for p in product.parts}
+    result: dict[int, planner.Pool] = {}
+    for order in orders:
+        if order.status != "open" or order.product_id != product.id:
+            continue
+        base_id = base_sync.base_id_of(order)
+        row = await db.get(BaseOrder, base_id) if base_id is not None else None
+        if base_id is None or row is None:
+            continue
+        marks = {part_id: n for part_id, n in base_sync.on_hand_parts(row).items() if part_id in part_ids}
+        if not marks:
+            continue
+        from_shelf = await taken_for(db, base_id)
+        pool: planner.Pool = {}
+        for part_id, n in marks.items():
+            for printer_id, k in sorted(from_shelf.get(part_id, {}).items()):
+                k = min(k, n)
+                if k > 0:
+                    planner.pool_add(pool, printer_id, ((part_id, k),))
+                    n -= k
+            if n > 0:
+                planner.pool_add(pool, planner.UNKNOWN_PRINTER, ((part_id, n),))
+        result[order.id] = pool
+    return result
+
+
+def _split_kept(
+    orders: list[ProductOrder],
+    want: dict[int, planner.Pool],
+    before_stock: dict[int, planner.Pool],
+    stock_left: planner.Pool,
+    jobs_left: dict[int, dict[int, int]],
+    job_printer: dict[int, int],
+) -> tuple[dict[int, planner.Pool], dict[int, dict[int, dict[int, int]]]]:
+    """``settle_kept``: what each order has (``want``, by part and printer) as stock and prints under way.
+
+    First what each order kept before, where it still is (``before_stock``,
+    its jobs in ``kept``); then the rest, the orders in order: the stock first,
+    then the prints. ``stock_left`` and ``jobs_left`` are what is there to
+    give, taken down as it goes.
+    """
+    new_stock: dict[int, planner.Pool] = {o.id: {} for o in orders}
+    new_jobs: dict[int, dict[int, dict[int, int]]] = {o.id: {} for o in orders}
+
+    def give(order_id: int, part_id: int, printer_id: int, n: int, job_id: int | None) -> None:
+        want[order_id][part_id][printer_id] -= n
+        if job_id is None:
+            stock_left[part_id][printer_id] -= n
+            planner.pool_add(new_stock[order_id], printer_id, ((part_id, n),))
+        else:
+            jobs_left[job_id][part_id] -= n
+            pieces = new_jobs[order_id].setdefault(job_id, {})
+            pieces[part_id] = pieces.get(part_id, 0) + n
+
+    for order in orders:
+        old_jobs = kept_of(order)[1]
+        old_stock = before_stock.get(order.id, {})
+        for part_id, by_printer in want[order.id].items():
+            for printer_id in list(by_printer):
+                for job_id, pieces in old_jobs.items():
+                    if job_printer.get(job_id) == printer_id and job_id in jobs_left:
+                        n = min(by_printer[printer_id], pieces.get(part_id, 0), jobs_left[job_id].get(part_id, 0))
+                        if n > 0:
+                            give(order.id, part_id, printer_id, n, job_id)
+                n = min(
+                    by_printer[printer_id],
+                    old_stock.get(part_id, {}).get(printer_id, 0),
+                    max(0, stock_left.get(part_id, {}).get(printer_id, 0)),
+                )
+                if n > 0:
+                    give(order.id, part_id, printer_id, n, None)
+    for order in orders:
+        for part_id, by_printer in want[order.id].items():
+            for printer_id in list(by_printer):
+                n = min(by_printer[printer_id], max(0, stock_left.get(part_id, {}).get(printer_id, 0)))
+                if n > 0:
+                    give(order.id, part_id, printer_id, n, None)
+                for job_id in sorted(jobs_left):
+                    if by_printer[printer_id] <= 0:
+                        break
+                    if job_printer[job_id] == printer_id:
+                        n = min(by_printer[printer_id], jobs_left[job_id].get(part_id, 0))
+                        if n > 0:
+                            give(order.id, part_id, printer_id, n, job_id)
+    return new_stock, new_jobs
+
+
+async def settle_kept(
+    db: AsyncSession, products: Iterable[Product], takers: frozenset[int] = frozenset()
+) -> dict[int, dict[int, dict[int, int]]]:
+    """Write what each open order of ``products`` has now (``ProductOrder.kept``, "what an order has").
+
+    The stock the open orders share and the prints under way are given out as
+    everywhere (``holdings``), with the pieces assigned by hand and marked as
+    had going to their orders and what the orders kept before staying theirs,
+    except what ``takers`` and priority orders take of what later orders kept.
+    Pieces assigned by hand are left out of ``kept`` (they count as such).
+    Returns order id -> order id -> part id -> pieces: what each order took
+    now of what another had. The caller commits.
+    """
+    took_now: dict[int, dict[int, dict[int, int]]] = {}
+    for product in products:
+        orders = await open_orders(db, product.id)
+        if not orders:
+            continue
+        specs = part_specs(product)
+        part_ids = {p.id for p in specs}
+        open_ids = {o.id for o in orders}
+        stock = await order_pool(db, product)
+        printing = [
+            job for job in await active_jobs(db, product.id) if job.status == "printing" and job.counted is not False
+        ]
+        coming = {part_id: dict(by_printer) for part_id, by_printer in stock.items()}
+        for job in printing:
+            planner.pool_add(coming, piece_printer(job), counted_pieces(job, part_ids))
+        pins_stock = await pinned_stock(db, orders)
+        pinned = merge_reservations(pins_stock, pinned_jobs(printing, open_ids))
+        reserved = merge_reservations(pinned, await marked_pools(db, product, orders))
+        before_stock = await kept_stock(db, orders)
+        before = merge_reservations(before_stock, kept_coming(printing, orders))
+        made: list[planner.Allocation] = []
+        held, _ = holdings(
+            specs,
+            coming,
+            orders,
+            await plan_printers(db, product),
+            reserved,
+            kept=before,
+            takers=takers,
+            allocation_out=made,
+        )
+        for taker, lenders in made[0].took.items():
+            for lender, by_part in lenders.items():
+                into = took_now.setdefault(taker, {}).setdefault(lender, {})
+                for part_id, n in by_part.items():
+                    into[part_id] = into.get(part_id, 0) + n
+        # What is free to split into stock and prints: the pinned pieces are their orders' as such.
+        stock_left = {part_id: dict(by_printer) for part_id, by_printer in stock.items()}
+        for pool in pins_stock.values():
+            for part_id, by_printer in pool.items():
+                for printer_id, n in by_printer.items():
+                    there = stock_left.get(part_id, {})
+                    if printer_id in there:
+                        there[printer_id] -= min(n, max(0, there[printer_id]))
+        pinned_ids = {job.id for job in printing if job.for_order_id in open_ids}
+        jobs_left = {job.id: dict(counted_pieces(job, part_ids)) for job in printing if job.id not in pinned_ids}
+        job_printer = {job.id: piece_printer(job) for job in printing}
+        # What each order has, less its pinned pieces, by part and printer.
+        want: dict[int, planner.Pool] = {}
+        for order in orders:
+            mine = {part_id: dict(by_printer) for part_id, by_printer in held.get(order.id, {}).items()}
+            for part_id, by_printer in pinned.get(order.id, {}).items():
+                for printer_id, n in by_printer.items():
+                    if printer_id in mine.get(part_id, {}):
+                        mine[part_id][printer_id] -= min(n, mine[part_id][printer_id])
+            want[order.id] = mine
+        new_stock, new_jobs = _split_kept(orders, want, before_stock, stock_left, jobs_left, job_printer)
+        for order in orders:
+            took = {other: dict(by_part) for other, by_part in took_of(order).items() if other in open_ids}
+            for lender, by_part in took_now.get(order.id, {}).items():
+                into = took.setdefault(lender, {})
+                for part_id, n in by_part.items():
+                    into[part_id] = into.get(part_id, 0) + n
+            kept = _kept_json(new_stock[order.id], new_jobs[order.id], took)
+            if kept != order.kept:
+                order.kept = kept
+    await db.flush()
+    return took_now
 
 
 async def complete_ready_orders(db: AsyncSession, product: Product, pool: planner.Pool) -> list[ProductOrder]:
@@ -1132,25 +1513,40 @@ def holdings(
     orders: list[ProductOrder],
     prefer: set[int] | None = None,
     reserved: dict[int, planner.Pool] | None = None,
+    *,
+    kept: dict[int, planner.Pool] | None = None,
+    takers: frozenset[int] = frozenset(),
+    allocation_out: list[planner.Allocation] | None = None,
 ) -> tuple[dict[int, planner.Pool], planner.Pool]:
     """What each open order counts of ``pool``, by printer, and what none counts.
 
     An order counts its whole products (as ``planner.allocate`` hands them out)
-    and the pieces of the parts it is still short of. Those are taken from
-    printers in ``prefer`` first (the plan pairs with them), then where most
-    are, pieces of no known printer last. ``orders`` in the order they share the
-    stock. ``reserved``: pieces assigned to orders by hand (``planner.allocate``).
+    and the pieces of the parts it is still short of: the reserved or kept
+    pieces it holds first, then from printers in ``prefer`` (the plan pairs
+    with them), then where most are, pieces of no known printer last.
+    ``orders`` in the order they share the stock. ``reserved``: pieces kept
+    for orders (``planner.allocate``); ``kept`` the same, but ``takers`` (and
+    priority orders) may take them from later orders (``settle_kept``).
+    ``allocation_out`` receives the allocation made.
     """
     prefer = prefer or set()
-    allocation = planner.allocate(specs, pool, needs_of(orders), reserved)
+    allocation = planner.allocate(specs, pool, needs_of(orders, takers), reserved, kept)
+    if allocation_out is not None:
+        allocation_out.append(allocation)
     free = {part_id: dict(by_printer) for part_id, by_printer in allocation.left.items()}
     held: dict[int, planner.Pool] = {
         o.id: {part_id: dict(by_printer) for part_id, by_printer in allocation.taken.get(o.id, {}).items()}
         for o in orders
     }
     for order in orders:
+        own = allocation.held.get(order.id, {})
         for spec in specs:
             more = allocation.pieces[order.id][spec.id] - allocation.units[order.id] * spec.per_unit
+            for printer_id, n in sorted(own.get(spec.id, {}).items()):
+                k = min(max(0, n), more)
+                if k > 0:
+                    planner.pool_add(held[order.id], printer_id, ((spec.id, k),))
+                    more -= k
             holding = free.get(spec.id, {})
             ranked = sorted(
                 holding,
@@ -1233,9 +1629,11 @@ def _shelf_move(
 async def shelve_free(db: AsyncSession, product: Product, note: str | None = None) -> planner.Pool:
     """Put on the shelf what no open order counts, before a new order comes in: it is not that order's.
 
-    Returns what went there. The caller commits.
+    What each open order has is written first (``settle_kept``): the new order
+    does not take it either. Returns what went on the shelf. The caller commits.
     """
     await db.flush()
+    await settle_kept(db, [product])
     await settle_shelf(db, product)
     free = await _free(db, product, await stock_split(db, product))
     for part_id, by_printer in free.items():
@@ -1523,6 +1921,7 @@ def serve_in_order(
     jobs: list[planner.Pieces],
     pins: list[int | None] | None = None,
     reserved: dict[int, planner.Pool] | None = None,
+    held: list[dict[int, dict[int, int]]] | None = None,
 ) -> list[list[ProductOrder]]:
     """Which orders each job's pieces go to, the jobs in the order they print.
 
@@ -1531,7 +1930,9 @@ def serve_in_order(
     order (soonest due first). A job serving none prints for stock. ``pins``
     (one per job): the order a job was assigned to by hand; its pieces go to
     that order first, before any other job's, and what it does not need goes
-    on as usual. ``reserved``: pieces of ``pool`` assigned to orders by hand.
+    on as usual. ``held`` (one per job): order id -> part id -> pieces of a
+    print under way an order keeps (``kept_by_job``), the same way after the
+    pins. ``reserved``: pieces of ``pool`` kept for orders.
     """
     allocation = planner.allocate(specs, pool, needs_of(orders), reserved)
     short = {
@@ -1544,6 +1945,7 @@ def serve_in_order(
     for index, pieces in enumerate(jobs):
         pin_id = pins[index] if pins is not None else None
         pin = by_id.get(pin_id) if pin_id is not None else None
+        keeping = held[index] if held is not None else {}
         remaining = []
         for part_id, n in pieces:
             if pin is not None:
@@ -1553,6 +1955,16 @@ def serve_in_order(
                     n -= take
                     if pin not in result[index]:
                         result[index].append(pin)
+            for order_id, by_part in keeping.items():
+                keeper = by_id.get(order_id)
+                if keeper is None or n <= 0:
+                    continue
+                take = min(n, by_part.get(part_id, 0), short[keeper.id].get(part_id, 0))
+                if take > 0:
+                    short[keeper.id][part_id] -= take
+                    n -= take
+                    if keeper not in result[index]:
+                        result[index].append(keeper)
             remaining.append((part_id, n))
         rest.append(remaining)
     for index, pieces in enumerate(rest):
@@ -1578,6 +1990,7 @@ def serve_family(
     jobs: list[planner.Pieces],
     pins: list[int | None] | None = None,
     reserved: dict[int, planner.Pool] | None = None,
+    held: list[dict[int, dict[int, int]]] | None = None,
 ) -> list[list[ProductOrder]]:
     """``serve_in_order`` for products planned together: each product's orders take its own parts' pieces.
 
@@ -1585,14 +1998,14 @@ def serve_family(
     orders come in that order.
     """
     if len(products) == 1:
-        return serve_in_order(part_specs(products[0]), pool, orders, jobs, pins, reserved)
+        return serve_in_order(part_specs(products[0]), pool, orders, jobs, pins, reserved, held)
     result: list[list[ProductOrder]] = [[] for _ in jobs]
     for product in products:
         specs = part_specs(product)
         ids = {p.id for p in specs}
         mine = [o for o in orders if o.product_id == product.id]
         served = serve_in_order(
-            specs, pool, mine, [tuple(p for p in pieces if p[0] in ids) for pieces in jobs], pins, reserved
+            specs, pool, mine, [tuple(p for p in pieces if p[0] in ids) for pieces in jobs], pins, reserved, held
         )
         for entry, more in zip(result, served, strict=True):
             entry.extend(more)
@@ -1655,6 +2068,7 @@ async def order_tags(db: AsyncSession) -> tuple[dict[int, JobOrders], dict[int, 
             [job_pieces(job, part_ids) for job in own],
             [job.for_order_id for job in own],
             await stock_reservations(db, orders),
+            kept_by_job(own, orders),
         )
         for job, served_orders in zip(own, serving, strict=True):
             served = [tags[order.id] for order in served_orders]
@@ -2617,6 +3031,52 @@ async def replan(
     raise AssertionError("the last try always returns")
 
 
+def kept_takers(
+    specs: list[planner.PartSpec], orders: list[ProductOrder], arrivals: list[planner.Arrival], now: datetime
+) -> frozenset[int]:
+    """The orders that take what later orders have ("what an order has"): due, not ready by then
+    with what they have, and ready sooner taking it. One at a time, in the orders' order, each
+    tried with the ones before it taking already. ``arrivals`` mark what orders keep."""
+    if not any(a.kept_for is not None for a in arrivals):
+        return frozenset()
+    ready = planner.ready_times(specs, needs_of(orders), arrivals, now)
+    takers: set[int] = set()
+    for order in orders:
+        due = _aware(order.due_date)
+        if order.priority or due is None:
+            continue
+        at = ready.get(order.id)
+        if at is not None and at <= due:
+            continue
+        trial = planner.ready_times(specs, needs_of(orders, frozenset(takers | {order.id})), arrivals, now)
+        sooner = trial.get(order.id)
+        if sooner is not None and (at is None or sooner < at):
+            takers.add(order.id)
+            ready = trial
+    return frozenset(takers)
+
+
+async def _kept_arrivals(
+    db: AsyncSession,
+    pool: planner.Pool,
+    orders: list[ProductOrder],
+    printing: list[ProductJob],
+    printer_free: dict[int, datetime],
+    held_arrivals: list[planner.Arrival],
+    plan: planner.Plan,
+    now: datetime,
+    part_ids: set[int],
+) -> list[planner.Arrival]:
+    """The stock, the prints under way, the jobs kept and a plan's plates as arrivals, what orders keep marked."""
+    arrivals = kept_arrivals(pool, await kept_stock(db, orders), now)
+    for job, kept in zip(printing, kept_by_job(printing, orders), strict=True):
+        at = printer_free.get(job.printer_id or 0, now)
+        arrivals += job_arrivals(at, piece_printer(job), counted_pieces(job, part_ids), kept)
+    arrivals += held_arrivals
+    arrivals += [planner.Arrival(p.ready, p.printer_id, p.option.pieces) for p in plan.plates]
+    return arrivals
+
+
 async def _replan_once(
     db: AsyncSession,
     product_id: int,
@@ -2690,12 +3150,13 @@ async def _replan_once(
     # Where the matched pieces moved by hand pair: on their printer, with the
     # set they moved with or the other half there, else with any printer's.
     settle_moved_pairs(specs, pool, printing + held, part_ids)
+    # What each order has before the plan ("what an order has"), from the stock and prints as they stand.
+    await settle_kept(db, products)
     coming = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
     for job in printing:
         planner.pool_add(coming, piece_printer(job), counted_pieces(job, part_ids))
-    # Pieces assigned to orders by hand go there first: the stock's, and the printing jobs'.
-    open_ids = {o.id for o in orders}
-    reserved = merge_reservations(await stock_reservations(db, orders), job_reservations(printing, open_ids))
+    # Pieces assigned to orders by hand, and what orders have, go there first: the stock's, and the printing jobs'.
+    reserved = merge_reservations(await stock_reservations(db, orders), job_reservations(printing, orders))
     needed = serve_family(
         products,
         coming,
@@ -2869,11 +3330,32 @@ async def _replan_once(
             info["estimate_s"] = estimate
         return info
 
+    # An order late without what later orders have, and ready sooner with it, takes it; the
+    # plan prints it again for them. When each order is ready is timed with what they have.
+    held_arrivals = arriving[len(printing) :]
+    kept_view = await _kept_arrivals(db, pool, orders, printing, printer_free, held_arrivals, result, now, part_ids)
+    takers = kept_takers(specs, orders, kept_view, now)
+    took: dict[int, dict[int, dict[int, int]]] = {}
+    if takers:
+        took = await settle_kept(db, products, takers)
+        reserved = merge_reservations(await stock_reservations(db, orders), job_reservations(printing, orders))
+        kept_view = await _kept_arrivals(db, pool, orders, printing, printer_free, held_arrivals, result, now, part_ids)
+        logger.info("[PRODUCTS] Product %s: orders %s take what later orders had: %s", product_id, sorted(takers), took)
+    result.ready_at = planner.ready_times(specs, needs_of(orders), kept_view, now)
+
     rank = {p.id: i for i, p in enumerate(inputs.printers)}
     planned = sorted(result.plates, key=lambda p: (p.start, rank.get(p.printer_id, 0)))
     _log_plan(family, result, planned, plates_by_id, skipped)
     decision_trace.planner_plan(
-        family, result, planned, lambda pid: _plate_label(plates_by_id, pid), skipped, plan_inputs
+        family,
+        result,
+        planned,
+        lambda pid: _plate_label(plates_by_id, pid),
+        skipped,
+        plan_inputs,
+        order_facts={
+            o.id: {"takes_kept": True if o.id in takers else None, "took": took.get(o.id) or None} for o in orders
+        },
     )
     outcome = PlanOutcome(plan=result, skipped_plates=skipped, held=len(held))
     if not planned:
@@ -2903,7 +3385,7 @@ async def _replan_once(
         coming,
         orders,
         [p.option.pieces for p in planned],
-        reserved=merge_reservations(reserved, job_reservations(held, open_ids)),
+        reserved=merge_reservations(reserved, job_reservations(held, orders)),
     )
     plate_dues = [earliest_due(served) for served in plate_served]
     plate_priority = [[o.id for o in served if o.priority] for served in plate_served]
@@ -3568,18 +4050,19 @@ async def order_forecast(
     free_at = {p.printer_id: _aware(p.free_at) or now for p in forecast.printers}
     part_ids = {p.id for p in product.parts}
     specs = part_specs(product)
-    arrivals = planner.stock_arrivals(pool, now)
+    # What the orders have is theirs (``kept``): the timing gives it to them as the sharing does.
+    arrivals = kept_arrivals(pool, await kept_stock(db, orders), now)
     jobs = await active_jobs(db, product.id)
-    for job in jobs:
+    keeping = kept_by_job(jobs, orders)
+    for job, kept in zip(jobs, keeping, strict=True):
         pieces = counted_pieces(job, part_ids)
         if job.status == "printing":
-            arrivals.append(
-                planner.Arrival(max(free_at.get(job.printer_id or 0, now), now), piece_printer(job), pieces)
-            )
+            at = max(free_at.get(job.printer_id or 0, now), now)
+            arrivals += job_arrivals(at, piece_printer(job), pieces, kept)
         elif job.queue_item_id in placed:
             p = placed[job.queue_item_id]
             ready = ready_after(p.end) if ready_after is not None else p.end
-            arrivals.append(planner.Arrival(max(ready, p.end), p.printer_id, pieces))
+            arrivals += job_arrivals(max(ready, p.end), p.printer_id, pieces, kept)
     ready_at = planner.ready_times(specs, needs_of(orders), arrivals, now)
     reasons: dict[int, str | None] = {order.id: None for order in orders}
     if all(ready_at.get(order.id) is not None for order in orders):
@@ -3607,6 +4090,7 @@ async def order_forecast(
         [job_pieces(job, part_ids) for job in queued],
         [job.for_order_id for job in queued],
         await stock_reservations(db, orders),
+        kept_by_job(queued, orders),
     )
     for order in orders:
         if ready_at.get(order.id) is not None:

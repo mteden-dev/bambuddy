@@ -11183,6 +11183,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Henüz yazıcı yok',
       alsoFor: 'Ayrıca: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Diğer siparişlerin parçalarını alır',
+        hint: 'Bunlar olmadan bu sipariş gönderim tarihini kaçırırdı veya öncelikli bir sipariştir. O siparişler bunun yerine yeni plakalar alır.',
+        from: '{{order}} siparişinden: {{parts}}',
+        plates: 'Şu anda {{order}} için basılıyor:',
+        none: '{{order}} için henüz kuyrukta bir şey yok.',
+      },
       byHand: 'Elle eklendi – olduğu gibi kalır.',
       moved: 'Elle taşındı – bu yazıcıda kalır.',
       pinned: 'Eşleşen parçalar tek yazıcıda basılır: seçim tüm seti taşır.',

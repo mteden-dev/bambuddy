@@ -11239,6 +11239,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: '尚未分配打印机',
       alsoFor: '同时用于：{{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: '使用了其他订单的零件',
+        hint: '没有它们，此订单会错过发货期限，或它是优先订单。那些订单改为获得新的打印板。',
+        from: '来自 {{order}}：{{parts}}',
+        plates: '正在为 {{order}} 打印：',
+        none: '{{order}} 暂无排队内容。',
+      },
       byHand: '手动加入 – 保持不变。',
       moved: '手动移动 – 留在这台打印机上。',
       pinned: '配套部件在同一台打印机上打印：选择会移动整套。',

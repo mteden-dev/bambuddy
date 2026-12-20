@@ -686,7 +686,7 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
         specs,
         coming,
         needs,
-        svc.merge_reservations(reserved, svc.job_reservations(jobs_rows, {o.id for o in open_rows})),
+        svc.merge_reservations(reserved, svc.job_reservations(jobs_rows, open_rows)),
     )
     unplanned = []
     for p in specs:
@@ -1180,7 +1180,7 @@ async def order_progress(db: AsyncSession, orders: list[ProductOrder], forecast=
             specs,
             coming,
             needs,
-            svc.merge_reservations(reserved, svc.job_reservations(queued, {o.id for o in open_rows})),
+            svc.merge_reservations(reserved, svc.job_reservations(queued, open_rows)),
         )
         estimates: dict = {}
         reasons: dict = {}
@@ -1273,6 +1273,71 @@ async def order_plates_out(db: AsyncSession, product_order_ids: set[int]) -> lis
                 orders=[tag.label for tag in entry.orders],
                 planned_seconds=times.get(job.id, (None, False))[0],
                 learned=times.get(job.id, (None, False))[1],
+            )
+        )
+    return result
+
+
+class TakenPartOut(BaseModel):
+    part_id: int
+    name: str
+    pieces: int
+
+
+class TakenFromOut(BaseModel):
+    """An open order whose pieces an order took (services/products.py, "what an order has"), and what
+    prints for it now instead."""
+
+    product_order_id: int
+    label: str
+    title: str
+    parts: list[TakenPartOut]
+    plates: list[OrderPlateOut]
+
+
+async def taken_from_out(db: AsyncSession, product_order_ids: set[int]) -> list[TakenFromOut]:
+    """What these (open) product orders took of what other open orders had, to make their due date or as
+    priority orders (``ProductOrder.kept``'s ``took``), with the plates printing for those orders now."""
+    if not product_order_ids:
+        return []
+    takers = (
+        await db.execute(
+            select(ProductOrder).where(ProductOrder.id.in_(product_order_ids), ProductOrder.status == "open")
+        )
+    ).scalars()
+    took: dict[int, dict[int, int]] = {}
+    for taker in takers:
+        for other, by_part in svc.took_of(taker).items():
+            into = took.setdefault(other, {})
+            for part_id, n in by_part.items():
+                into[part_id] = into.get(part_id, 0) + n
+    if not took:
+        return []
+    rows = list(
+        (
+            await db.execute(
+                select(ProductOrder)
+                .where(ProductOrder.id.in_(set(took)), ProductOrder.status == "open")
+                .order_by(ProductOrder.id)
+            )
+        ).scalars()
+    )
+    tags = await svc._order_tag_lookup(db, rows)
+    part_ids = {part_id for by_part in took.values() for part_id in by_part}
+    names = dict((await db.execute(select(ProductPart.id, ProductPart.name).where(ProductPart.id.in_(part_ids)))).all())
+    result = []
+    for row in rows:
+        tag = tags.get(row.id)
+        result.append(
+            TakenFromOut(
+                product_order_id=row.id,
+                label=tag.label if tag is not None else f"#{row.id}",
+                title=tag.title if tag is not None else f"#{row.id}",
+                parts=[
+                    TakenPartOut(part_id=part_id, name=names.get(part_id, f"#{part_id}"), pieces=n)
+                    for part_id, n in sorted(took[row.id].items())
+                ],
+                plates=await order_plates_out(db, {row.id}),
             )
         )
     return result
@@ -1531,6 +1596,14 @@ async def manual_order_plates(order_id: int, db: AsyncSession = Depends(get_db, 
     if order.status != "open":
         return []
     return await order_plates_out(db, {order.id})
+
+
+@router.get("/orders/{order_id}/taken", response_model=list[TakenFromOut])
+async def manual_order_taken(order_id: int, db: AsyncSession = Depends(get_db, scope="function"), _=ReadAccess):
+    """What an order entered by hand took of what other open orders had (it would be late without it, or
+    it is a priority order), and what prints for them now, as ``GET /base-sync/orders/{id}/taken``."""
+    order = await _get_order(db, order_id)
+    return await taken_from_out(db, {order.id})
 
 
 # --- cancelling an order's print in the queue ---------------------------------------------

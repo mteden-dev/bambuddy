@@ -92,6 +92,12 @@ for trays) are the same nudge for every plate of the file, in every plan: each
 such plate off those printers costs its margin (``_fixed_cost``), so moving it
 there or away has to pay for itself.
 
+What an order has already (services/products.py, "what an order has") is
+its own: ``allocate``'s ``kept`` and ``Arrival.kept_for``, which
+``ready_times`` honours. The plan's own search counts the stock and the
+prints under way as shared in order (the totals are the same); the caller
+times the plan it keeps with what the orders have.
+
 A *priority* order (``OrderNeed.priority``, marked by someone: "this one
 first") comes first in ``PlanInputs.orders`` (the caller sorts it there), so it
 takes the stock and the first pieces made, and its wait counts
@@ -230,7 +236,15 @@ class OrderNeed:
     # The product it wants (``PartSpec.product_id``), when several are planned together.
     product_id: int = 0
     # Marked priority: first in the orders, its wait counts ``PRIORITY_WEIGHT`` times.
+    # It may take the pieces later orders keep (``allocate``'s ``kept``).
     priority: bool = False
+    # It may take the pieces later orders keep too: without them it would miss
+    # its due date (services/products.py decides, "what an order has").
+    takes_kept: bool = False
+
+    @property
+    def may_take_kept(self) -> bool:
+        return self.priority or self.takes_kept
 
 
 @dataclass(frozen=True)
@@ -242,6 +256,9 @@ class Arrival:
     pieces: Pieces
     # Already finished (stock): no finishing time on top.
     finished: bool = False
+    # The order that keeps these pieces (``allocate``'s ``kept``): they are its
+    # own once there, as ``ready_times`` counts them.
+    kept_for: int | None = None
 
 
 @dataclass
@@ -255,6 +272,13 @@ class Allocation:
     taken: dict[int, Pool]
     # What no order took.
     left: Pool
+    # order id -> the pieces reserved or kept for an order short of whole
+    # products that it could not use: still its own (counted for it first),
+    # in neither ``taken`` nor ``left``.
+    held: dict[int, Pool] = field(default_factory=dict)
+    # order id -> order id -> part id -> pieces: what an order that may take
+    # kept pieces took of what a later order kept.
+    took: dict[int, dict[int, dict[int, int]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -517,6 +541,7 @@ def allocate(
     pool: Pool,
     orders: Sequence[OrderNeed],
     reserved: Mapping[int, Pool] | None = None,
+    kept: Mapping[int, Pool] | None = None,
 ) -> Allocation:
     """Give the pieces in ``pool`` to ``orders``, in order, as complete products.
 
@@ -532,31 +557,53 @@ def allocate(
     left just before its turn, so what it does not need goes on to the orders
     after it. Pieces kept for an order not in ``orders`` go to none of them.
     A reservation takes no more than ``pool`` holds there.
+
+    ``kept``: order id -> pieces of ``pool`` an order has already (they were
+    its own before a later order came in: services/products.py, "what an
+    order has"), set aside the same way, after the reservations. An order
+    that may take them (``OrderNeed.may_take_kept``: priority, or late
+    without them) borrows the pieces the orders after it keep once what is
+    free does not complete it: it uses the free pieces first, and what it
+    takes of the kept ones the last order loses first.
+
+    An order short of whole products holds on to the reserved and kept pieces
+    it could not use, as far as it still needs them (``Allocation.held``,
+    counted for it first): only what it does not need goes on.
     """
     left = _copy(pool)
     matched = [p for p in parts if p.matched]
     loose = [p for p in parts if not p.matched]
+    part_ids = {p.id for p in parts}
+    rank = {o.id: i for i, o in enumerate(orders)}
     units: dict[int, int] = {}
     taken: dict[int, Pool] = {}
-    kept: dict[int, Pool] = {}
-    if reserved:
-        part_ids = {p.id for p in parts}
-        rank = {o.id: i for i, o in enumerate(orders)}
-        for order_id in sorted(reserved, key=lambda oid: (rank.get(oid, len(rank)), oid)):
-            for part_id, by_printer in reserved[order_id].items():
+    held: dict[int, Pool] = {}
+    took_from: dict[int, dict[int, dict[int, int]]] = {}
+    # order id -> its reserved and kept pieces, out of ``left`` until its turn;
+    # ``lendable``: its kept ones, which an earlier order that may take them borrows.
+    own: dict[int, Pool] = {}
+    lendable: dict[int, Pool] = {}
+
+    def set_aside(source: Mapping[int, Pool], lend: bool) -> None:
+        for order_id in sorted(source, key=lambda oid: (rank.get(oid, len(rank)), oid)):
+            for part_id, by_printer in source[order_id].items():
                 if part_id not in part_ids:
                     continue
                 for printer_id, n in by_printer.items():
                     k = min(n, max(0, left.get(part_id, {}).get(printer_id, 0)))
                     if k > 0:
-                        _take(left, kept.setdefault(order_id, {}), part_id, printer_id, k)
-    for order in orders:
-        for part_id, by_printer in kept.get(order.id, {}).items():
-            for printer_id, n in by_printer.items():
-                pool_add(left, printer_id, ((part_id, n),))
+                        _take(left, own.setdefault(order_id, {}), part_id, printer_id, k)
+                        if lend:
+                            pool_add(lendable.setdefault(order_id, {}), printer_id, ((part_id, k),))
+
+    if reserved:
+        set_aside(reserved, False)
+    if kept:
+        set_aside(kept, True)
+
+    def take_units(took: Pool, wanted: int) -> int:
         got = 0
-        took: Pool = {}
-        while got < order.units:
+        while got < wanted:
             if any(_total(left, p.id) < p.per_unit for p in loose):
                 break
             if matched:
@@ -586,6 +633,56 @@ def allocate(
                     printer_id = max((r for r, n in holding.items() if n > 0), key=lambda r: (holding[r], -r))
                     _take(left, took, p.id, printer_id, 1)
             got += 1
+        return got
+
+    for index, order in enumerate(orders):
+        mine = own.pop(order.id, {})
+        lendable.pop(order.id, None)
+        for part_id, by_printer in mine.items():
+            for printer_id, n in by_printer.items():
+                pool_add(left, printer_id, ((part_id, n),))
+        took: Pool = {}
+        got = take_units(took, order.units)
+        if got < order.units and order.may_take_kept:
+            lenders = [o.id for o in orders[index + 1 :] if lendable.get(o.id)]
+            lent: dict[int, Pool] = {}
+            for lender in lenders:
+                for part_id, by_printer in lendable.pop(lender).items():
+                    for printer_id, n in by_printer.items():
+                        _take(own[lender], left, part_id, printer_id, n)
+                        pool_add(lent.setdefault(lender, {}), printer_id, ((part_id, n),))
+            if lent:
+                got += take_units(took, order.units - got)
+                # Per printer, what is left there of the lent pieces goes back, the earliest
+                # lender first (the free pieces count as taken first).
+                lent_total: Pool = {}
+                for by_part in lent.values():
+                    for part_id, by_printer in by_part.items():
+                        for printer_id, n in by_printer.items():
+                            pool_add(lent_total, printer_id, ((part_id, n),))
+                for part_id, by_printer in lent_total.items():
+                    for printer_id, n in by_printer.items():
+                        back = min(n, max(0, left.get(part_id, {}).get(printer_id, 0)))
+                        for lender in lenders:
+                            there = lent.get(lender, {}).get(part_id, {}).get(printer_id, 0)
+                            k = min(back, there)
+                            if k > 0:
+                                _take(left, own.setdefault(lender, {}), part_id, printer_id, k)
+                                pool_add(lendable.setdefault(lender, {}), printer_id, ((part_id, k),))
+                                back -= k
+                            if there > k:
+                                lost = took_from.setdefault(order.id, {}).setdefault(lender, {})
+                                lost[part_id] = lost.get(part_id, 0) + there - k
+        if got < order.units and mine:
+            # Short of whole products: its own pieces it could not use stay its own, as far as it needs them.
+            for part_id, by_printer in mine.items():
+                need = (order.units - got) * next((p.per_unit for p in parts if p.id == part_id), 0)
+                for printer_id, n in by_printer.items():
+                    used = min(n, took.get(part_id, {}).get(printer_id, 0))
+                    k = min(n - used, need, max(0, left.get(part_id, {}).get(printer_id, 0)))
+                    if k > 0:
+                        _take(left, held.setdefault(order.id, {}), part_id, printer_id, k)
+                        need -= k
         units[order.id] = got
         taken[order.id] = took
 
@@ -593,13 +690,16 @@ def allocate(
     pieces: dict[int, dict[int, int]] = {}
     for order in orders:
         counted = {}
+        mine = held.get(order.id, {})
         for p in parts:
             done = units[order.id] * p.per_unit
-            more = min(rest[p.id], (order.units - units[order.id]) * p.per_unit)
+            short = (order.units - units[order.id]) * p.per_unit
+            own_n = min(short, _total(mine, p.id))
+            more = min(rest[p.id], short - own_n)
             rest[p.id] -= more
-            counted[p.id] = done + more
+            counted[p.id] = done + own_n + more
         pieces[order.id] = counted
-    return Allocation(units=units, pieces=pieces, taken=taken, left=left)
+    return Allocation(units=units, pieces=pieces, taken=taken, left=left, held=held, took=took_from)
 
 
 def complete_units(parts: Sequence[PartSpec], pool: Pool) -> int:
@@ -629,14 +729,55 @@ def ready_times(
     Orders take whole products in order, so order k is complete once the pool
     makes as many products as orders 1..k of its product want together. A
     printed piece counts once its part's finishing time has passed too.
+    Pieces an order keeps (``Arrival.kept_for``) are its own once there, as
+    ``allocate`` gives them out (``_ready_kept``).
     """
     finish = {p.id: timedelta(seconds=p.finish_s) for p in parts}
-    events: list[tuple[datetime, int, int, int]] = []
+    events: list[tuple[datetime, int, int, int, int | None]] = []
     for arrival in arrivals:
         for part_id, n in arrival.pieces:
             delay = timedelta(0) if arrival.finished else finish.get(part_id, timedelta(0))
-            events.append((arrival.at + delay, arrival.printer_id, part_id, n))
-    return _ready_from_events(parts, orders, events, now)
+            events.append((arrival.at + delay, arrival.printer_id, part_id, n, arrival.kept_for))
+    if any(event[4] is not None for event in events):
+        return _ready_kept(parts, orders, events, now)
+    return _ready_from_events(parts, orders, [event[:4] for event in events], now)
+
+
+def _ready_kept(
+    parts: Sequence[PartSpec],
+    orders: Sequence[OrderNeed],
+    events: list[tuple[datetime, int, int, int, int | None]],
+    now: datetime,
+) -> dict[int, datetime | None]:
+    """``ready_times`` when orders keep pieces: ``allocate`` (with ``kept``) at each moment pieces come.
+
+    An order is ready the first moment it has all its products; with kept
+    pieces a later order may be ready before an earlier one (it does not wait
+    for what the earlier one keeps).
+    """
+    ready: dict[int, datetime | None] = {o.id: None for o in orders}
+    owner = {p.id: p.product_id for p in parts}
+    for product_parts, product_orders in by_product(parts, orders):
+        if not product_orders:
+            continue
+        key = (product_parts or product_orders)[0].product_id
+        mine = sorted((e for e in events if owner.get(e[2]) == key), key=lambda e: e[0])
+        pool: Pool = {}
+        kept: dict[int, Pool] = {}
+        i = 0
+        while i < len(mine) and any(ready[o.id] is None for o in product_orders):
+            at = mine[i][0]
+            while i < len(mine) and mine[i][0] == at:
+                _, printer_id, part_id, n, kept_for = mine[i]
+                pool_add(pool, printer_id, ((part_id, n),))
+                if kept_for is not None:
+                    pool_add(kept.setdefault(kept_for, {}), printer_id, ((part_id, n),))
+                i += 1
+            allocation = allocate(product_parts, pool, product_orders, kept=kept)
+            for order in product_orders:
+                if ready[order.id] is None and allocation.units[order.id] >= order.units:
+                    ready[order.id] = max(at, now)
+    return ready
 
 
 def _ready_from_events(

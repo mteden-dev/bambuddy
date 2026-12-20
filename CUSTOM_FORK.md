@@ -657,7 +657,23 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     strona ostrzega, że kolejka może nie trzymać kolejności z planu. **Stan części** jest liczony
     na drukarkę (zakończone zadania + korekty − to, co zabrały zrealizowane zamówienia);
     zamówienia biorą z niego po kolei (termin, potem kolejność), a zamówienie z kompletem części
-    samo się zamyka. **Półka** (`custom_product_shelf`, „the shelf” w `services/products.py`):
+    samo się zamyka. **Co zamówienie już ma** (`ProductOrder.kept`, „what an order has” w
+    `services/products.py`): późniejsze zamówienie nie zabiera wcześniejszemu części, które ono już
+    ma, czyli wydrukowanych dla niego, oznaczonych „Mam już” i drukujących się dla niego teraz;
+    dostaje nowe płyty, a te dalej idą według terminów. Zapis powstaje tuż przed każdym nowym
+    zamówieniem produktu (`shelve_free`) i przy każdym planie (`settle_kept`). Liczy się wszędzie,
+    gdzie zamówienia dzielą części (`stock_reservations`, `job_reservations`, etykiety przez
+    `kept_by_job`, prognoza gotowości), a zamówieniu, któremu brakuje kompletu, nikt tych części nie
+    zabiera. Wyjątki ustala plan: bierze je zamówienie z priorytetem oraz takie, które bez nich nie
+    zdąży na termin, a z nimi będzie gotowe wcześniej (`kept_takers`; w śladzie `takes_kept`
+    i `took` przy zamówieniu w `planner.plan`). Plan drukuje je wtedy od nowa dla tamtego
+    zamówienia, a okno „Zaplanowane płyty” (też potwierdzenie „Drukuj”) pokazuje, komu i co
+    zabrano oraz co drukuje się teraz dla tamtych (`GET /base-sync/orders/{id}/taken`,
+    `GET /products/orders/{id}/taken`). „Anuluj druk” oddaje zabrane części. Bez tego 19.12.2026
+    zamówienie z Allegro (termin za dwa dni) zabrało starszemu zamówieniu ze sklepu (bez terminu)
+    gotowy Bottom, Traye i drukujący się Top, więc okno pokazało jedną płytę, a zamówienie ze sklepu
+    czekało na nowy komplet.
+    **Półka** (`custom_product_shelf`, „the shelf” w `services/products.py`):
     zamówienie samo bierze ze stanu tylko to, co plan wydrukował dla otwartych zamówień, i to, co
     ktoś oznaczył dla niego jako „Mam już”; reszta stanu leży na półce i nic nie bierze jej samo
     (bez ustawienia). Na półkę trafia: to, czego żadne otwarte zamówienie nie liczy, tuż przed

@@ -122,8 +122,9 @@ class ProductOrder(Base):
     """An order for some of a product.
 
     Open orders share the parts in stock in order (priority orders first, then
-    due date, then when they came in). An order is done once its parts are all
-    there; ``consumed``
+    due date, then when they came in), except what an order has already
+    (``kept``), which no order that came in later takes. An order is done once
+    its parts are all there; ``consumed``
     then records which pieces it took (part id -> printer id -> pieces, both
     as strings, printer "0" for pieces of unknown origin), and they leave the
     stock.
@@ -154,6 +155,13 @@ class ProductOrder(Base):
     # ``hold``): planned like any other, but no job printing for it may start
     # (``ProductJob.awaiting_confirm``) until the Print is confirmed.
     awaiting_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # What an open order has (services/products.py, "what an order has"), so an
+    # order that comes in later does not take it: ``stock`` (part id -> printer
+    # id -> pieces) and ``jobs`` (job id -> part id -> pieces of a print under
+    # way, in stock once it finishes), all keys strings. ``took`` (order id ->
+    # part id -> pieces) says what it took of what other orders had, to make
+    # its due date or as a priority order. None: nothing yet.
+    kept: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class ProductJob(Base):

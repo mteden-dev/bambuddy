@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowRightLeft, ImageOff, Loader2, Printer, Scissors, X } from 'lucide-react';
 import { api } from '../../api/client';
-import type { BaseOrder, BaseOrderPlate, BaseOrderPlateFilament } from '../../api/client';
+import type { BaseOrder, BaseOrderPlate, BaseOrderPlateFilament, OrderTakenFrom } from '../../api/client';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { useToast } from '../../contexts/ToastContext';
@@ -82,6 +82,83 @@ function FilamentLine({ filament }: { filament: BaseOrderPlateFilament }) {
   );
 }
 
+/** Where and when a plate prints: "printing on X until …", "X · start–end", or no printer yet. */
+function plateWhere(
+  plate: BaseOrderPlate,
+  t: ReturnType<typeof useTranslation>['t'],
+  timeFormat: TimeFormat,
+): string {
+  const nameOf = (id: number | null) =>
+    id == null ? '' : (plate.printers.find((p) => p.id === id)?.name ?? (id === plate.printer_id ? plate.printer_name : null) ?? `#${id}`);
+  const printer = plate.printer_name ?? nameOf(plate.printer_id);
+  return plate.status === 'printing'
+    ? t('baseSync.plates.printing', { printer, time: when(plate.end, timeFormat) })
+    : plate.start && printer
+      ? t('baseSync.plates.planned', {
+          printer,
+          start: when(plate.start, timeFormat),
+          end: when(plate.end, timeFormat),
+        })
+      : printer || t('baseSync.plates.noPrinter');
+}
+
+/**
+ * Fork (products): what this order took of what other orders had (it would miss its ship-by date
+ * without it, or it is a priority order), and the plates printing for those orders now instead, so
+ * the dialog shows everything a Print changes, not only this order's plates.
+ */
+function TakenSection({ taken, timeFormat }: { taken: OrderTakenFrom[]; timeFormat: TimeFormat }) {
+  const { t } = useTranslation();
+  return (
+    <section
+      aria-labelledby="order-taken-title"
+      className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 space-y-3"
+      data-testid="order-taken"
+    >
+      <div className="space-y-1">
+        <h4
+          id="order-taken-title"
+          className="flex items-center gap-1.5 text-sm font-medium text-amber-600 dark:text-amber-300"
+        >
+          <ArrowRightLeft aria-hidden="true" className="w-4 h-4 shrink-0" />
+          {t('baseSync.plates.taken.title')}
+        </h4>
+        <p className="text-xs text-bambu-gray-light">{t('baseSync.plates.taken.hint')}</p>
+      </div>
+      <ul className="space-y-3">
+        {taken.map((entry) => (
+          <li key={entry.product_order_id} className="space-y-1" title={entry.title}>
+            <div className="text-sm text-white break-words">
+              {t('baseSync.plates.taken.from', {
+                order: entry.label,
+                parts: entry.parts.map((p) => `${p.name} ×${p.pieces}`).join(', '),
+              })}
+            </div>
+            {entry.plates.length > 0 ? (
+              <>
+                <div className="text-xs text-bambu-gray">{t('baseSync.plates.taken.plates', { order: entry.label })}</div>
+                <ul className="space-y-1">
+                  {entry.plates.map((plate) => (
+                    <li key={plate.job_id} className="flex items-start gap-1.5 text-xs text-bambu-gray-light">
+                      <Printer aria-hidden="true" className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                      <span className="min-w-0 break-words">
+                        <span className="text-white">{shortName(plate.filename)}</span> ·{' '}
+                        {plateWhere(plate, t, timeFormat)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className="text-xs text-bambu-gray">{t('baseSync.plates.taken.none', { order: entry.label })}</div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 interface PlateCardProps {
   plate: BaseOrderPlate;
   orderLabel: string;
@@ -103,16 +180,7 @@ function PlateCard({ plate, orderLabel, canAct, saving, savingThis, timeFormat, 
   const nameOf = (id: number | null) =>
     id == null ? '' : (plate.printers.find((p) => p.id === id)?.name ?? (id === plate.printer_id ? plate.printer_name : null) ?? `#${id}`);
   const printer = plate.printer_name ?? nameOf(plate.printer_id);
-  const where =
-    plate.status === 'printing'
-      ? t('baseSync.plates.printing', { printer, time: when(plate.end, timeFormat) })
-      : plate.start && printer
-        ? t('baseSync.plates.planned', {
-            printer,
-            start: when(plate.start, timeFormat),
-            end: when(plate.end, timeFormat),
-          })
-        : printer || t('baseSync.plates.noPrinter');
+  const where = plateWhere(plate, t, timeFormat);
   const others = plate.orders.filter((label) => label !== orderLabel);
   const overruled =
     plate.preferred_printer_id != null && plate.overruled
@@ -274,6 +342,12 @@ export function OrderPlatesModal({
     queryFn: () => (manualId != null ? api.getManualOrderPlates(manualId) : api.getBaseOrderPlates(baseId as number)),
     refetchInterval: 60_000,
   });
+  // Fork: what the order took of what other orders had, and what prints for them now.
+  const taken = useQuery({
+    queryKey: manualId != null ? ['products', 'manual-orders', 'taken', manualId] : ['base-sync', 'taken', baseId],
+    queryFn: () => (manualId != null ? api.getManualOrderTaken(manualId) : api.getBaseOrderTaken(baseId as number)),
+    refetchInterval: 60_000,
+  });
   // Fork: the plate being moved to another printer, or split into smaller plates (its queue job).
   const [moving, setMoving] = useState<number | null>(null);
   const [splitting, setSplitting] = useState<number | null>(null);
@@ -383,6 +457,7 @@ export function OrderPlatesModal({
               ))}
             </ul>
           )}
+          {!!taken.data?.length && <TakenSection taken={taken.data} timeFormat={timeFormat} />}
         </div>
 
         {/* A sheet on a touch phone: a fixed bottom padding keeps the button off the home-indicator

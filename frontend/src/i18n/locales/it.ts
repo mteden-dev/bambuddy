@@ -11241,6 +11241,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Ancora nessuna stampante',
       alsoFor: 'Anche per: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Prende pezzi di altri ordini',
+        hint: 'Senza di essi questo ordine mancherebbe la data di spedizione, oppure è prioritario. Quegli ordini ricevono invece nuovi piatti.',
+        from: 'Da {{order}}: {{parts}}',
+        plates: 'In stampa ora per {{order}}:',
+        none: 'Nulla in coda per {{order}} per ora.',
+      },
       byHand: 'Aggiunto a mano: resta com’è.',
       moved: 'Spostato a mano: resta su questa stampante.',
       pinned: 'Le parti abbinate si stampano su una sola stampante: la scelta sposta tutto il set.',

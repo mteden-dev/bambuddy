@@ -11471,6 +11471,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Jeszcze bez drukarki',
       alsoFor: 'Też dla: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Bierze części innych zamówień',
+        hint: 'Bez nich to zamówienie nie zdąży na termin wysyłki albo ma priorytet. Tamte zamówienia dostają w zamian nowe płyty.',
+        from: 'Od {{order}}: {{parts}}',
+        plates: 'Dla {{order}} drukuje się teraz:',
+        none: 'Dla {{order}} nic jeszcze nie czeka w kolejce.',
+      },
       byHand: 'Dodana ręcznie – zostaje jak jest.',
       moved: 'Przesunięta ręcznie – zostaje na tej drukarce.',
       pinned: 'Części dopasowane drukują się na jednej drukarce: wybór przenosi cały komplet.',

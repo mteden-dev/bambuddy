@@ -11264,6 +11264,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Aún sin impresora',
       alsoFor: 'También para: {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Toma piezas de otros pedidos',
+        hint: 'Sin ellas este pedido no llegaría a su fecha de envío, o es prioritario. Esos pedidos reciben placas nuevas a cambio.',
+        from: 'De {{order}}: {{parts}}',
+        plates: 'Imprimiendo ahora para {{order}}:',
+        none: 'Aún no hay nada en cola para {{order}}.',
+      },
       byHand: 'Añadida a mano: se queda como está.',
       moved: 'Movida a mano: se queda en esta impresora.',
       pinned: 'Las piezas emparejadas se imprimen en una impresora: la elección mueve el juego completo.',

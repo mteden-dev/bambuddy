@@ -19,9 +19,11 @@ from backend.app.api.routes.products import (
     AlsoReplanned,
     OrderPlateOut,
     ProductProgress,
+    TakenFromOut,
     also_replanned,
     order_plates_out,
     order_progress,
+    taken_from_out,
 )
 from backend.app.core.auth import RequirePermissionIfAuthEnabled, require_ownership_permission
 from backend.app.core.database import get_db
@@ -1125,6 +1127,23 @@ async def order_plates(order_id: int, db: AsyncSession = Depends(get_db, scope="
     return await order_plates_out(db, product_orders)
 
 
+@router.get("/orders/{order_id}/taken", response_model=list[TakenFromOut])
+async def order_taken(order_id: int, db: AsyncSession = Depends(get_db, scope="function"), _=ReadAccess):
+    """What an order took of what other open orders had, and what prints for them now instead.
+
+    Normally an order never takes what another has already (pieces printed or
+    printing for it, or marked as had): a later order gets new plates. One
+    that would miss its ship-by date without them, and is ready sooner with
+    them, takes them, and so does a priority order; the plan prints them again
+    for the orders they came from. Each entry is such an order: what was taken
+    from it, and the plates (``GET .../plates`` form) printing for it now.
+    The Print's confirmation shows it beside the order's own plates.
+    """
+    await _get_order(db, order_id)
+    product_orders = {po.id for po in await svc.product_orders_of(db, order_id) if po.status == "open"}
+    return await taken_from_out(db, product_orders)
+
+
 class SkipIn(BaseModel):
     # Its done product orders too: what was printed for it goes back to stock
     # (the boxes are on the shelf), for the next orders of the product.
@@ -1256,7 +1275,7 @@ async def _withdraw_preview(db: AsyncSession, row: BaseOrder, return_done: bool)
             needs = product_service.needs_of(open_rows)
             reserved = product_service.merge_reservations(
                 await product_service.stock_reservations(db, open_rows),
-                product_service.job_reservations(queued, {o.id for o in open_rows}),
+                product_service.job_reservations(queued, open_rows),
             )
             taken = planner.allocate(specs, coming, needs, reserved)
             for spec in specs:

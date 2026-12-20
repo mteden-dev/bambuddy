@@ -11242,6 +11242,14 @@ export default {
       planned: '{{printer}} · {{start}}–{{end}}',
       noPrinter: 'Pas encore d’imprimante',
       alsoFor: 'Aussi pour : {{orders}}',
+      // Fork (products): what an order took of what other orders had (services/products.py).
+      taken: {
+        title: 'Prend des pièces d\'autres commandes',
+        hint: 'Sans elles, cette commande manquerait sa date d\'expédition, ou elle est prioritaire. Ces commandes reçoivent de nouveaux plateaux à la place.',
+        from: 'De {{order}} : {{parts}}',
+        plates: 'En impression pour {{order}} :',
+        none: 'Rien n\'est encore en file pour {{order}}.',
+      },
       byHand: 'Ajouté à la main : il reste tel quel.',
       moved: 'Déplacé à la main : il reste sur cette imprimante.',
       pinned: 'Les pièces appariées s’impriment sur une seule imprimante : le choix déplace tout le jeu.',
