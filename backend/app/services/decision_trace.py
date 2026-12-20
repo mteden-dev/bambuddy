@@ -1019,6 +1019,7 @@ def planner_plan(
             preference_min=round(result.preference_s / 60) if result.preference_s else None,
             short=result.short or None,
             extra=result.extra or None,
+            abandoned=getattr(result, "abandoned", None) or None,
             skipped_plates=list(skipped) or None,
             printers=[{"id": p.id, "model": p.model, "free_at": _when(p.free_at)} for p in inputs.printers],
             orders=[

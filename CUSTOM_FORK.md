@@ -482,7 +482,15 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     (koniec wydruku przesunięty do zdjęcia płyty), spóźnienie wobec terminu ×4, **koszt płyty**
     w minutach (przycisk Planowanie, domyślnie 15) i nadwyżka (dozwolona, trafia na stan). Dwa
     zamówienia złożone przed startem druku mogą więc dostać większe płyty, a wieczorem drukarka
-    bierze jedną większą płytę zamiast czekać do rana. Gdy produkt ma płytę z kilkoma częściami
+    bierze jedną większą płytę zamiast czekać do rana.
+    **Zaczęty komplet kończy się na swojej drukarce**: dół na stanie albo drukujący się na drukarce
+    bez swojej góry dostaje górę na tej drukarce, nawet gdy nowy komplet na innej byłby gotowy
+    szybciej. Plan, który zamiast tego drukuje zamówieniu cały nowy komplet gdzie indziej (dół
+    zostaje bez pary), wygrywa tylko wtedy, gdy każdy plan kończący komplet spóźnia zamówienia
+    względem terminu bardziej (o ponad minutę); nigdy tylko po to, żeby któreś zamówienie było
+    gotowe wcześniej (przypadek z 2026-12-20: dół pudełka wydrukowany na jednej drukarce został
+    bez góry, bo nowy komplet na innej dla zamówienia bez terminu był gotowy 3 h szybciej). Porzucona sztuka liczy się w koszcie jak nadwyżka,
+    a ślad planera ma ją w fakcie `abandoned` (część → sztuki). Gdy produkt ma płytę z kilkoma częściami
     (np. dół, góra i tray razem), każdy wariant jest liczony na trzy sposoby: paczka na
     najtańszych płytach dla swoich części, paczka obejmująca całe produkty (płyta „wszystko” liczy
     się za wszystkie części, a nie jako dół+góra z odpadem) i paczka tylko na płytach z jej

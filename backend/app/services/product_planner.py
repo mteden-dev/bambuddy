@@ -33,7 +33,8 @@ The planner:
 3. scores each plan and keeps the cheapest: how long until each order can be
    picked up (its last print's end, moved to when someone clears the plate),
    lateness against due dates, a cost per plate, and pieces made beyond the
-   orders;
+   orders (a set begun left waiting counts as one, below); of the plans that
+   leave the fewest sets begun waiting, unless those make orders late;
 4. improves the cheapest few plans by local search scored by that same cost
    (``_improve``), because step 2 chooses plates by print time and never sees
    the clock: a printer free at night is better off with one long plate that
@@ -44,6 +45,16 @@ The planner:
    plate printing no matched part moved to another printer. Every candidate
    is re-timed and re-scored in full and taken only when cheaper; the
    search is bounded (``IMPROVE_*``).
+
+A *set begun* (a base in stock or printing on a printer, its lid not printed
+yet) is finished on its printer. A plan that prints the order a whole new set
+elsewhere instead leaves the base waiting with nothing to go with it: such a
+plan is taken only when every plan that finishes the set makes the orders
+later past their due dates (``LATENESS_TOLERANCE_S``), never to have an order
+without one, or not late either way, ready sooner. Among plans leaving as many
+waiting, each piece left waiting costs as a piece made beyond the orders
+(``Plan.abandoned`` names them). The improvement pass never leaves more
+waiting than the plan it improves.
 
 A plate may fail (``PlateOption.risk``, the chance of it, from the caller):
 its print time and plate cost then count ``1 + risk`` times, in choosing a
@@ -115,8 +126,13 @@ LATE_WEIGHT = 4.0
 PRIORITY_WEIGHT = 10.0
 # Stands in for the wait of an order no printer can finish.
 NEVER = timedelta(days=30)
-# A piece made beyond the orders costs this share of its print time.
+# A piece made beyond the orders costs this share of its print time. A piece
+# of a set begun that a plan leaves waiting counts as one (another is printed
+# in its place).
 EXTRA_PIECE_WEIGHT = 0.25
+# Plans whose orders are late by no more than this much more count as late
+# alike when one that leaves a set begun waiting is weighed (``plan``).
+LATENESS_TOLERANCE_S = 60
 # Caps tried per printer model, up to the products wanted.
 CAP_STEPS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64)
 # Every cap combination is tried up to this many, each built twice; above it
@@ -325,6 +341,13 @@ class Plan:
     alternatives: dict[str, float] = field(default_factory=dict)
     # The part of ``cost`` that is overruled preferences.
     preference_s: float = 0.0
+    # part id -> pieces of sets begun on a printer (in stock or printing there)
+    # that the plan leaves without the rest of their set ("a set begun").
+    abandoned: dict[int, int] = field(default_factory=dict)
+
+    @property
+    def abandoned_pieces(self) -> int:
+        return sum(self.abandoned.values())
 
 
 @dataclass
@@ -459,6 +482,31 @@ def _matched_units(pool: Pool, matched: Sequence[PartSpec]) -> int:
             _take_completed(work, {}, matched, printer_id)
             units += 1
     return units + _sets(work, matched, UNKNOWN_PRINTER)
+
+
+def _unpaired(pool: Pool, matched: Sequence[PartSpec]) -> Pool:
+    """The matched pieces on known printers in no whole set: part id -> printer id -> pieces.
+
+    What is left on each printer after its own sets and the sets pieces of no
+    known printer complete, in ``_matched_units``' order (a lid whose base failed).
+    """
+    work = {m.id: {r: n for r, n in pool.get(m.id, {}).items() if n > 0} for m in matched}
+    known = _known_printers_holding(work, matched)
+    for printer_id in known:
+        sets = _sets(work, matched, printer_id)
+        if sets:
+            for m in matched:
+                work[m.id][printer_id] -= sets * m.per_unit
+    for printer_id in known:
+        while _completes(work, matched, printer_id):
+            _take_completed(work, {}, matched, printer_id)
+    result: Pool = {}
+    for m in matched:
+        for printer_id in known:
+            n = work[m.id].get(printer_id, 0)
+            if n > 0:
+                pool_add(result, printer_id, ((m.id, n),))
+    return result
 
 
 # --- sharing the stock between orders ------------------------------------------
@@ -830,11 +878,13 @@ def _peel(
 
 
 class _Covers:
-    """``_cheapest_cover`` per printer's usable plates, remembered across plans."""
+    """``_cheapest_cover`` per printer's usable plates, remembered across plans
+    (and the sets begun, ``_Begun``, worked out once for them all)."""
 
     def __init__(self, inputs: PlanInputs, matched_ids: frozenset[int]):
         self._inputs = inputs
         self._matched_ids = matched_ids
+        self.begun = _Begun.of(inputs)
         self._usable: dict[tuple[int, bool], tuple[tuple[PlateOption, ...], tuple[int, ...]]] = {}
         self._memo: dict[tuple, tuple[PlateOption, ...] | None] = {}
         self._alternatives: dict[tuple, list[tuple[PlateOption, ...]]] = {}
@@ -1028,6 +1078,41 @@ def _have(inputs: PlanInputs) -> Pool:
     return have
 
 
+@dataclass(frozen=True)
+class _Begun:
+    """The sets begun before the plan: matched pieces in stock or printing on a printer, in no whole set.
+
+    A plan that leaves one without the rest of its set prints the piece again
+    elsewhere and leaves it waiting (a base printed for a lid that now prints
+    with a new base on another printer): ``left_waiting`` counts those pieces.
+    """
+
+    matched: tuple[PartSpec, ...]
+    have: Pool
+    pieces: Pool
+
+    @classmethod
+    def of(cls, inputs: PlanInputs) -> _Begun:
+        matched = tuple(p for p in inputs.parts if p.matched)
+        have = _have(inputs)
+        return cls(matched, have, _unpaired(have, matched) if matched else {})
+
+    def left_waiting(self, plates: Iterable[PlannedPlate]) -> dict[int, int]:
+        """Part id -> pieces of the sets begun that are still in no whole set once ``plates`` are printed."""
+        if not self.pieces:
+            return {}
+        pool = _copy(self.have)
+        for planned in plates:
+            pool_add(pool, planned.printer_id, planned.option.pieces)
+        after = _unpaired(pool, self.matched)
+        waiting: dict[int, int] = {}
+        for part_id, by_printer in self.pieces.items():
+            n = sum(min(k, after.get(part_id, {}).get(printer_id, 0)) for printer_id, k in by_printer.items())
+            if n > 0:
+                waiting[part_id] = n
+        return waiting
+
+
 def _to_make(inputs: PlanInputs, have: Pool) -> dict[int, int]:
     """Part id -> pieces the orders still need printed (matched parts as whole sets), per product."""
     to_make: dict[int, int] = {}
@@ -1099,13 +1184,20 @@ def _prefer_margin_s(inputs: PlanInputs, chosen: Sequence[PlateOption]) -> float
 
 
 def _fixed_cost(
-    inputs: PlanInputs, plates: Sequence[PlannedPlate], to_make: Mapping[int, int], piece_time: Mapping[int, float]
-) -> tuple[float, dict[int, int]]:
-    """The cost of a plan that does not depend on time (someone's preferences aside), and its extra pieces.
+    inputs: PlanInputs,
+    plates: Sequence[PlannedPlate],
+    to_make: Mapping[int, int],
+    piece_time: Mapping[int, float],
+    begun: _Begun,
+) -> tuple[float, dict[int, int], dict[int, int]]:
+    """The cost of a plan that does not depend on time (someone's preferences aside),
+    its extra pieces, and the pieces of sets begun it leaves waiting.
 
-    A cost per plate, pieces made beyond the orders, the print time and plate
-    cost a failing plate is expected to waste (``risk`` of them), and the margin
-    of each plate off the printers its printer tags give priority (``prefer``).
+    A cost per plate, pieces made beyond the orders (a piece of a set begun
+    left waiting counts as one: another is printed in its place), the print
+    time and plate cost a failing plate is expected to waste (``risk`` of
+    them), and the margin of each plate off the printers its printer tags give
+    priority (``prefer``).
     """
     made: dict[int, int] = {}
     cost = 0.0
@@ -1117,8 +1209,24 @@ def _fixed_cost(
         for part_id, n in option.pieces:
             made[part_id] = made.get(part_id, 0) + n
     extra = {part_id: n - to_make.get(part_id, 0) for part_id, n in made.items() if n - to_make.get(part_id, 0) > 0}
-    cost += sum(EXTRA_PIECE_WEIGHT * n * piece_time.get(part_id, 0.0) for part_id, n in extra.items())
-    return cost, extra
+    abandoned = begun.left_waiting(plates)
+    for pieces in (extra, abandoned):
+        cost += sum(EXTRA_PIECE_WEIGHT * n * piece_time.get(part_id, 0.0) for part_id, n in pieces.items())
+    return cost, extra, abandoned
+
+
+def _lateness(inputs: PlanInputs, ready_at: Mapping[int, datetime | None]) -> float:
+    """Seconds the orders are late against their due dates (a priority order's ``PRIORITY_WEIGHT`` times)."""
+    late = 0.0
+    for order in inputs.orders:
+        if order.due is None:
+            continue
+        ready = ready_at.get(order.id)
+        finished = ready if ready is not None else inputs.now + NEVER
+        if finished > order.due:
+            seconds = (finished - order.due).total_seconds()
+            late += PRIORITY_WEIGHT * seconds if order.priority else seconds
+    return late
 
 
 def _wait_cost(inputs: PlanInputs, plates: Sequence[PlannedPlate]) -> tuple[float, dict[int, datetime | None]]:
@@ -1431,7 +1539,7 @@ def _build(
 
     short = {m.id: missing_units * m.per_unit for m in matched if missing_units > 0}
     short |= {part_id: n for part_id, n in missing.items() if n > 0}
-    fixed_cost, extra = _fixed_cost(inputs, plates, to_make, piece_time)
+    fixed_cost, extra, abandoned = _fixed_cost(inputs, plates, to_make, piece_time, covers.begun)
     fixed_cost += pref_penalty
     start_of = {p.id: max(p.free_at, now) for p in inputs.printers}
 
@@ -1479,6 +1587,7 @@ def _build(
         caps=used_caps,
         packing=packing,
         preference_s=pref_penalty,
+        abandoned=abandoned,
     )
 
 
@@ -1541,15 +1650,17 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
     def flat(candidate: Lanes) -> list[PlannedPlate]:
         return [p for printer_id in printers for p in candidate[printer_id]]
 
-    def evaluate(candidate: Lanes, bound: float) -> tuple[float, dict, dict] | None:
-        """The candidate's cost, ready times and extra pieces; None when it costs ``bound`` or more."""
+    def evaluate(candidate: Lanes, bound: float) -> tuple[float, dict, dict, dict] | None:
+        """The candidate's cost, ready times, extra pieces and pieces of sets begun left waiting;
+        None when it costs ``bound`` or more, or leaves more of them waiting than ``start``
+        (``plan`` chose how many it may)."""
         plates = flat(candidate)
-        fixed, extra = _fixed_cost(inputs, plates, to_make, piece_time)
+        fixed, extra, abandoned = _fixed_cost(inputs, plates, to_make, piece_time, covers.begun)
         fixed += start.preference_s
-        if fixed >= bound:
+        if fixed >= bound or sum(abandoned.values()) > start.abandoned_pieces:
             return None
         waits, ready_at = _wait_cost(inputs, plates)
-        return fixed + waits, ready_at, extra
+        return fixed + waits, ready_at, extra, abandoned
 
     def alternatives(printer_id: int, matched: bool, needs: tuple[tuple[int, int], ...]) -> list:
         return covers.alternatives(printers[printer_id], needs, matched=matched)
@@ -1659,7 +1770,7 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
 
     first = evaluate(lanes, math.inf)
     assert first is not None
-    cost, ready_at, extra = first
+    cost, ready_at, extra, abandoned = first
     accepted = 0
     tries = 0
     # Passes over every kind of move and every printer's lane, each lane's
@@ -1679,7 +1790,7 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
                     # Cheaper by more than rounding: no endless moves between equals.
                     scored = evaluate(candidate, cost - 1e-6)
                     if scored is not None and scored[0] < cost - 1e-6:
-                        lanes, (cost, ready_at, extra) = candidate, scored
+                        lanes, (cost, ready_at, extra, abandoned) = candidate, scored
                         accepted += 1
                         progress = True
                         break
@@ -1713,6 +1824,7 @@ def _improve(inputs: PlanInputs, start: Plan, covers: _Covers) -> Plan:
         packing=start.packing,
         alternatives=start.alternatives,
         preference_s=start.preference_s,
+        abandoned=abandoned,
     )
 
 
@@ -1740,6 +1852,9 @@ def plan(inputs: PlanInputs) -> Plan:
     packings = (PACK_CHEAPEST, PACK_WHOLE, PACK_OWN) if multi else (PACK_CHEAPEST,)
 
     alternatives: dict[str, float] = {}
+    # Pieces of sets begun a plan leaves waiting -> caps -> the cheapest build
+    # of those caps that leaves that many waiting.
+    by_waiting: dict[int, dict[tuple, Plan]] = {}
 
     def best_of(caps: Caps) -> Plan:
         signature = tuple(sorted(caps.items()))
@@ -1747,6 +1862,10 @@ def plan(inputs: PlanInputs) -> Plan:
             builds = [_build(inputs, caps, first, covers, packing) for packing in packings for first in (True, False)]
             for build in builds:
                 alternatives[build.packing] = min(alternatives.get(build.packing, math.inf), build.cost)
+                level = by_waiting.setdefault(build.abandoned_pieces, {})
+                known = level.get(signature)
+                if known is None or (build.cost, len(build.plates)) < (known.cost, len(known.plates)):
+                    level[signature] = build
             tried[signature] = min(builds, key=lambda p: (p.cost, len(p.plates)))
         return tried[signature]
 
@@ -1775,10 +1894,18 @@ def plan(inputs: PlanInputs) -> Plan:
                     if better(candidate, best):
                         best, best_caps = candidate, caps
     assert best is not None  # there is always at least one cap combination
+    # A set begun is finished on its printer: of the plans leaving the fewest of
+    # its pieces waiting, unless every one of them makes the orders later past
+    # their due dates than a plan leaving more waiting does (the module docstring).
+    lateness = {
+        waiting: min(_lateness(inputs, p.ready_at) for p in plans.values()) for waiting, plans in by_waiting.items()
+    }
+    least_late = min(lateness.values())
+    waiting = min(w for w, late in lateness.items() if late <= least_late + LATENESS_TOLERANCE_S)
     # The cheapest few plans are improved: another may end up cheaper once improved.
     # Several caps often build the very same plan: each is improved once.
     distinct: dict[tuple, Plan] = {}
-    for built in sorted(tried.values(), key=lambda p: (p.cost, len(p.plates))):
+    for built in sorted(by_waiting[waiting].values(), key=lambda p: (p.cost, len(p.plates))):
         key = tuple(sorted((p.printer_id, p.start, p.option.id) for p in built.plates))
         distinct.setdefault(key, built)
         if len(distinct) == IMPROVE_PLANS:

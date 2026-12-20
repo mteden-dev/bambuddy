@@ -161,7 +161,8 @@ def test_plates_swapped_into_a_matched_package_stay_pinned():
     planner._run(inputs, 1, [both] * 4, NOW, planner._fresh_spools(inputs, 1), record)
     plates = [planner.PlannedPlate(o, 1, s, e, r, True, filament=n, swap=w) for o, s, e, r, n, w in record]
     to_make = planner._to_make(inputs, planner._have(inputs))
-    fixed, extra = planner._fixed_cost(inputs, plates, to_make, planner._piece_times(inputs))
+    begun = planner._Begun.of(inputs)
+    fixed, extra, _ = planner._fixed_cost(inputs, plates, to_make, planner._piece_times(inputs), begun)
     waits, ready_at = planner._wait_cost(inputs, plates)
     start = Plan(plates=plates, ready_at=ready_at, cost=fixed + waits, extra=extra)
 
@@ -255,11 +256,13 @@ def _check(inputs: PlanInputs, result: Plan, start: Plan | None = None) -> None:
                 swap,
             )
     to_make = planner._to_make(inputs, planner._have(inputs))
-    fixed, extra = planner._fixed_cost(inputs, result.plates, to_make, planner._piece_times(inputs))
+    begun = planner._Begun.of(inputs)
+    fixed, extra, abandoned = planner._fixed_cost(inputs, result.plates, to_make, planner._piece_times(inputs), begun)
     waits, ready_at = planner._wait_cost(inputs, result.plates)
     assert result.cost == pytest.approx(fixed + result.preference_s + waits)
     assert result.ready_at == ready_at
     assert result.extra == extra
+    assert result.abandoned == abandoned
     made: dict[int, int] = {}
     for planned in result.plates:
         for part_id, n in planned.option.pieces:
