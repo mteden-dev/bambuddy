@@ -431,15 +431,15 @@ export function PlateQcModal({ job, olderCount, printerName, onClose, onDone }: 
   const [bad, setBad] = useState<Bad>({});
   const [reprint, setReprint] = useState<Reprint>(null);
   const anyBad = rejectedOf(bad).length > 0;
-  // Still warm: "later" is the main answer.
+  // Still warm: a hint that it can be judged later. The main (green) answer stays "all good".
   const [fresh] = useState(() => Date.now() - (parseUTCDate(job.finished_at)?.getTime() ?? 0) < FRESH_MS);
   const check = useCheckJob(job, 'plate_clear');
   useModalBehavior(onClose, dialogRef, { busy: check.isPending, backCloses: 'narrow' });
 
   const checkButton = (
     <Button
-      data-autofocus={!fresh || anyBad ? true : undefined}
-      variant={anyBad ? 'danger' : fresh ? 'secondary' : 'primary'}
+      data-autofocus
+      variant={anyBad ? 'danger' : 'primary'}
       className={`${TOUCH} w-full pointer-fine:sm:w-auto`}
       onClick={() => check.mutate({ bad, reprint }, { onSuccess: onDone })}
       disabled={check.isPending}
@@ -450,8 +450,7 @@ export function PlateQcModal({ job, olderCount, printerName, onClose, onDone }: 
   );
   const laterButton = (
     <Button
-      data-autofocus={fresh && !anyBad ? true : undefined}
-      variant={fresh && !anyBad ? 'primary' : 'secondary'}
+      variant="secondary"
       className={`${TOUCH} w-full pointer-fine:sm:w-auto`}
       onClick={onDone}
       disabled={check.isPending}
@@ -506,8 +505,8 @@ export function PlateQcModal({ job, olderCount, printerName, onClose, onDone }: 
         </div>
         {/* Touch: three full-width buttons, one under another; a mouse: one row. */}
         <div className="flex flex-col pointer-fine:sm:flex-row-reverse gap-2 px-4 py-3 max-sm:any-pointer-coarse:pb-8 border-t border-bambu-dark-tertiary shrink-0">
-          {fresh && !anyBad ? laterButton : checkButton}
-          {fresh && !anyBad ? checkButton : laterButton}
+          {checkButton}
+          {laterButton}
           <Button variant="ghost" className={`${TOUCH} w-full pointer-fine:sm:w-auto pointer-fine:sm:mr-auto`} onClick={onClose} disabled={check.isPending}>
             {t('products.qc.cancelKeepPlate')}
           </Button>

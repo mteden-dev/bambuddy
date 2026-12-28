@@ -188,6 +188,20 @@ describe('usePlateClearQc', () => {
     expect(checks).toEqual([]);
   });
 
+  it('"all good" is the main answer, also for a print that just finished', async () => {
+    jobs = [{ ...JOB, finished_at: new Date(Date.now() - 60_000).toISOString() }];
+    const user = userEvent.setup();
+    render(<ClearButton onClear={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Plate cleared' }));
+    const good = await screen.findByRole('button', { name: 'All good · plate cleared' });
+    const later = screen.getByRole('button', { name: 'Check later · plate cleared' });
+    expect(screen.getByText('Just finished: if it is still too warm to judge, check it later.')).toBeInTheDocument();
+    expect(good).toHaveClass('bg-bambu-green');
+    expect(later).not.toHaveClass('bg-bambu-green');
+    expect(good.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(good).toHaveFocus();
+  });
+
   it('records the answer, then clears', async () => {
     const onClear = vi.fn();
     const user = userEvent.setup();
