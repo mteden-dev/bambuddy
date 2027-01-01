@@ -5325,6 +5325,8 @@ export interface ProductJob {
   split?: boolean;
   /** The order it was assigned to by hand (a product order id): its pieces go there first. */
   for_order_id?: number | null;
+  /** Prints for a stock order (GET /stock-orders), not for the product's orders. */
+  stock_order_id?: number | null;
   /** Its pieces count (stock, orders); false for a plate printed by hand while such prints don't count. */
   counted?: boolean;
 }
@@ -5684,6 +5686,44 @@ export interface ProductJobOrders {
   orders: ProductOrderTag[];
   /** Its pieces go to no open order: it prints for stock. */
   for_stock: boolean;
+  /** Made for a stock order (GET /stock-orders): its id and name. */
+  stock_order_id?: number | null;
+  stock_name?: string | null;
+}
+
+/** Fork: products printed for stock, behind every order; what they print goes on the shelf. */
+export interface StockOrderLine {
+  product_id: number;
+  product_name: string;
+  has_thumbnail: boolean;
+  thumbnail_version: string | null;
+  quantity: number;
+  /** Whole products printed (good pieces). */
+  units_ready: number;
+  parts: { part_id: number; name: string; ready: number; needed: number }[];
+  /** Its plates printing and waiting now; the next ones are queued as these print. */
+  printing: number;
+  waiting: number;
+  /** Why nothing more of it is queued: a part has no sliced plate, or its plates keep failing. */
+  blocked: 'no_plates' | 'failing' | null;
+}
+
+export interface StockOrder {
+  id: number;
+  name: string | null;
+  status: 'open' | 'done' | 'cancelled';
+  created_at: string | null;
+  completed_at: string | null;
+  quantity: number;
+  units_ready: number;
+  lines: StockOrderLine[];
+  printing_on: string[];
+}
+
+export interface StockOrderInput {
+  name: string | null;
+  /** In the order they print. */
+  lines: { product_id: number; quantity: number }[];
 }
 
 /** Fork (products): what becomes of the pieces of an order's print cancelled in the queue. */
@@ -9387,6 +9427,14 @@ export const api = {
   // Fork (products): orders entered by hand, of every product (open, or the last done and cancelled).
   getManualOrders: (state: 'open' | 'closed' = 'open') =>
     request<ManualOrder[]>(`/products/orders?state=${state}`),
+  // Fork: products printed for stock, behind every order (the ones being printed, or the last closed).
+  getStockOrders: (state: 'open' | 'closed' = 'open') => request<StockOrder[]>(`/stock-orders?state=${state}`),
+  createStockOrder: (data: StockOrderInput) =>
+    request<StockOrder>('/stock-orders', { method: 'POST', body: JSON.stringify(data) }),
+  updateStockOrder: (orderId: number, data: StockOrderInput) =>
+    request<StockOrder>(`/stock-orders/${orderId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  /** Print no more of it: its waiting plates leave the queue, what it printed stays on the shelf. */
+  cancelStockOrder: (orderId: number) => request<StockOrder>(`/stock-orders/${orderId}/cancel`, { method: 'POST' }),
   getManualOrderPlates: (orderId: number) => request<BaseOrderPlate[]>(`/products/orders/${orderId}/plates`),
   getManualOrderTaken: (orderId: number) => request<OrderTakenFrom[]>(`/products/orders/${orderId}/taken`),
   /** Mark an open order entered by hand priority (its plates to the front of the print queue), or not; replans. */

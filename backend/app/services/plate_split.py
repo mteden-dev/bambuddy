@@ -372,6 +372,8 @@ async def split_job(
             by_hand=bool(job.by_hand),
             counted=job.counted is not False,
             for_order_id=job.for_order_id,
+            stock_order_id=job.stock_order_id,
+            stock_moved_up=bool(job.stock_moved_up),
         )
         db.add(new_job)
         created.append(new_job)

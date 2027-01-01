@@ -711,6 +711,10 @@ async def load_forecast_inputs(db: AsyncSession, now: datetime | None = None) ->
     )
     printing = {item.printer_id: item for item in rows if item.status == "printing" and item.printer_id is not None}
     pending = sorted((item for item in rows if item.status == "pending"), key=_dispatch_order_key(sjf_enabled))
+    # Fork: what prints for stock goes behind everything else, as the scheduler has it.
+    from backend.app.services import products as product_service, stock_orders
+
+    pending = stock_orders.behind(pending, await product_service.waiting_for_stock(db))
     routing = await TagRouting.load(db, pending)
     stored_reservations = await QueueReservations.load(db, pending, wakeable=wakeable, routing=routing)
 

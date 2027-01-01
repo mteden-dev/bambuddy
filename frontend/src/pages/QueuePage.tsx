@@ -112,6 +112,7 @@ import { withColorSquares } from '../utils/colorSquares';
 import { onClearPrintersOf } from '../utils/queueOnClear';
 import { useSharedQueueForecast } from '../hooks/useSharedQueueForecast';
 import { OrderJobCancelModal } from '../components/products/OrderJobCancelModal';
+import { StockJobCancelModal } from '../components/products/StockJobCancelModal';
 import { useJobOrders } from '../hooks/useJobOrders';
 import { buildLoadedFilaments, type LoadedFilament } from '../hooks/useFilamentMapping';
 import { useExternalSlots } from '../utils/externalSlot';
@@ -2025,12 +2026,18 @@ export function QueuePage() {
     item: PrintQueueItem;
   } | null>(null);
   // Fork (products): a waiting print the planner made for orders asks what
-  // becomes of its pieces instead of a plain cancel (OrderJobCancelModal).
+  // becomes of its pieces instead of a plain cancel (OrderJobCancelModal); one
+  // for stock, whether only it goes or its whole stock order (StockJobCancelModal).
   const { data: jobOrders } = useJobOrders();
   const [orderJobCancel, setOrderJobCancel] = useState<PrintQueueItem | null>(null);
   const ordersOf = (item: PrintQueueItem) => jobOrders?.items[String(item.id)];
   const requestAction = (action: { type: 'cancel' | 'remove' | 'stop'; item: PrintQueueItem }) => {
-    if (action.type === 'cancel' && action.item.status === 'pending' && ordersOf(action.item)?.orders.length) {
+    const printsFor = ordersOf(action.item);
+    if (
+      action.type === 'cancel' &&
+      action.item.status === 'pending' &&
+      (printsFor?.orders.length || printsFor?.stock_order_id != null)
+    ) {
       setOrderJobCancel(action.item);
       return;
     }
@@ -3776,7 +3783,16 @@ export function QueuePage() {
       {/* Confirm Action Modal */}
       {startModals}
 
-      {orderJobCancel && ordersOf(orderJobCancel) && (
+      {orderJobCancel && ordersOf(orderJobCancel)?.stock_order_id != null && (
+        <StockJobCancelModal
+          itemId={orderJobCancel.id}
+          name={queueItemDisplayName(orderJobCancel, (n) => t('common.plusNMore', { count: n }))}
+          stockOrderId={ordersOf(orderJobCancel)!.stock_order_id!}
+          onClose={() => setOrderJobCancel(null)}
+        />
+      )}
+
+      {orderJobCancel && !!ordersOf(orderJobCancel)?.orders.length && (
         <OrderJobCancelModal
           itemId={orderJobCancel.id}
           name={queueItemDisplayName(orderJobCancel, (n) => t('common.plusNMore', { count: n }))}

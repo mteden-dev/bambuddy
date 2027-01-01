@@ -3727,6 +3727,9 @@ async def reorder_queue(
     printer_scope: PrinterScope = RequestPrinterScope,
 ):
     """Bulk update positions for queue items."""
+    from backend.app.services import stock_orders  # fork: plates for stock go last unless moved by hand
+
+    stock_places = await stock_orders.places_before_reorder(db)
     for reorder_item in data.items:
         result = await db.execute(select(PrintQueueItem).where(PrintQueueItem.id == reorder_item.id))
         item = result.scalar_one_or_none()
@@ -3734,6 +3737,7 @@ async def reorder_queue(
         if item and item.status == "pending" and printer_scope.allows(item.printer_id):
             item.position = reorder_item.position
 
+    await stock_orders.keep_hand_order(db, stock_places)
     await db.commit()
     logger.info("Reordered %s queue items", len(data.items))
     return {"message": f"Reordered {len(data.items)} items"}

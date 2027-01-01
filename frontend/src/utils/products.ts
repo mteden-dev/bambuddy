@@ -126,6 +126,7 @@ export function groupJobs(jobs: ProductJob[]): { job: ProductJob; count: number 
       job.by_hand,
       job.moved,
       job.counted !== false,
+      job.stock_order_id ?? '-',
       JSON.stringify(job.pieces),
     ].join('|');
     const found = groups.find((g) => g.key === key);

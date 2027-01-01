@@ -1061,6 +1061,7 @@ def planner_job(
     priority_orders: Iterable[int] | None = None,
     *,
     waits_for_confirm: bool = False,
+    stock_order: int | None = None,
 ) -> None:
     """One queue job of a plan: which printer the planner gave it, and why that one.
 
@@ -1068,7 +1069,8 @@ def planner_job(
     orders"): it went to the front of the queue for them, which the decision's code
     (``priority_order``) and summary say; its printer's reason stays on the candidate.
     ``waits_for_confirm``: it prints for an order whose Print is not confirmed
-    yet, so it waits for that (services/print_confirm.py).
+    yet, so it waits for that (services/print_confirm.py). ``stock_order``: it
+    prints for stock, behind every order's job (services/stock_orders.py).
     """
     try:
         code = _plate_code(plate)
@@ -1089,6 +1091,7 @@ def planner_job(
             pinned=bool(plate.pinned) or None,
             priority_orders=priority or None,
             waits_for_confirm=waits_for_confirm or None,
+            stock_order=stock_order,
         )
         why = {
             "pinned": "prints matched parts, stays on this printer",
@@ -1106,6 +1109,8 @@ def planner_job(
             f"; front of the queue: prints for priority order(s) #{', #'.join(map(str, priority))}" if priority else ""
         )
         waiting = "; waits for its order's print to be confirmed" if waits_for_confirm else ""
+        if stock_order is not None:
+            waiting += f"; for stock (stock order #{stock_order}), behind every order's job"
         avoided = getattr(plate, "load_avoided", ())
         spool = (
             f"; not on #{', #'.join(map(str, avoided))}: a spool would have to be loaded there, this printer has the filament"

@@ -365,7 +365,13 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
     specs = [spec for product in products for spec in svc.part_specs(product)]
     part_ids = {s.id for s in specs}
     part_names = {p.id: p.name for product in products for p in product.parts}
-    jobs = await svc.active_jobs_of(db, tuple(p.id for p in products))
+    # A plate printing for stock goes with its stock order's plates, an order's with the orders'.
+    for_stock = job.stock_order_id
+    jobs = [
+        j
+        for j in await svc.active_jobs_of(db, tuple(p.id for p in products), stock=for_stock is not None)
+        if j.stock_order_id == for_stock
+    ]
     waiting = await svc.waiting_jobs(db, jobs)
     items = {
         i.id: i
@@ -426,7 +432,15 @@ async def move_options(db: AsyncSession, item_id: int) -> MoveOptions:
     # Where the moved matched pieces pair: with the stock, the printing jobs and
     # the waiting jobs that stay (as the next plan counts them).
     own_product = next((p for p in products if p.id == job.product_id), None)
-    stock = await svc.order_pool(db, own_product) if own_product is not None and matched else {}
+    stock: planner.Pool = {}
+    if own_product is not None and matched:
+        from backend.app.services import stock_orders
+
+        stock = (
+            await stock_orders.printed(db, for_stock, {p.id for p in own_product.parts})
+            if for_stock is not None
+            else await svc.order_pool(db, own_product)
+        )
     group_ids = {member.id for member in options.group}
     staying = [
         (j, placed_on.get(j.id, j.printer_id) if j in waiting else j.printer_id)
@@ -573,6 +587,9 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
     counted = options.job.counted is not False
     # An order the plate was assigned to by hand stays its order.
     for_order = next((j.for_order_id for j in group if j.for_order_id is not None), None)
+    # One printing for stock still does, in the place someone gave it.
+    for_stock = options.job.stock_order_id
+    moved_up = any(j.stock_moved_up for j in group)
 
     # The old jobs go first: their places in the queue are taken by the new ones.
     removed = await svc._remove_waiting_jobs(db, group)
@@ -619,6 +636,8 @@ async def move_job(db: AsyncSession, item_id: int, printer_id: int, *, actor_id:
             by_hand=by_hand,
             counted=counted,
             for_order_id=for_order,
+            stock_order_id=for_stock,
+            stock_moved_up=moved_up,
         )
         db.add(new_job)
         created.append(new_job)

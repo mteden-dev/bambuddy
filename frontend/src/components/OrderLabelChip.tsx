@@ -25,6 +25,12 @@ function openOrder(tag: ProductOrderTag) {
   window.dispatchEvent(new PopStateEvent('popstate'));
 }
 
+/** Opens the stock order a print was made for, the same way. */
+function openStockOrder(id: number) {
+  window.history.pushState({}, '', `/orders?stock=${id}`);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
 /** Fork: a priority order's flame (its plates at the front of the queue); nothing for another. */
 function PriorityMark({ tag }: { tag: ProductOrderTag | undefined }) {
   const { t } = useTranslation();
@@ -91,10 +97,27 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
   if (!entry || !text) return null;
   const main = lines[0]?.tag;
   const goTo = (tag: ProductOrderTag) => openOrder(tag);
+  // Printed for a stock order (/orders?stock=): named in full, and a click opens it.
+  const stockOrder = entry.stock_order_id ?? null;
+  const stockTitle =
+    stockOrder != null
+      ? t('products.orderLabel.stockOrderTitle', { name: entry.stock_name || `#${stockOrder}` })
+      : t('products.orderLabel.forStockTitle');
 
   // On touch both are 44 px to tap: list rows by their height (no fill, so they look the same),
   // the filled chip by an invisible area around it.
   if (variant === 'list') {
+    if (!lines.length && stockOrder != null) {
+      return (
+        <button
+          type="button"
+          onClick={() => openStockOrder(stockOrder)}
+          className="any-pointer-coarse:min-h-[44px] text-left text-xs text-white hover:underline"
+        >
+          {stockTitle}
+        </button>
+      );
+    }
     if (!lines.length) return <div className="text-xs text-bambu-gray">{text}</div>;
     return (
       <div className="text-xs">
@@ -122,11 +145,12 @@ export function OrderLabelChip({ itemId, printerId, variant = 'chip' }: OrderLab
     <span ref={box} className="relative inline-flex min-w-0">
       <button
         type="button"
-        title={lines.length ? lines.map((l) => l.text).join('\n') : t('products.orderLabel.forStockTitle')}
+        title={lines.length ? lines.map((l) => l.text).join('\n') : stockTitle}
         onClick={(e) => {
           e.stopPropagation();
           e.preventDefault();
           if (lines.length) setOpen((v) => !v);
+          else if (stockOrder != null) openStockOrder(stockOrder);
         }}
         onPointerDown={(e) => e.stopPropagation()}
         className={`relative inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs bg-bambu-dark-tertiary max-w-[160px] min-w-0 pointer-coarse:py-2 any-pointer-coarse:before:absolute any-pointer-coarse:before:inset-x-0 any-pointer-coarse:before:-inset-y-1.5 ${

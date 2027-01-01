@@ -320,6 +320,30 @@ do tego zamówienia, także po wydruku, reszta jak zwykle. Płyta dodana ręczni
 przypisana. Zamówienie spoza otwartych zamówień jej produktów: 400; płyta wydrukowana albo usunięta: 409.
 Zadania produktu i płyty zamówienia mają `for_order_id`.
 
+### Druk na stan
+
+Produkty do wydrukowania na zapas, zawsze za zamówieniami klientów. Nie są zamówieniami produktów:
+plany i prognozy zamówień ich nie liczą, a gotowe sztuki trafiają na półkę (`stock[].shelf`).
+
+```bash
+# 150 sztuk produktu 4 i 50 produktu 7, drukowane w tej kolejności
+curl -s -X POST "$BB/stock-orders" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"name": "Zima", "lines": [{"product_id": 4, "quantity": 150}, {"product_id": 7, "quantity": 50}]}'
+# w toku (albo ?state=closed: ostatnie zakończone)
+curl -s "$BB/stock-orders" -H "X-API-Key: $KEY"
+# zmień nazwę i linie (cała lista od nowa) / nie drukuj więcej (wydrukowane zostaje na półce)
+curl -s -X PUT "$BB/stock-orders/3" -H "X-API-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"name": "Zima", "lines": [{"product_id": 4, "quantity": 100}]}'
+curl -s -X POST "$BB/stock-orders/3/cancel" -H "X-API-Key: $KEY"
+```
+
+Odpowiedź: `status` (`open`, `done`, `cancelled`), `quantity` i `units_ready` razem, `printing_on` i `lines[]`:
+`units_ready`, `parts[]` (`ready` z `needed`), `printing` i `waiting` (płyty teraz; w kolejce czeka po kilka na
+drukarkę, następne dochodzą same), `blocked` (`no_plates`: część bez pociętej płyty, `failing`: płyty ciągle
+się nie udają). Produkt bez płyt na wszystkie części albo podany dwa razy: 400/422. W `order-tags` takie
+zadanie ma `for_stock`, `stock_order_id` i `stock_name`, w zadaniach produktu `stock_order_id`.
+`POST /products/queue-items/{id}/cancel` przyjmuje dla niego tylko `{"then": "replan"}`.
+
 ### Wydruk zamówienia anulowany w kolejce
 
 Zwykłe `POST /queue/{id}/cancel` na zadaniu planera zostawia zamówienia bez części i bez niczego w

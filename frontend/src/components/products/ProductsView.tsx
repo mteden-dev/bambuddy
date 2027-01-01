@@ -608,6 +608,11 @@ function ProductDetailPanel({ productId, canEdit, timeFormat, onEditOrder, onPla
                           {t(job.by_hand ? 'products.byHand' : 'products.movedByHand')}
                         </span>
                       )}
+                      {job.stock_order_id != null && (
+                        <span className="px-1.5 py-0.5 rounded bg-bambu-dark-tertiary">
+                          {t('products.orderLabel.forStock')}
+                        </span>
+                      )}
                       {job.counted === false && (
                         <span
                           className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300"

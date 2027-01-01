@@ -114,6 +114,9 @@ async def apply_plan(
     if inputs.sjf_enabled:
         raise PlanError(409, "Shortest job first sets the queue order, so it cannot be planned")
 
+    from backend.app.services import stock_orders  # fork: plates for stock go last unless moved by hand
+
+    stock_places = await stock_orders.places_before_reorder(db)
     printers = {p.id: p for p in inputs.printers}
     rank = {p.id: i for i, p in enumerate(inputs.printers)}
     seen: set[int] = set()
@@ -196,6 +199,7 @@ async def apply_plan(
     for item_id in to_reserve:
         await queue_reservations.reserve(db, by_id[item_id], on_lane[item_id])
     await queue_reservations.release_finished(db)
+    await stock_orders.keep_hand_order(db, stock_places)
     await db.commit()
 
     forecast = await build_queue_forecast(db, now)

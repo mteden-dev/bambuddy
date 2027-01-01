@@ -13,7 +13,8 @@ orders by hand" in services/products.py).
 A plate queued by hand that does not count (``hand_prints_count`` off)
 counts once assigned; taken off the order it counts as hand prints do. The
 next plans keep an assigned plate as it is (``products._kept_by_hand``), and
-a split or a move takes the assignment along.
+a split or a move takes the assignment along. A plate printing for stock
+(services/stock_orders.py) leaves its stock order when assigned.
 """
 
 from __future__ import annotations
@@ -105,6 +106,10 @@ async def assign(db: AsyncSession, item_id: int, order_id: int | None) -> int:
         raise MoveError(400, NOT_AN_ORDER, "The order is not an open order of this plate's product")
     before = job.for_order_id
     job.for_order_id = order_id
+    if order_id is not None and job.stock_order_id is not None:
+        # Printed for stock until now: the order's from here on, and its stock order queues another.
+        job.stock_order_id = None
+        job.stock_moved_up = False
     if job.by_hand:
         # Queued by hand: it counts for the order it is assigned to; taken off it,
         # it counts as plates printed by hand do.

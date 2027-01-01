@@ -722,9 +722,27 @@ Prywatne poprawki nałożone na oficjalne wydania [maziggy/bambuddy](https://git
     zamówienia ręczne wszystkich produktów z postępem części, terminem, prognozą, drukarką, która
     drukuje teraz, i płytami w kolejce (to samo okno „Płyty” co przy Base); tam też „Nowe zamówienie”
     z wyborem produktu, zmiana i anulowanie. Numer „#15” jest też przy zamówieniu w panelu produktu.
+    **Druk na stan** (`services/stock_orders.py`, `routes/stock_orders.py`, zakładka „Na stan”,
+    `/orders?stock=3`, `/stock-orders`): lista produktów z ilościami (np. 200 pudełek) drukowana
+    wtedy, gdy drukarki nie mają nic dla klientów. To osobna księga, nie zamówienie produktu
+    (`StockOrder` z liniami; zadanie ma `ProductJob.stock_order_id`): plany, podział sztuk i
+    prognozy zamówień jej nie widzą (`products.ledger`), więc zamówienie na to samo pudełko dostaje
+    własne płyty. Płyty na stan czekają zawsze za resztą kolejki: plan wstawia płyty zamówień przed
+    nie, a scheduler na początku każdego przebiegu cofa je za zadania dodane później (`settle_queue`;
+    prognoza układa je tak samo). Przesunięta ręcznie wyżej zostaje na miejscu
+    (`ProductJob.stock_moved_up`); trwającego wydruku nic nie przerywa. W kolejce czekają po 3
+    płyty na drukarkę (`PER_PRINTER`), kolejne dochodzą co minutę sprawdzanym uzupełnieniem
+    (`top_up`), gdy któraś drukarka ma ich mniej niż 2: planer produktów planuje następne 12 sztuk
+    za całą kolejką, a wchodzi tylko tyle płyt, ile jest miejsca (200 pudełek naraz dawało 564
+    zadania i 28 s liczenia). Produkty idą po kolei z listy; drukarka bez filamentu na pierwszy
+    bierze następny, na który go ma. Dobre sztuki trafiają na półkę (`stored_shelf` liczy je z
+    zadań, więc sztuka uznana za wadliwą schodzi z półki sama i zamówienie na stan drukuje ją
+    ponownie). Trzy nieudane płyty produktu w godzinę wstrzymują go na godzinę. Anulowanie takiej
+    płyty w kolejce pyta: tylko ten wydruk czy całe zamówienie na stan. Płytę na stan można
+    przypisać do zamówienia klienta: wychodzi wtedy ze stanu, a na stan drukuje się inna.
     Zamówienia mają pola `external_source`/`external_ref` na przyszłe zamówienia ze
     sklepu. **Zamówienia z Base** (base.com, osobna strona „Zamówienia” w pasku bocznym, zaraz
-    po Produktach, z zakładkami „Z Base”, „Ręczne” i „Do sprawdzenia”; licznik do sprawdzenia
+    po Produktach, z zakładkami „Z Base”, „Ręczne”, „Na stan” i „Do sprawdzenia”; licznik do sprawdzenia
     jest przy niej, a stare linki `/products?tab=base|qc` prowadzą tam,
     `services/base_sync.py`): co kilka minut Bambuddy czyta zamówienia z wybranych statusów
     (np. „Przyjęte do realizacji” i „DZIŚ / Jutro / Pojutrze / 3+ Dni”) i wybranych źródeł, potwierdzone od ustawionej daty (domyślnie

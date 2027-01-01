@@ -13774,6 +13774,11 @@ async def lifespan(app: FastAPI):
 
     base_sync_service.start()
 
+    # Fork: queue the next plates of the stock orders as printers run out of them.
+    from backend.app.services import stock_orders as stock_orders_service
+
+    stock_orders_service.start()
+
     from backend.app.services.printer_media import start_printer_download_cleanup
 
     start_printer_download_cleanup()
@@ -13851,6 +13856,9 @@ async def lifespan(app: FastAPI):
     from backend.app.services import base_sync as base_sync_service
 
     base_sync_service.stop()
+    from backend.app.services import stock_orders as stock_orders_service
+
+    stock_orders_service.stop()
     from backend.app.services.printer_media import stop_printer_download_cleanup
 
     await stop_printer_download_cleanup()
@@ -14538,6 +14546,11 @@ app.include_router(filament_aliases_routes.router, prefix=app_settings.api_prefi
 from backend.app.api.routes import products as products_routes  # noqa: E402
 
 app.include_router(products_routes.router, prefix=app_settings.api_prefix)
+
+# Fork: products printed for stock, behind every order (services/stock_orders.py).
+from backend.app.api.routes import stock_orders as stock_orders_routes  # noqa: E402
+
+app.include_router(stock_orders_routes.router, prefix=app_settings.api_prefix)
 
 # Fork: why the queue did what it did, read back (services/decision_trace.py).
 from backend.app.api.routes import decision_traces as decision_traces_routes  # noqa: E402

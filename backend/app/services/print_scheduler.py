@@ -64,6 +64,7 @@ from backend.app.services import (
     slicer_ams_pick,
     start_stagger,  # fork: the whole queue's staggered start
     stock_forecast,
+    stock_orders,  # fork: plates for stock go behind every other job
     tray_choice,  # fork: which of several matching trays a printer takes
 )
 from backend.app.services.ams_rfid_reread import MAX_SLOTS as _RFID_MAX_SLOTS, reread_slots, unread_slots
@@ -2698,6 +2699,19 @@ class PrintScheduler:
             if not failed:
                 self._rebuild_tried &= self._rebuild_seen
 
+    @staticmethod
+    async def _settle_stock_plates(db: AsyncSession) -> frozenset[int]:
+        """Fork: the waiting plates for stock, moved behind the other jobs. Never stops a pass."""
+        try:
+            for_stock = await stock_orders.settle_queue(db)
+            if for_stock:
+                await db.commit()
+            return for_stock
+        except Exception:
+            logger.exception("Could not put the plates for stock behind the other jobs")
+            await db.rollback()
+            return frozenset()
+
     async def _check_queue_pass(self) -> bool:
         """Check for prints ready to start.
 
@@ -2735,6 +2749,9 @@ class PrintScheduler:
             )
             # Read once per pass; the inventory hints are off unless enabled (#3590).
             self._inventory_hints = await self._get_bool_setting(db, "filament_override_inventory")
+
+            # Fork: what prints for stock steps back behind every other job (services/stock_orders).
+            for_stock = await self._settle_stock_plates(db)
 
             # Get all pending items in the one order the queue page shows them
             # in (#3200). The first eligible item takes a printer, so this order
@@ -2789,7 +2806,7 @@ class PrintScheduler:
                     )
                     .order_by(PrintQueueItem.position, PrintQueueItem.id)
                 )
-            items = list(result.scalars().all())
+            items = stock_orders.behind(list(result.scalars().all()), for_stock)
 
             # Drop rows whose upload is still in flight from an earlier pass
             # (#2602). They stay `pending` until the upload finishes, so without

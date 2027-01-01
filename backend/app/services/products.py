@@ -58,11 +58,11 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -82,6 +82,7 @@ from backend.app.models.products import (
     ProductPlatePart,
     ProductShelfMove,
     ProductStockAdjustment,
+    StockOrder,
 )
 from backend.app.models.settings import Settings
 from backend.app.services import (
@@ -593,11 +594,13 @@ async def products_to_replan(db: AsyncSession) -> list[int]:
         if priority:
             key = (when or never, created_at or datetime.min)
             first[product_id] = min(first.get(product_id, key), key)
-    waiting = await db.execute(select(ProductJob.product_id).where(ProductJob.status == "planned").distinct())
+    waiting = await db.execute(
+        select(ProductJob.product_id).where(ProductJob.status == "planned", *ledger(False)).distinct()
+    )
     linked = await db.execute(
         select(ProductJobProduct.product_id)
         .join(ProductJob, ProductJob.id == ProductJobProduct.job_id)
-        .where(ProductJob.status == "planned")
+        .where(ProductJob.status == "planned", *ledger(False))
         .distinct()
     )
     for product_id in [*waiting.scalars(), *linked.scalars()]:
@@ -607,17 +610,33 @@ async def products_to_replan(db: AsyncSession) -> list[int]:
     )
 
 
-async def active_jobs(db: AsyncSession, product_id: int) -> list[ProductJob]:
-    """The product's waiting and printing jobs, those of plates it shares with other products too."""
-    return await active_jobs_of(db, [product_id])
+def ledger(stock: bool | None) -> tuple[ColumnElement[bool], ...]:
+    """Which jobs, as conditions: the customers' orders' (False), the ones printing for stock (True), all (None).
+
+    A plate printed for stock (services/stock_orders.py) is none of the orders'
+    business: no plan, share or estimate of theirs counts it.
+    """
+    if stock is None:
+        return ()
+    return (ProductJob.stock_order_id.is_not(None) if stock else ProductJob.stock_order_id.is_(None),)
 
 
-async def active_jobs_of(db: AsyncSession, product_ids: Iterable[int]) -> list[ProductJob]:
+async def active_jobs(db: AsyncSession, product_id: int, *, stock: bool | None = False) -> list[ProductJob]:
+    """The product's waiting and printing jobs, those of plates it shares with other products too.
+
+    Without the plates printing for stock, unless ``stock`` asks for them (``ledger``).
+    """
+    return await active_jobs_of(db, [product_id], stock=stock)
+
+
+async def active_jobs_of(
+    db: AsyncSession, product_ids: Iterable[int], *, stock: bool | None = False
+) -> list[ProductJob]:
     return list(
         (
             await db.execute(
                 select(ProductJob)
-                .where(jobs_of(product_ids), ProductJob.status.in_(JOB_ACTIVE))
+                .where(jobs_of(product_ids), ProductJob.status.in_(JOB_ACTIVE), *ledger(stock))
                 .order_by(ProductJob.id)
             )
         ).scalars()
@@ -1455,7 +1474,12 @@ def pool_total(pool: planner.Pool, part_id: int) -> int:
 
 
 async def stored_shelf(db: AsyncSession, product: Product) -> planner.Pool:
-    """The sum of the product's shelf moves, per part and printer (may be off the stock: see ``stock_split``)."""
+    """The sum of the product's shelf moves, per part and printer (may be off the stock: see ``stock_split``).
+
+    What the plates of stock orders printed is there too, without a move: the
+    good pieces of their finished jobs, as the stock counts them, so one found
+    bad later leaves the stock and the shelf together.
+    """
     part_ids = {p.id for p in product.parts}
     pool: planner.Pool = {}
     if not part_ids:
@@ -1467,6 +1491,11 @@ async def stored_shelf(db: AsyncSession, product: Product) -> planner.Pool:
     )
     for part_id, printer_id, n in rows.all():
         planner.pool_add(pool, printer_id or planner.UNKNOWN_PRINTER, ((part_id, int(n or 0)),))
+    for_stock = await db.execute(
+        select(ProductJob).where(jobs_of([product.id]), ProductJob.status == "done", *ledger(True))
+    )
+    for job in for_stock.scalars():
+        planner.pool_add(pool, piece_printer(job), good_pieces(job, part_ids))
     return pool
 
 
@@ -1912,6 +1941,9 @@ class JobOrders:
 
     orders: list[OrderTag] = field(default_factory=list)
     for_stock: bool = False
+    # Made for a stock order (services/stock_orders.py): its id and name.
+    stock_order_id: int | None = None
+    stock_name: str | None = None
 
 
 def serve_in_order(
@@ -2032,11 +2064,27 @@ async def order_tags(db: AsyncSession) -> tuple[dict[int, JobOrders], dict[int, 
     queue), each to the orders still short of that part, soonest due first.
     One plate may print for several orders; a job printing only for stock is
     ``for_stock``. A job that does not count (``ProductJob.counted``) has no
-    entry.
+    entry. One made for a stock order is ``for_stock`` and names it.
     """
-    jobs = list((await db.execute(select(ProductJob).where(ProductJob.status.in_(JOB_ACTIVE)))).scalars())
+    active = list((await db.execute(select(ProductJob).where(ProductJob.status.in_(JOB_ACTIVE)))).scalars())
     by_item: dict[int, JobOrders] = {}
     by_printer: dict[int, JobOrders] = {}
+    stock_ids = {job.stock_order_id for job in active if job.stock_order_id is not None}
+    if stock_ids:
+        names = dict(
+            (await db.execute(select(StockOrder.id, StockOrder.name).where(StockOrder.id.in_(stock_ids)))).all()
+        )
+        for job in active:
+            if job.stock_order_id is None:
+                continue
+            entry = JobOrders(
+                for_stock=True, stock_order_id=job.stock_order_id, stock_name=names.get(job.stock_order_id)
+            )
+            if job.queue_item_id is not None:
+                by_item[job.queue_item_id] = entry
+            if job.status == "printing" and job.printer_id is not None:
+                by_printer[job.printer_id] = entry
+    jobs = [job for job in active if job.stock_order_id is None]
     if not jobs:
         return by_item, by_printer
     item_ids = [j.queue_item_id for j in jobs if j.queue_item_id is not None]
@@ -2289,6 +2337,11 @@ async def check_job(
         # a done order gives the piece up first, the shelf keeps what it holds.
         reopened += await reopen_short_orders(db, product, (await stock_split(db, product)).raw)
         await settle_shelf(db, product)
+    if job.stock_order_id is not None and bad:
+        # Printed for stock: no customer waits for the piece, the stock order prints it again.
+        from backend.app.services import stock_orders
+
+        await stock_orders.reopen_if_short(db, job.stock_order_id)
     return reopened
 
 
@@ -2435,8 +2488,9 @@ async def reprint_job(
         status="planned",
         pieces={str(part_id): n for part_id, n in pieces},
         reprint_of_id=job.id,
-        # Printed again for the order the job was assigned to.
+        # Printed again for the order the job was assigned to, or for stock as the job was.
         for_order_id=job.for_order_id,
+        stock_order_id=job.stock_order_id,
     )
     db.add(reprint)
     await db.flush()
@@ -2452,7 +2506,7 @@ async def refresh_product(db: AsyncSession, product: Product) -> tuple[planner.P
     A job of a plate shared with other products may have finished their orders too.
     """
     await link_hand_jobs(db, product=product)
-    jobs = await active_jobs(db, product.id)
+    jobs = await active_jobs(db, product.id, stock=None)
     failed = await sync_jobs(db, jobs)
     await db.flush()
     pool = await order_pool(db, product)
@@ -2959,6 +3013,20 @@ async def new_plate_item(
     return item
 
 
+def job_info(planned_plate: planner.PlannedPlate, estimates: dict[int, int]) -> dict:
+    """What the plan worked out for a job (``ProductJob.plan_info``).
+
+    With the slicer's estimate the plan started from: the queue job carries
+    the learned time, and the plate's history needs to know which slicing a
+    run was (plate_history.recorded_estimate).
+    """
+    info = product_filament.plan_info(planned_plate)
+    estimate = estimates.get(planned_plate.option.id)
+    if estimate is not None:
+        info["estimate_s"] = estimate
+    return info
+
+
 async def _run_planner(inputs: planner.PlanInputs) -> planner.Plan:
     """The planner, in a worker thread: it takes seconds on a small computer,
     and MQTT and the print scheduler must not stand still meanwhile. The inputs
@@ -3077,6 +3145,190 @@ async def _kept_arrivals(
     return arrivals
 
 
+@dataclass
+class Lanes:
+    """The printers' queues a plan is made behind, from the queue forecast's inputs."""
+
+    inputs: Any
+    now: datetime
+    ready_after: Callable[[datetime], datetime] | None
+    placements: list
+    # Printer id -> when its queue (less what was left out) is done and cleared.
+    end: dict[int, datetime]
+    # Printer id -> when it is done with what it prints now.
+    printer_free: dict[int, datetime]
+
+    def planner_printers(self, printer_ids: frozenset[int] | None, manual_start: bool) -> list[planner.PlannerPrinter]:
+        """The printers to plan on: the ones that can take work now; when none can (all switched off
+        for the night, no Auto On plug), every enabled one, so an order still gets planned."""
+        usable = [p for p in self.inputs.printers if p.is_active and (printer_ids is None or p.id in printer_ids)]
+        online = [p for p in usable if p.available]
+        # New jobs that wait for someone to press Start start no sooner than
+        # someone is expected there, as the forecast places them.
+        starts_from = _aware(self.inputs.turnaround.someone_there()[0]) if manual_start else None
+        return [
+            planner.PlannerPrinter(
+                p.id,
+                model_key(p.model),
+                max(self.end[p.id], starts_from) if starts_from is not None else self.end[p.id],
+            )
+            for p in (online or usable)
+        ]
+
+
+async def read_lanes(db: AsyncSession, settings: PlanSettings, *, leave_out: Iterable[int] = ()) -> Lanes:
+    """The printers' queues as they are, without the queue jobs ``leave_out``.
+
+    Jobs held for filament someone has to load are on them too: once it is
+    loaded they print, and take their lane's time from then.
+    """
+    from backend.app.services.queue_forecast import load_forecast_inputs, place_jobs
+
+    inputs = await load_forecast_inputs(db)
+    now = inputs.now
+    ready_after = inputs.ready_after
+    left_out = set(leave_out)
+    others = [job for job in inputs.planning_jobs(settings.swap_minutes * 60) if job.id not in left_out]
+    placements, _ = place_jobs(others, inputs.printers, now, ready_after)
+    lane_end = {p.id: max(_aware(p.free_at) or now, now) for p in inputs.printers}
+    for placement in placements:
+        end = ready_after(placement.end) if ready_after is not None else placement.end
+        lane_end[placement.printer_id] = max(lane_end[placement.printer_id], end)
+    printer_free = {p.id: max(_aware(p.free_at) or now, now) for p in inputs.printers}
+    return Lanes(inputs, now, ready_after, placements, lane_end, printer_free)
+
+
+@dataclass
+class PlateOptions:
+    """The plates a plan may use, with the time and risk their history gives them."""
+
+    options: list[planner.PlateOption]
+    plates_by_id: dict[int, ProductPlate]
+    # (plate id, why): file_missing, no_pieces, no_model.
+    skipped: list[tuple[int, str]]
+    # Plate id -> the slicer's time.
+    estimates: dict[int, int]
+
+
+async def plate_options(
+    db: AsyncSession,
+    products: list[Product],
+    printers: list[planner.PlannerPrinter],
+    part_ids: set[int],
+    settings: PlanSettings,
+    now: datetime,
+) -> PlateOptions:
+    """Every usable plate of products planned together (a shared plate is held by one of them)."""
+    from backend.app.services.plate_history import load_plate_history
+
+    family_plates = [plate for product in products for plate in product.plates]
+    tag_routing_by_plate = await plate_tag_routing(db, family_plates, [p.id for p in printers])
+    usable_plates = [plate for plate in family_plates if plate_usable(plate)]
+    # The slicer's time per plate, and what the plate's history makes of it.
+    estimates = {plate.id: est for plate in usable_plates if (est := plate_duration(plate)) is not None}
+    history = await load_plate_history(db, usable_plates, estimates, now) if settings.learn_history else {}
+    options: list[planner.PlateOption] = []
+    plates_by_id: dict[int, ProductPlate] = {}
+    skipped: list[tuple[int, str]] = []
+    for plate in family_plates:
+        if not plate_usable(plate):
+            skipped.append((plate.id, "file_missing"))
+            continue
+        pieces = plate_pieces(plate, part_ids)
+        model = plate_model(plate.library_file)
+        if not pieces:
+            skipped.append((plate.id, "no_pieces"))
+            continue
+        if not model:
+            skipped.append((plate.id, "no_model"))
+            continue
+        learned = history.get(plate.id)
+        options.append(
+            planner.PlateOption(
+                id=plate.id,
+                model=model_key(model),
+                duration_s=(learned.duration_s if learned else None) or estimates.get(plate.id) or DEFAULT_DURATION_S,
+                pieces=pieces,
+                printers=tag_routing_by_plate.get(plate.id, (None, frozenset()))[0],
+                prefer=tag_routing_by_plate.get(plate.id, (None, frozenset()))[1],
+                risk=learned.risk if learned else 0.0,
+            )
+        )
+        plates_by_id[plate.id] = plate
+    return PlateOptions(options, plates_by_id, skipped, estimates)
+
+
+async def build_plan_inputs(
+    db: AsyncSession,
+    lanes: Lanes,
+    choice: PlateOptions,
+    printers: list[planner.PlannerPrinter],
+    settings: PlanSettings,
+    *,
+    specs: list[planner.PartSpec],
+    needs: list[planner.OrderNeed],
+    stock: planner.Pool,
+    arriving: list[planner.Arrival],
+    preferences: list[planner.Preference] | None = None,
+) -> planner.PlanInputs:
+    """What the planner works from: the lanes, the plates, the filament on the printers and what is wanted."""
+    inputs = lanes.inputs
+    # The jobs held for filament take none from the spools there now: they
+    # wait for a spool someone loads.
+    held_for_filament = {job.id for job in inputs.held}
+    filament = await _filament_inputs(
+        db,
+        inputs,
+        [p for p in lanes.placements if p.item_id not in held_for_filament],
+        printers,
+        choice.options,
+        choice.plates_by_id,
+        settings,
+    )
+    return planner.PlanInputs(
+        now=lanes.now,
+        parts=specs,
+        options=choice.options,
+        printers=printers,
+        orders=needs,
+        stock=stock,
+        arriving=arriving,
+        plate_cost_s=await read_plate_cost_minutes(db) * 60,
+        ready_after=lanes.ready_after,
+        filament_use=filament.use,
+        filament_left=filament.left,
+        filament_margin_pct=filament.margin_pct,
+        filament_pools=filament.pools,
+        swap_s=settings.swap_minutes * 60,
+        staffed_at=inputs.turnaround.next_staffed,
+        preferences=preferences or [],
+        prefer_min_s=settings.prefer_minutes * 60,
+        prefer_pct=float(settings.prefer_pct),
+    )
+
+
+async def waiting_for_stock(db: AsyncSession, *, moved_up: bool = False) -> frozenset[int]:
+    """The queue jobs waiting to print for stock, behind every other job.
+
+    Without the ones someone moved up by hand (``ProductJob.stock_moved_up``),
+    which keep their places like any job placed by hand, unless ``moved_up``.
+    """
+    query = (
+        select(ProductJob.queue_item_id, ProductJob.item_created_at, PrintQueueItem.created_at)
+        .join(PrintQueueItem, PrintQueueItem.id == ProductJob.queue_item_id)
+        .where(ProductJob.status == "planned", PrintQueueItem.status == "pending", *ledger(True))
+    )
+    if not moved_up:
+        query = query.where(ProductJob.stock_moved_up.is_(False))
+    rows = (await db.execute(query)).all()
+    return frozenset(
+        item_id
+        for item_id, planned_for, created in rows
+        if item_id is not None
+        and _same_item(ProductJob(item_created_at=planned_for), PrintQueueItem(created_at=created))
+    )
+
+
 async def _replan_once(
     db: AsyncSession,
     product_id: int,
@@ -3089,9 +3341,7 @@ async def _replan_once(
     reposition: bool = False,
 ) -> PlanOutcome | None:
     """One try of ``replan``; None when a waiting job started during the plan and it is not the last try."""
-    from backend.app.services.plate_history import load_plate_history
     from backend.app.services.print_defaults import default_print_options
-    from backend.app.services.queue_forecast import load_forecast_inputs, place_jobs
     from backend.app.services.queue_position import lock_queue_positions
     from backend.app.services.queue_reservations import SOURCE_PLAN, reserve
 
@@ -3189,24 +3439,14 @@ async def _replan_once(
     ]
 
     settings = await read_plan_settings(db)
-    inputs = await load_forecast_inputs(db)
-    now = inputs.now
-    ready_after = inputs.ready_after
     # The lanes as they are without this product's waiting jobs (the plan
-    # places them again) and without the jobs that go behind it. Jobs held
-    # for filament someone has to load are on them too: once it is loaded
-    # they print, and take their lane's time from then.
-    others = [
-        job
-        for job in inputs.planning_jobs(settings.swap_minutes * 60)
-        if job.id not in waiting_items and job.id not in ignore_items
-    ]
-    placements, _ = place_jobs(others, inputs.printers, now, ready_after)
-    lane_end = {p.id: max(_aware(p.free_at) or now, now) for p in inputs.printers}
-    for placement in placements:
-        end = ready_after(placement.end) if ready_after is not None else placement.end
-        lane_end[placement.printer_id] = max(lane_end[placement.printer_id], end)
-    printer_free = {p.id: max(_aware(p.free_at) or now, now) for p in inputs.printers}
+    # places them again), without the jobs that go behind it and without the
+    # plates waiting to print for stock, which go behind every order.
+    for_stock = await waiting_for_stock(db)
+    left_out = {item_id for item_id in waiting_items if item_id is not None} | ignore_items | for_stock
+    lanes = await read_lanes(db, settings, leave_out=left_out)
+    inputs, now, ready_after = lanes.inputs, lanes.now, lanes.ready_after
+    placements, lane_end, printer_free = lanes.placements, lanes.end, lanes.printer_free
 
     arriving = [
         planner.Arrival(printer_free.get(job.printer_id or 0, now), piece_printer(job), counted_pieces(job, part_ids))
@@ -3221,88 +3461,22 @@ async def _replan_once(
             at = lane_end.get(job.printer_id or 0, now)
         arriving.append(planner.Arrival(at, piece_printer(job), counted_pieces(job, part_ids)))
 
-    # Printers that can take work now; when none can (all switched off for the
-    # night, no Auto On plug), every enabled one, so an order still gets planned.
-    usable = [p for p in inputs.printers if p.is_active and (printer_ids is None or p.id in printer_ids)]
-    online = [p for p in usable if p.available]
-    # New jobs that wait for someone to press Start start no sooner than
-    # someone is expected there, as the forecast places them.
-    starts_from = _aware(inputs.turnaround.someone_there()[0]) if manual_start else None
-    printers = [
-        planner.PlannerPrinter(
-            p.id, model_key(p.model), max(lane_end[p.id], starts_from) if starts_from is not None else lane_end[p.id]
-        )
-        for p in (online or usable)
-    ]
+    printers = lanes.planner_printers(printer_ids, manual_start)
 
-    # Every plate of the family: a shared plate is held by one of its products.
-    family_plates = [plate for product in products for plate in product.plates]
-    tag_routing_by_plate = await plate_tag_routing(db, family_plates, [p.id for p in printers])
-    usable_plates = [plate for plate in family_plates if plate_usable(plate)]
-    # The slicer's time per plate, and what the plate's history makes of it.
-    estimates = {plate.id: est for plate in usable_plates if (est := plate_duration(plate)) is not None}
-    history = await load_plate_history(db, usable_plates, estimates, now) if settings.learn_history else {}
-    options: list[planner.PlateOption] = []
-    plates_by_id: dict[int, ProductPlate] = {}
-    skipped: list[tuple[int, str]] = []
-    for plate in family_plates:
-        if not plate_usable(plate):
-            skipped.append((plate.id, "file_missing"))
-            continue
-        pieces = plate_pieces(plate, part_ids)
-        model = plate_model(plate.library_file)
-        if not pieces:
-            skipped.append((plate.id, "no_pieces"))
-            continue
-        if not model:
-            skipped.append((plate.id, "no_model"))
-            continue
-        learned = history.get(plate.id)
-        options.append(
-            planner.PlateOption(
-                id=plate.id,
-                model=model_key(model),
-                duration_s=(learned.duration_s if learned else None) or estimates.get(plate.id) or DEFAULT_DURATION_S,
-                pieces=pieces,
-                printers=tag_routing_by_plate.get(plate.id, (None, frozenset()))[0],
-                prefer=tag_routing_by_plate.get(plate.id, (None, frozenset()))[1],
-                risk=learned.risk if learned else 0.0,
-            )
-        )
-        plates_by_id[plate.id] = plate
+    choice = await plate_options(db, products, printers, part_ids, settings, now)
+    plates_by_id, skipped, estimates = choice.plates_by_id, choice.skipped, choice.estimates
 
-    # The jobs held for filament take none from the spools there now: they
-    # wait for a spool someone loads.
-    held_for_filament = {job.id for job in inputs.held}
-    filament = await _filament_inputs(
+    plan_inputs = await build_plan_inputs(
         db,
-        inputs,
-        [p for p in placements if p.item_id not in held_for_filament],
+        lanes,
+        choice,
         printers,
-        options,
-        plates_by_id,
         settings,
-    )
-    plate_cost = await read_plate_cost_minutes(db)
-    plan_inputs = planner.PlanInputs(
-        now=now,
-        parts=specs,
-        options=options,
-        printers=printers,
-        orders=needs_of(orders),
+        specs=specs,
+        needs=needs_of(orders),
         stock=pool,
         arriving=arriving,
-        plate_cost_s=plate_cost * 60,
-        ready_after=ready_after,
-        filament_use=filament.use,
-        filament_left=filament.left,
-        filament_margin_pct=filament.margin_pct,
-        filament_pools=filament.pools,
-        swap_s=settings.swap_minutes * 60,
-        staffed_at=inputs.turnaround.next_staffed,
         preferences=preferences,
-        prefer_min_s=settings.prefer_minutes * 60,
-        prefer_pct=float(settings.prefer_pct),
     )
     result = await _run_planner(plan_inputs)
     # The scheduler may have started a waiting job while the plan was made:
@@ -3319,16 +3493,6 @@ async def _replan_once(
         # Never touched: neither kept (reserved, changed) nor taken out.
         waiting = [job for job in waiting if job.queue_item_id in still]
         unneeded = [job for job in unneeded if job.queue_item_id in still]
-
-    def job_info(planned_plate: planner.PlannedPlate) -> dict:
-        # With the slicer's estimate the plan started from: the queue job
-        # carries the learned time, and the plate's history needs to know
-        # which slicing a run was (plate_history.recorded_estimate).
-        info = product_filament.plan_info(planned_plate)
-        estimate = estimates.get(planned_plate.option.id)
-        if estimate is not None:
-            info["estimate_s"] = estimate
-        return info
 
     # An order late without what later orders have, and ready sooner with it, takes it; the
     # plan prints it again for them. When each order is ready is timed with what they have.
@@ -3415,8 +3579,11 @@ async def _replan_once(
         """Whether a plate (its soonest due order; whether it prints for a priority order) goes before
         this waiting job: one left out of the plan's lanes (``ignore_items``: it goes behind this
         product), or one of another product due later. Never before a job of a priority order
-        unless it prints for one too (then the soonest due first).
+        unless it prints for one too (then the soonest due first). Always before one that prints
+        for stock, due or not.
         """
+        if other.id in for_stock:
+            return True
         if other.id in other_priority and not priority:
             return False
         if other.id in ignore_items:
@@ -3475,7 +3642,7 @@ async def _replan_once(
             after = max(after, item.position or 0)
             job.pieces = {str(part_id): n for part_id, n in planned_plate.option.pieces}
             job.preferred_printer_id = planned_plate.preferred
-            job.plan_info = job_info(planned_plate)
+            job.plan_info = job_info(planned_plate, estimates)
             # The time the plan used, so the queue's forecast agrees with it.
             if item.print_time_seconds != planned_plate.option.duration_s:
                 item.print_time_seconds = planned_plate.option.duration_s
@@ -3524,7 +3691,7 @@ async def _replan_once(
             status="planned",
             pieces={str(part_id): n for part_id, n in planned_plate.option.pieces},
             preferred_printer_id=planned_plate.preferred,
-            plan_info=job_info(planned_plate),
+            plan_info=job_info(planned_plate, estimates),
             awaiting_confirm=waits,
         )
         db.add(new_job)
@@ -3622,7 +3789,11 @@ async def replaceable_items(db: AsyncSession, product_ids: Iterable[int]) -> dic
     ids = list(product_ids)
     if not ids:
         return {}
-    jobs = list((await db.execute(select(ProductJob).where(jobs_of(ids), ProductJob.status == "planned"))).scalars())
+    jobs = list(
+        (
+            await db.execute(select(ProductJob).where(jobs_of(ids), ProductJob.status == "planned", *ledger(False)))
+        ).scalars()
+    )
     waiting = await waiting_jobs(db, jobs)
     if not waiting:
         return {}
@@ -4161,7 +4332,9 @@ async def after_queue_items_changed(db: AsyncSession, queue_item_ids: list[int])
             await db.execute(select(PrintQueueItem).where(PrintQueueItem.id.in_([j.queue_item_id for j in jobs])))
         ).scalars()
     }
-    failed = await sync_jobs(db, jobs)
+    # One printed for stock that failed is not the orders' to replan: its stock
+    # order queues another (services/stock_orders.py).
+    failed = [job for job in await sync_jobs(db, jobs) if job.stock_order_id is None]
     await db.flush()
     # A job of a shared plate finishes orders of every product it prints for.
     printing_for = await job_products(db, jobs)
@@ -4175,6 +4348,7 @@ async def after_queue_items_changed(db: AsyncSession, queue_item_ids: list[int])
         j
         for j in jobs
         if j.status == "cancelled"
+        and j.stock_order_id is None
         and (item := items.get(j.queue_item_id or -1)) is not None
         and item.status == "cancelled"
         and item.started_at

@@ -404,6 +404,8 @@ class JobOut(BaseModel):
     split: bool = False
     # The order it was assigned to by hand (a product order id): its pieces go there first.
     for_order_id: int | None = None
+    # Prints for a stock order (/stock-orders), not for the product's orders.
+    stock_order_id: int | None = None
     # Its pieces count (stock, orders); not for a plate printed by hand while such prints do not count.
     counted: bool = True
 
@@ -650,15 +652,18 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
     ).scalars()
     orders += [_order_out(order) for order in closed]
 
-    jobs_rows = await svc.active_jobs(db, product.id)
-    placed_on, moved = await svc.placed_by_hand(db, jobs_rows)
-    times = await svc.planned_times(db, jobs_rows)
+    # The plates printing for stock are listed too, but their pieces are not the orders'.
+    all_rows = await svc.active_jobs(db, product.id, stock=None)
+    jobs_rows = [job for job in all_rows if job.stock_order_id is None]
+    placed_on, moved = await svc.placed_by_hand(db, all_rows)
+    times = await svc.planned_times(db, all_rows)
     plates = {plate.id: plate for plate in await svc.all_plates(db, product)}
     jobs = []
     coming = {part_id: dict(by_printer) for part_id, by_printer in pool.items()}
-    for job in jobs_rows:
+    for job in all_rows:
         pieces = svc.job_pieces(job, part_ids)
-        planner.pool_add(coming, svc.piece_printer(job), svc.counted_pieces(job, part_ids))
+        if job.stock_order_id is None:
+            planner.pool_add(coming, svc.piece_printer(job), svc.counted_pieces(job, part_ids))
         plate = plates.get(job.product_plate_id or -1)
         printer_id = placed_on.get(job.id, job.printer_id)
         jobs.append(
@@ -672,6 +677,7 @@ async def _detail(db: AsyncSession, product: Product, *, estimates: bool = True)
                 moved=job.id in moved,
                 split=bool(job.split_by_hand),
                 for_order_id=job.for_order_id,
+                stock_order_id=job.stock_order_id,
                 counted=job.counted is not False,
                 pinned=job.pinned,
                 pieces=[PartPieces(part_id=pid, pieces=n) for pid, n in pieces],
@@ -1444,6 +1450,9 @@ class JobOrdersOut(BaseModel):
     orders: list[OrderTagOut]
     # Its pieces go to no open order: it prints for stock.
     for_stock: bool = False
+    # Made for a stock order (/stock-orders): its id and name.
+    stock_order_id: int | None = None
+    stock_name: str | None = None
 
 
 class OrderTagsOut(BaseModel):
@@ -1467,6 +1476,8 @@ async def order_tags(db: AsyncSession = Depends(get_db, scope="function"), _=Rea
                 OrderTagOut(**{**t.__dict__, "ship_by": _utc(t.ship_by), "due": _utc(t.due)}) for t in entry.orders
             ],
             for_stock=entry.for_stock,
+            stock_order_id=entry.stock_order_id,
+            stock_name=entry.stock_name,
         )
 
     return OrderTagsOut(
@@ -1674,6 +1685,8 @@ async def cancel_queue_job(
         raise HTTPException(409, "The planner did not make this job for an order")
     if data.then == "withdraw" and not data.orders:
         raise HTTPException(400, "Say which orders to withdraw")
+    if job.stock_order_id is not None and data.then != "replan":
+        raise HTTPException(400, "The job prints for stock: plan it again, or cancel its stock order")
     # A job of a shared plate prints for several products: their pieces, their plans.
     part_ids = await svc.job_part_ids(db, job)
     printing_for = (await svc.job_products(db, [job]))[job.id]
@@ -2583,6 +2596,8 @@ async def set_job_preference(
         raise HTTPException(409, "The plate was split by hand: it stays where it was put")
     if job.for_order_id is not None:
         raise HTTPException(409, "The plate is assigned to an order by hand: it stays where it was put")
+    if job.stock_order_id is not None:
+        raise HTTPException(409, "The plate prints for stock, not for an order: move it to another printer instead")
     if data.printer_id is not None:
         printer = await db.get(Printer, data.printer_id)
         if printer is None or not printer.is_active:
@@ -2670,7 +2685,11 @@ async def delete_product(
     product = await _get_product(db, product_id)
     if await svc.open_orders(db, product.id):
         raise HTTPException(409, "The product has open orders; cancel them first")
-    jobs = await svc.active_jobs(db, product.id)
+    from backend.app.services import stock_orders
+
+    if await stock_orders.open_for_product(db, product.id):
+        raise HTTPException(409, "An open stock order prints the product; take it off that order first")
+    jobs = await svc.active_jobs(db, product.id, stock=None)
     await svc.sync_jobs(db, jobs)
     if any(j.status == "printing" for j in jobs):
         raise HTTPException(409, "A print of this product is running; delete it when it is done")

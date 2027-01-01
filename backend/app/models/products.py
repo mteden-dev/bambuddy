@@ -256,6 +256,13 @@ class ProductJob(Base):
     # (``ProductOrder.awaiting_confirm``): its queue job waits for Start and the
     # scheduler never sends it (services/print_confirm.py). Set by each plan.
     awaiting_confirm: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Prints for stock: the stock order it was made for (``StockOrder``, a plain
+    # id). Its pieces go on the shelf, never to a customer's order, and the plans
+    # of the orders leave it out (services/stock_orders.py). None: the orders'.
+    stock_order_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # A waiting plate for stock someone moved ahead of other jobs by hand: it
+    # keeps that place instead of going behind everything else again.
+    stock_moved_up: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class ProductJobProduct(Base):
@@ -314,6 +321,48 @@ class ProductShelfMove(Base):
     note: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class StockOrder(Base):
+    """Products to print for stock, behind every customer's order (services/stock_orders.py).
+
+    Not a ``ProductOrder``: no customer waits for it, it takes nothing from the
+    stock and the orders' plans do not see it. Its plates wait at the end of the
+    queue, a few per printer at a time; what they print goes on the shelf.
+    """
+
+    __tablename__ = "custom_stock_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # open, done, cancelled
+    status: Mapped[str] = mapped_column(String(20), default="open", server_default="open", index=True)
+    # Its plates wait for someone to press Start (whoever made it needs a review).
+    manual_start: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    lines: Mapped[list["StockOrderLine"]] = relationship(
+        back_populates="order",
+        cascade="all, delete-orphan",
+        order_by="StockOrderLine.sort_order",
+    )
+
+
+class StockOrderLine(Base):
+    """One product of a stock order and how many of it to print."""
+
+    __tablename__ = "custom_stock_order_lines"
+    __table_args__ = (Index("uq_custom_stock_order_lines_product", "order_id", "product_id", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("custom_stock_orders.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("custom_products.id", ondelete="CASCADE"), index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    order: Mapped["StockOrder"] = relationship(back_populates="lines")
 
 
 from backend.app.models.base_sync import ProductSku  # noqa: E402

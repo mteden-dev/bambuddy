@@ -42,6 +42,8 @@ MODULES = [
     "services/plate_move.py",
     "services/plate_split.py",
     "services/plate_order.py",
+    "api/routes/stock_orders.py",
+    "services/stock_orders.py",
     "schemas/queue_forecast.py",
 ]
 # print_queue.py is upstream: only the fork's endpoints in it.
@@ -61,6 +63,7 @@ EXCEPTIONS = {
     "BaseApiError",
     "ThumbnailError",
     "MoveError",
+    "StockOrderError",
 }
 SAMPLE = "7"  # stands in for every {value} of an f-string
 

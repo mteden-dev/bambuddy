@@ -6467,6 +6467,19 @@ async def _run_migrations(conn):
     # take (services/products.py, "what an order has"). Nullable, no backfill: the
     # next new order or plan of the product writes it from the stock as it stands.
     await _safe_execute(conn, "ALTER TABLE custom_product_orders ADD COLUMN kept JSON")
+    # Fork (products): a plate printed for stock, behind every customer's order
+    # (services/stock_orders.py); its two tables are made with the others. The index
+    # by hand: create_all makes none on a table that exists.
+    await _safe_execute(conn, "ALTER TABLE custom_product_jobs ADD COLUMN stock_order_id INTEGER")
+    await _safe_execute(
+        conn,
+        "CREATE INDEX IF NOT EXISTS ix_custom_product_jobs_stock_order_id ON custom_product_jobs (stock_order_id)",
+    )
+    await _safe_execute(
+        conn,
+        "ALTER TABLE custom_product_jobs ADD COLUMN stock_moved_up BOOLEAN NOT NULL "
+        f"DEFAULT {'0' if is_sqlite() else 'FALSE'}",
+    )
 
     await _backfill_archive_run_photos(conn)
     await _migrate_h3c_queue_tray_ids(conn)
